@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- `click`, `hover`, `type`, `select`, `press_key`, `scroll`, `upload_file`, and `wait_for` describe the element they acted on or waited for in one line, `element`, such as `button "Saving…" disabled`, instead of `node`, the full description with attributes, box, styles, and up to 1,200 characters of HTML. In 35 real agent sessions that description was half of everything `run_steps` returned, about 1,500 characters per click. `inspect_element` still returns it.
+
 ## [0.4.1] - 2026-10-22
 
 This release fixes a server that never exited after its MCP client went

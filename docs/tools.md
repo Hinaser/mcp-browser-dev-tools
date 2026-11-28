@@ -118,6 +118,8 @@ A form field's accessible name comes from `aria-label`, `aria-labelledby`, a `<l
 
 `inspect_element` returns layout and accessibility-focused metadata including bounding box, visibility flags, interactivity flags, accessible name, inferred role, and a subset of computed styles. Invalid CSS selectors now return an explicit locator error instead of a generic DOM failure.
 
+`click`, `hover`, `type`, `select`, `press_key`, `scroll`, and `upload_file` say which element they acted on in one line, `element`, written as `get_snapshot` writes a line but without a ref: the role (or, for an element without one, its tag with its id or first class), the accessible name, and the state, for example `button "Saving…" disabled` or `textbox "Email" value="ada@example.com"`. A password field shows `filled` instead of its value, and an element that is not visible ends in `hidden`. `wait_for` reports the element it waited for the same way, or `null` when the condition held without the element being there. The attributes, box, styles, and HTML are in `inspect_element`.
+
 ## Pointer Input
 
 `click`, `hover`, and `drag` take a locator or viewport coordinates: `x` and `y` in CSS pixels from the top-left corner of the viewport, the coordinates the browser's input uses. Pass one or the other. A point outside the viewport fails, since coordinates never scroll. With a point, the result has `target`, the element found there: its tag, id, and class, its role and accessible name when it has a role, and a `ref` to act on it again. Coordinates suit canvases, maps, and charts, or a point read off a screenshot.

@@ -18,7 +18,11 @@ import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { StepRunner, runStepsTool, stepSchema } from "./run-steps.mjs";
 import { TOOL_GROUPS } from "./tool-sets.mjs";
 import { TabRunner, runTabsTool } from "./run-tabs.mjs";
-import { asToolResult } from "./tool-results.mjs";
+import {
+  asToolResult,
+  summarizeElement,
+  summarizeWaitedElement,
+} from "./tool-results.mjs";
 
 const SERVER_NAME = PACKAGE_NAME;
 
@@ -250,13 +254,26 @@ export class McpBrowserDevToolsServer {
     // stay reachable through more_tools and as run_steps and run_tabs
     // steps, which can use every session tool.
     const enabled = this.config.tools;
+    // Tools that act on an element or wait for one describe it in one
+    // line; inspect_element returns the full description.
     const all = [
       ...browserTools(this),
       ...stateTools(this),
       ...actionTools(this),
       ...inspectionTools(this),
       ...performanceTools(this),
-    ];
+    ].map(([name, tool]) => [
+      name,
+      name === "inspect_element"
+        ? tool
+        : {
+            ...tool,
+            handler: async (...args) =>
+              (name === "wait_for" ? summarizeWaitedElement : summarizeElement)(
+                await tool.handler(...args),
+              ),
+          },
+    ]);
     const tools = all.filter(([name]) => !enabled || enabled.has(name));
     const hidden = new Map(
       all.filter(([name]) => enabled && !enabled.has(name)),
