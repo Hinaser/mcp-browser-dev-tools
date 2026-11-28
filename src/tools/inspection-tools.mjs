@@ -228,7 +228,7 @@ export function inspectionTools(server) {
         definition: {
           name: "query_elements",
           description:
-            "List every element a locator matches, each with a ref and a get_snapshot line, plus its box, attributes, or computed styles when asked: reads lists, layout, and styles without evaluate_js.",
+            "List every element a locator matches, each with a ref and a line as in get_snapshot, and when asked its box, attributes, or computed styles. Reads lists, layout, and styles without evaluate_js.",
           inputSchema: {
             type: "object",
             properties: {
@@ -236,19 +236,19 @@ export function inspectionTools(server) {
               selector: selectorProperty(),
               box: {
                 type: "boolean",
-                description: "Add each viewport box.",
+                description: "Add x, y, width, height in viewport CSS px.",
               },
               attributes: {
                 type: "array",
                 maxItems: MAX_QUERY_NAMES,
                 items: { type: "string" },
-                description: "Attribute names.",
+                description: "Attribute names to read.",
               },
               styles: {
                 type: "array",
                 maxItems: MAX_QUERY_NAMES,
                 items: { type: "string" },
-                description: "Computed properties, e.g. font-size.",
+                description: "Computed CSS properties, e.g. font-size.",
               },
               limit: {
                 type: "integer",

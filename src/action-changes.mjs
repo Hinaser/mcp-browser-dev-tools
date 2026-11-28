@@ -245,9 +245,9 @@ export class ChangeTracker {
   // A batch waits like this before a step that reads the page, with:
   // endedAt, when the step that changed the page ended; since, to count
   // requests from before the baseline (a navigation step is watched only
-  // once its page has loaded); and animations, to also wait for transitions
-  // and animations that are about to end, since the step looks at the page;
-  // and signal, which ends the wait when aborted.
+  // once its page has loaded); and signal, which ends the wait when
+  // aborted. animations also waits for transitions and animations that are
+  // about to end, for a caller whose page is looked at next.
   async waitUntilQuiet(
     baseline,
     { endedAt = Date.now(), since, animations = false, signal } = {},
@@ -325,7 +325,11 @@ export class ChangeTracker {
       owner: this.owner,
       ...(frameKey ? { frameKey } : {}),
     };
-    const { pending, timedOut } = await this.waitUntilQuiet(baseline);
+    // The agent looks at the page next, so a transition about to end is
+    // waited for as well.
+    const { pending, timedOut } = await this.waitUntilQuiet(baseline, {
+      animations: true,
+    });
 
     let report;
     try {

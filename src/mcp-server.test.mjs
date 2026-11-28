@@ -1304,7 +1304,7 @@ test("the default core tool set stays within its size budget", async () => {
     [...TOOL_GROUPS.core, "more_tools"].sort(),
   );
   assert.ok(
-    JSON.stringify(tools).length <= 17_650,
+    JSON.stringify(tools).length <= 17_200,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1331,7 +1331,7 @@ test("the tool definitions and instructions stay within their size budget", asyn
   ).result;
 
   assert.ok(
-    JSON.stringify(tools).length <= 27_050,
+    JSON.stringify(tools).length <= 27_100,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   assert.ok(instructions.length <= 1_600);

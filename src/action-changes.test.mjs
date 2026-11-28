@@ -471,7 +471,6 @@ test("waitUntilQuiet waits for finishing animations only when asked", async () =
   const tracker = new ChangeTracker(adapter, quickTimings);
   const baseline = await tracker.begin("s1");
 
-  // An action's report does not look at the page, so it does not wait.
   let startedAt = Date.now();
   assert.equal((await tracker.waitUntilQuiet(baseline)).timedOut, false);
   assert.ok(Date.now() - startedAt < 60);
@@ -480,6 +479,24 @@ test("waitUntilQuiet waits for finishing animations only when asked", async () =
   const waited = await tracker.waitUntilQuiet(baseline, { animations: true });
   assert.equal(waited.timedOut, false);
   assert.ok(Date.now() - startedAt >= 40, `waited ${Date.now() - startedAt}ms`);
+});
+
+test("an action's report waits for a transition that is about to end", async () => {
+  let animations = 1;
+  setTimeout(() => {
+    animations = 0;
+  }, 80);
+  const adapter = fakeAdapter({
+    statuses: [() => ({ document: "same", quietMs: 100, animations })],
+    report: sameReport,
+  });
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  const baseline = await tracker.begin("s1");
+
+  const startedAt = Date.now();
+  const changes = await tracker.settle(baseline);
+  assert.ok(Date.now() - startedAt >= 60, `waited ${Date.now() - startedAt}ms`);
+  assert.deepEqual(changes, { updated: ['e2 checkbox "Digest" checked'] });
 });
 
 test("waitUntilQuiet counts the quiet time from when the action ended", async () => {
