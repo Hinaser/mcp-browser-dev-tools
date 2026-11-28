@@ -47,7 +47,7 @@ Your agent gets 46 browser tools over MCP: open or attach to tabs, click, type, 
 - **Right where you work.** It attaches to the browser you already use, with its logins, tabs, and extensions, and speaks to Chrome, Edge, and Firefox with the same tools.
 - **A debugger at hand.** Console messages with stack traces, network requests and HAR export, cookies and storage, and a one-call debug report.
 
-Against Playwright MCP and Chrome DevTools MCP, on the same tasks with six models, it took the fewest turns and the least time with every model and cost the least on average, while Playwright MCP cost less with four of the six: see the [comparison](https://hinaser.github.io/mcp-browser-dev-tools/).
+Against Playwright MCP and Chrome DevTools MCP, on the same tasks with six models, it took the fewest turns and the least time with every model and cost the least on average and with four of the six: see the [comparison](https://hinaser.github.io/mcp-browser-dev-tools/).
 
 ## One Call, Start To Finish
 

@@ -306,64 +306,73 @@
       <h2 id="findings">What the runs show</h2>
       <ol class="findings">
         <li>
-          <strong>323 of 324 runs passed.</strong> The one failure was Chrome
-          DevTools MCP's: with GPT-6.2 Sol it read the plan cards of
-          <code>compact-layout</code> while their transition was still running
-          and reported sizes between the old and the new.
+          <strong>Every server passed every run.</strong> They differ in time,
+          turns, and cost.
         </li>
         <li>
           <strong
             >mcp-browser-dev-tools took the fewest turns and the least time with
             every model.</strong
           >
-          Averaged over the models, 4.9 turns and 17.5 s per task, against 7.5
-          turns and 23.7 s with Playwright MCP and 7.9 turns and 23.4 s with
+          Averaged over the models, 5.2 turns and 16.9 s per task, against 7.6
+          turns and 23.4 s with Playwright MCP and 7.6 turns and 22.0 s with
           Chrome DevTools MCP. The gap is widest for the slowest model: Gemini 4
-          Neon took 35.0 s against 56.2 s and 48.1 s. It is narrowest for Opus
-          5.5: 12.8 s against 14.6 s and 17.7 s.
+          Neon took 34.9 s against 52.7 s and 45.1 s. It is narrowest for Opus
+          5.5: 13.5 s against 14.2 s and 16.7 s.
         </li>
         <li>
           <strong>The lead comes from multi-step flows.</strong>
-          <code>research</code> took 4.0 turns and 16.1 s, against 10.2 turns
-          and 34.7 s with Playwright MCP and 9.5 turns and 28.3 s with Chrome
-          DevTools MCP: every agent opened the five articles together with
-          <code>run_tabs</code>, in all 18 runs. <code>signup</code> took 3.3
-          turns against 6.3 and 8.3, <code>settings-login</code> 5.3 against 9.0
-          and 9.7, and <code>payment-retry</code> 6.7 against 9.2 and 9.3.
-          Agents batched with <code>run_steps</code> in 54 of 108 runs without
+          <code>research</code> took 4.0 turns and 15.0 s, against 9.3 turns and
+          33.8 s with Playwright MCP and 9.2 turns and 27.2 s with Chrome
+          DevTools MCP: agents opened the five articles together with
+          <code>run_tabs</code> in 17 of 18 runs. <code>signup</code> took 3.8
+          turns against 6.5 and 7.7, <code>payment-retry</code> 6.7 against 9.2
+          and 9.0, and <code>settings-login</code> 5.8 against 10.7 and 9.2.
+          Agents batched with <code>run_steps</code> in 55 of 108 runs without
           being asked to.
         </li>
         <li>
           <strong>On the shortest tasks the three are level.</strong>
-          <code>board-archive</code> took 5.7 turns and 18.7 s here, against 6.0
-          turns and 17.0 s and 5.7 turns and 18.9 s;
-          <code>compact-layout</code> 4.5 turns and 16.0 s against 4.5 and 17.4
-          s and 5.0 and 18.5 s. They take four or five calls whatever the
+          <code>board-archive</code> took 6.3 turns and 17.2 s here, against 5.8
+          turns and 18.4 s and 5.7 turns and 17.1 s;
+          <code>compact-layout</code> 4.3 turns and 14.3 s against 4.3 and 15.4
+          s and 4.8 and 16.5 s. They take four or five calls whatever the
           server, which leaves little to batch.
         </li>
         <li>
           <strong
-            >It is the cheapest on average, but not with every model.</strong
+            >It is the cheapest on average and with four of the six
+            models.</strong
           >
-          Averaged over the models a task cost $0.043 here, $0.045 with
-          Playwright MCP, and $0.053 with Chrome DevTools MCP. Gemini 4 Neon
-          cost 28% less here ($0.097 against $0.136), and Sonnet 5.5 the same as
-          with Playwright MCP ($0.028). Playwright MCP cost less with Opus 5.5
-          ($0.057 against $0.061), Haiku 5.5, and most of all with the GPT
-          models: GPT-6.2 Sol $0.032 against $0.049, GPT-6.1 Terra $0.016
-          against $0.022. Through the Codex CLI this server's runs sent the
-          models 16,800 to 18,900 uncached input tokens per task, against 9,400
-          to 10,600; part of that is that Codex passes the model the structured
-          copy of a result as well as its text, and only this server returns
-          one.
+          Averaged over the models a task cost $0.040 here, $0.048 with
+          Playwright MCP, and $0.051 with Chrome DevTools MCP. Gemini 4 Neon
+          cost 27% less here ($0.098 against $0.135); the GPT models about the
+          same as with Playwright MCP (GPT-6.2 Sol $0.037 against $0.039,
+          GPT-6.1 Terra $0.015 against $0.016). Playwright MCP cost a little
+          less with Opus 5.5 ($0.058 against $0.061) and Haiku 5.5 ($0.0022
+          against $0.0023).
         </li>
         <li>
-          <strong>Starting on the open page took one call.</strong> In 107 of
-          108 runs the agent never listed the tabs: it attached with the tab's
-          URL, and the reply held the page's snapshot, so its next call could
-          act. With Playwright MCP the first call was a snapshot in 104 of 108
-          runs; with Chrome DevTools MCP, agents listed the pages first in 76 of
-          108 runs and then took a snapshot.
+          <strong
+            >Sonnet 5.5's lead in this run comes from two long runs.</strong
+          >
+          With Playwright MCP, Sonnet took 8.7 turns and $0.036 per task,
+          against 6.7 to 7.2 turns and $0.028 in earlier runs of the same
+          benchmark, because two of its <code>settings-login</code> runs took 20
+          and 29 turns: its clicks on the settings form had no effect, and it
+          ended up setting the values with JavaScript. In the same hour, this
+          server reported in two Opus 5.5 runs that Chrome had delivered no
+          input after the login redirect. That Chrome behavior could explain
+          both, but it is only a guess: Playwright MCP does not check whether
+          input arrives, so its records cannot show why the clicks did nothing.
+        </li>
+        <li>
+          <strong>Starting on the open page took one call.</strong> In every run
+          the agent attached with the tab's URL without listing the tabs, and
+          the reply held the page's snapshot, so its next call could act. With
+          Playwright MCP the first call was a snapshot in 105 of 108 runs; with
+          Chrome DevTools MCP, agents listed the pages first in 75 of 108 runs
+          and then took a snapshot.
         </li>
         <li>
           <strong>Agents rarely wrote Playwright code.</strong> They filled
