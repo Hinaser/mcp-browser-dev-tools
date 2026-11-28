@@ -306,59 +306,64 @@
       <h2 id="findings">What the runs show</h2>
       <ol class="findings">
         <li>
-          <strong>Every server passed every run.</strong> On these tasks the
-          three are equally reliable; they differ in time, turns, and cost.
+          <strong>323 of 324 runs passed.</strong> The one failure was Chrome
+          DevTools MCP's: with GPT-6.2 Sol it read the plan cards of
+          <code>compact-layout</code> while their transition was still running
+          and reported sizes between the old and the new.
         </li>
         <li>
           <strong
             >mcp-browser-dev-tools took the fewest turns and the least time with
             every model.</strong
           >
-          Averaged over the models, 5.1 turns and 18.2 s per task, against 7.5
-          turns and 23.2 s with Playwright MCP and 7.8 turns and 23.0 s with
-          Chrome DevTools MCP. The gap is widest for the slowest models: Gemini
-          4 Neon took 34.4 s against 52.8 s and 47.7 s, GPT-6.1 Terra 18.2 s
-          against 23.5 s and 24.6 s. For Opus 5.5 it is narrow: 14.2 s against
-          14.4 s.
+          Averaged over the models, 4.9 turns and 17.5 s per task, against 7.5
+          turns and 23.7 s with Playwright MCP and 7.9 turns and 23.4 s with
+          Chrome DevTools MCP. The gap is widest for the slowest model: Gemini 4
+          Neon took 35.0 s against 56.2 s and 48.1 s. It is narrowest for Opus
+          5.5: 12.8 s against 14.6 s and 17.7 s.
         </li>
         <li>
           <strong>The lead comes from multi-step flows.</strong>
-          <code>research</code> took 4.2 turns and 17.1 s, against 10.5 turns
-          and 36.6 s with Playwright MCP and 9.2 turns and 27.3 s with Chrome
+          <code>research</code> took 4.0 turns and 16.1 s, against 10.2 turns
+          and 34.7 s with Playwright MCP and 9.5 turns and 28.3 s with Chrome
           DevTools MCP: every agent opened the five articles together with
-          <code>run_tabs</code>, in all 18 runs. <code>signup</code> took 3.7
-          turns against 6.5 and 8.2, and <code>settings-login</code> 5.2 against
-          8.5 and 9.3. Agents batched with <code>run_steps</code> in 49 of 108
-          runs without being asked to.
+          <code>run_tabs</code>, in all 18 runs. <code>signup</code> took 3.3
+          turns against 6.3 and 8.3, <code>settings-login</code> 5.3 against 9.0
+          and 9.7, and <code>payment-retry</code> 6.7 against 9.2 and 9.3.
+          Agents batched with <code>run_steps</code> in 54 of 108 runs without
+          being asked to.
         </li>
         <li>
           <strong>On the shortest tasks the three are level.</strong>
-          <code>board-archive</code> took 6.2 turns and 19.0 s here, against 6.0
-          turns and 17.4 s and 5.7 turns and 18.0 s;
-          <code>compact-layout</code> 4.7 turns and 16.5 s against 4.5 and 16.5
-          s and 5.2 and 18.7 s. They take four or five calls whatever the
+          <code>board-archive</code> took 5.7 turns and 18.7 s here, against 6.0
+          turns and 17.0 s and 5.7 turns and 18.9 s;
+          <code>compact-layout</code> 4.5 turns and 16.0 s against 4.5 and 17.4
+          s and 5.0 and 18.5 s. They take four or five calls whatever the
           server, which leaves little to batch.
         </li>
         <li>
           <strong
-            >Playwright MCP is the cheapest for five of the six models.</strong
+            >It is the cheapest on average, but not with every model.</strong
           >
-          Fewer turns do not make this server cheaper: the model writes each
-          batch, and output tokens cost several times what input does. Sonnet
-          5.5 wrote 536 output tokens per run here against 405 with Playwright
-          MCP, and read longer results. Averaged over the models the two are
-          level ($0.045 and $0.046 per task) only because Gemini 4 Neon, the
-          most expensive model, costs 23% less here ($0.100 against $0.130).
-          Chrome DevTools MCP costs the most on average, $0.051; its 33 tool
-          definitions go with every turn.
+          Averaged over the models a task cost $0.043 here, $0.045 with
+          Playwright MCP, and $0.053 with Chrome DevTools MCP. Gemini 4 Neon
+          cost 28% less here ($0.097 against $0.136), and Sonnet 5.5 the same as
+          with Playwright MCP ($0.028). Playwright MCP cost less with Opus 5.5
+          ($0.057 against $0.061), Haiku 5.5, and most of all with the GPT
+          models: GPT-6.2 Sol $0.032 against $0.049, GPT-6.1 Terra $0.016
+          against $0.022. Through the Codex CLI this server's runs sent the
+          models 16,800 to 18,900 uncached input tokens per task, against 9,400
+          to 10,600; part of that is that Codex passes the model the structured
+          copy of a result as well as its text, and only this server returns
+          one.
         </li>
         <li>
-          <strong>Starting on the open page took one call.</strong> In 98 of 108
-          runs the agent never listed the tabs: it attached with the tab's URL,
-          and the reply held the page's snapshot, so its next call could act.
-          With Playwright MCP the first call was a snapshot in 104 of 108 runs;
-          with Chrome DevTools MCP, agents listed the pages first in 74 of 108
-          runs and then took a snapshot.
+          <strong>Starting on the open page took one call.</strong> In 107 of
+          108 runs the agent never listed the tabs: it attached with the tab's
+          URL, and the reply held the page's snapshot, so its next call could
+          act. With Playwright MCP the first call was a snapshot in 104 of 108
+          runs; with Chrome DevTools MCP, agents listed the pages first in 76 of
+          108 runs and then took a snapshot.
         </li>
         <li>
           <strong>Agents rarely wrote Playwright code.</strong> They filled

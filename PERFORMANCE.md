@@ -6,17 +6,19 @@ Seven models at medium effort ran the four [scenarios](#scenarios) 3 times each 
 
 ## Against other servers
 
-On 2026-11-28, six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running: 324 runs, all passed, $15.71 in total. The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/) has the per-model and per-scenario numbers, a feature comparison that includes Claude in Chrome, and every run's record (`docs/data/`).
+Six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running. The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/) has the latest run, against 0.5.2 (324 runs, 323 passed, $15.89): the per-model and per-scenario numbers, a feature comparison that includes Claude in Chrome, and every run's record (`docs/data/`).
 
-Per task, the average over the models of each model's average over the scenarios of each scenario's median:
+The same benchmark was run against three releases in a row on 2026-11-28 and 29. Per task, the average over the models of each model's average over the scenarios of each scenario's median; in parentheses, Playwright MCP and Chrome DevTools MCP in the same run:
 
-| Server                | Wall time | Turns | Cost   |
-| --------------------- | --------- | ----- | ------ |
-| mcp-browser-dev-tools | 18.2 s    | 5.1   | $0.045 |
-| Playwright MCP        | 23.2 s    | 7.5   | $0.046 |
-| Chrome DevTools MCP   | 23.0 s    | 7.8   | $0.051 |
+| This server | Wall time               | Turns          | Cost                    |
+| ----------- | ----------------------- | -------------- | ----------------------- |
+| 0.5.0       | 22.0 s (24.3 s, 23.3 s) | 7.1 (7.9, 7.8) | $0.053 ($0.047, $0.052) |
+| 0.5.1       | 18.2 s (23.2 s, 23.0 s) | 5.1 (7.5, 7.8) | $0.045 ($0.046, $0.051) |
+| 0.5.2       | 17.5 s (23.7 s, 23.4 s) | 4.9 (7.5, 7.9) | $0.043 ($0.045, $0.053) |
 
-Earlier the same day, the same benchmark against 0.5.0 put this server at 22.0 s, 7.1 turns, and $0.053, with Playwright MCP at 24.3 s, 7.9 turns, and $0.047 and Chrome DevTools MCP at 23.3 s, 7.8 turns, and $0.052: every run started with `list_tabs` and `attach_tab`, and then read the page with `get_snapshot` or `read_text`, so the short tasks (`board-archive`, `compact-layout`) took 2 to 3 turns more than with the others, and Opus 5.5 was slower and more expensive here than with either. 0.5.1's `attach_tab` by URL, which returns the page's snapshot, removed those calls. Playwright MCP stays the cheapest for five of the six models: a batch is written by the model, and output tokens cost several times what input does.
+- **0.5.0** started every run with `list_tabs` and `attach_tab` and then read the page with `get_snapshot` or `read_text`, so the short tasks (`board-archive`, `compact-layout`) took 2 to 3 turns more than with the others, and Opus 5.5 was slower and more expensive here than with either.
+- **0.5.1**'s `attach_tab` by URL, which returns the page's snapshot, removed those calls: the fewest turns and the least time with every model. Playwright MCP still cost less with five of the six, because each call here carried a UUID session id and the model wrote more.
+- **0.5.2** lets agents leave `sessionId` out and keeps ids short. Opus 5.5, Sonnet 5.5, and GPT-6.1 Terra left it out of nearly every call after attaching; Haiku 5.5, GPT-6.2 Sol, and Gemini 4 Neon still passed it in most calls, now short. It is the cheapest on average, the same as Playwright MCP with Sonnet 5.5, and cheaper by 28% with Gemini 4 Neon, but Playwright MCP still costs less with Opus 5.5, Haiku 5.5, and the two GPT models. Through the Codex CLI this server's runs send more uncached input; part of it is that Codex passes the model a result's structured copy as well as its text, and only this server returns one.
 
 ## Model comparison
 

@@ -55,3 +55,7 @@ Recommended authentication setup:
 2. Create the `npm-release` environment.
 3. Add yourself as the required reviewer for that environment.
 4. Keep the workflow permission `id-token: write` enabled.
+
+## GitHub Pages
+
+The comparison page, `docs/index.html`, is served by GitHub Pages from the `docs/` folder of `main` ("Deploy from a branch", no workflow), at <https://hinaser.github.io/mcp-browser-dev-tools/>. `docs/.nojekyll` turns off Jekyll, so files are served as committed. Everything under `docs/` is public there, the Markdown docs as plain files and the benchmark records in `docs/data/` included, so nothing private or machine-specific belongs in it.
