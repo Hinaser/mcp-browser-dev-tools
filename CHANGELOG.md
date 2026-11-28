@@ -16,7 +16,7 @@ release history retroactively.
 
 ### Changed
 
-- `click`, `hover`, `type`, `select`, `press_key`, `scroll`, `upload_file`, and `wait_for` describe the element they acted on or waited for in one line, `element`, such as `button "Saving…" disabled`, instead of `node`, the full description with attributes, box, styles, and up to 1,200 characters of HTML. In real sessions that description was half of everything `run_steps` returned, about 1,500 characters per click. `inspect_element` still returns it.
+- `click`, `hover`, `type`, `select`, `press_key`, `scroll`, `upload_file`, and `wait_for` name the element they acted on or waited for in one line, `element`, such as `button "Pay $42.00"`, instead of `node`, the full description with attributes, box, styles, and up to 1,200 characters of HTML. In real sessions that description was half of everything `run_steps` returned, about 1,500 characters per click. An action's line gives the role and name only, since a state read at the moment of the action can contradict the `changes` read after the page settled; `wait_for`'s line includes the state. `inspect_element` still returns the full description.
 - An action's `changes` also wait for CSS transitions and animations that are running with at most a second left, so a look at the page straight after the action does not catch a layout in mid-transition. Endless animations are not waited for, and the 2 s limit is unchanged.
 - `inspect_element` moves from the default tool set to the `state` group, where `more_tools` and `run_steps` still reach it. No agent called it in 35 real sessions, and 3 of 465 benchmark runs did. The default set is now 23 tools.
 

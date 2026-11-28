@@ -141,6 +141,43 @@ test("summarizeElement replaces node with element and leaves other results alone
       element: 'button "Save"',
     },
   );
+  // Only which element: a state read at the moment of the action is left
+  // out, since the page may have moved on by the time the result is read.
+  assert.equal(
+    summarizeElement({
+      found: true,
+      node: node({
+        role: "button",
+        accessibleName: "Processing…",
+        disabled: true,
+      }),
+    }).element,
+    'button "Processing…"',
+  );
+  assert.equal(
+    summarizeElement({
+      found: true,
+      node: node({
+        tagName: "INPUT",
+        role: "checkbox",
+        accessibleName: "Weekly digest",
+        checked: true,
+      }),
+    }).element,
+    'checkbox "Weekly digest"',
+  );
+  assert.equal(
+    summarizeElement({
+      found: true,
+      node: node({
+        tagName: "INPUT",
+        role: "textbox",
+        accessibleName: "Email",
+        value: "ada@example.com",
+      }),
+    }).element,
+    'textbox "Email"',
+  );
   const missing = { found: false, selector: "#gone" };
   assert.equal(summarizeElement(missing), missing);
   const other = { node: { nodeName: "DIV" } };

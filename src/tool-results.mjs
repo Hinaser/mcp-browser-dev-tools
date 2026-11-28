@@ -54,7 +54,8 @@ function clipLineText(value) {
 // One line for an element, as get_snapshot writes them but without a ref:
 // its role (or its tag with its id or first class), name, and state.
 // Built from the full description the page returns for the element.
-export function elementLine(node) {
+// Without state, only the role and name: enough to say which element.
+export function elementLine(node, { state = true } = {}) {
   const tag = String(node.tagName ?? "").toLowerCase();
   const attributes = node.attributes ?? {};
   const password =
@@ -75,6 +76,9 @@ export function elementLine(node) {
   // The accessible name of a field can fall back to its value.
   if (name && !(valued && name === clipLineText(node.value))) {
     parts.push(JSON.stringify(name));
+  }
+  if (!state) {
+    return parts.join(" ");
   }
   if (valued) {
     parts.push(`value=${JSON.stringify(clipLineText(node.value))}`);
@@ -99,14 +103,17 @@ export function elementLine(node) {
 }
 
 // Replaces the full description of the element a tool acted on (node)
-// with its line (element). inspect_element is the tool that returns the
-// full description.
+// with a line that says which element it was (element): its role and
+// name, without its state. The description was read at the moment of the
+// action, so a state in it, such as a button disabled while it works,
+// would contradict the changes the action reports once the page has
+// settled. inspect_element is the tool that returns the full description.
 export function summarizeElement(result) {
   if (typeof result?.node?.tagName !== "string") {
     return result;
   }
   const { node, ...rest } = result;
-  return { ...rest, element: elementLine(node) };
+  return { ...rest, element: elementLine(node, { state: false }) };
 }
 
 // The same for the element wait_for waited for: its line, or null when the

@@ -1278,7 +1278,9 @@ export class FirefoxBidiSessionManager {
       found: true,
       clicked: true,
       ...(delivery.resent ? { resent: true } : {}),
-      ...pointerFields(target, resolved, delivery.node ?? resolved.node),
+      // The element as it was when the click was aimed at it: what it turns
+      // into is in the changes the action reports.
+      ...pointerFields(target, resolved),
     };
   }
 
