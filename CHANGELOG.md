@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-11-29
+
+Agents write less into each call: `sessionId` can be left out, and
+session ids are short. In the benchmark, Sonnet 5.5's cost per task fell
+6% and Opus 5.5's 8%, with the same number of turns.
+
 ### Changed
 
 - `sessionId` can be left out: a tool that needs a session works on the tab attached last while it is still attached, else on the only attached tab, and fails with the attached sessions to choose from when that is unclear. Tool definitions no longer list it as required. Every call an agent writes carried the id: in the comparison benchmark it was 29% of what Sonnet 5.5 wrote into its calls, and output tokens cost the most.
