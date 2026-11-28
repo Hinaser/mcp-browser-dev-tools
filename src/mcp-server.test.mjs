@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
@@ -65,6 +66,33 @@ test("start resumes the input stream so spawned stdio servers stay alive", () =>
   server.start();
 
   assert.equal(resumed, true);
+});
+
+test("an unparseable message is logged without its contents", async () => {
+  const input = new PassThrough();
+  let stderr = "";
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: createFakeManager(),
+    input,
+    output: new PassThrough(),
+    errorOutput: {
+      write(chunk) {
+        stderr += chunk;
+        return true;
+      },
+    },
+  });
+
+  server.start();
+  input.write('{"text":"hunter2" x}');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.match(
+    stderr,
+    /error: failed to parse incoming message: Invalid JSON message \(20 bytes/,
+  );
+  assert.doesNotMatch(stderr, /hunter2/);
 });
 
 test("tools/list exposes the broker tools", async () => {

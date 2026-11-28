@@ -18,6 +18,7 @@ This repository's canonical agent memory is in `AGENTS.md`. Keep both files alig
 - Loopback-only browser/debug endpoints by default.
 - `evaluate_js` and `expression` conditions are on by default; `MCP_BROWSER_ENABLE_EVAL=0` turns both off.
 - `upload_file` reads only from the working directory, the temp directory, and `MCP_BROWSER_UPLOAD_DIRS`.
+- Logs never contain tool arguments, typed text, page URLs, or page content; only `MCP_BROWSER_DEBUG_STDIO=1` opts in.
 - `.codex-reviews/` stays ignored and local-only.
 - `pnpm-lock.yaml` is the canonical lockfile.
 
