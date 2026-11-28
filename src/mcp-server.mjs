@@ -76,8 +76,10 @@ const STATUS_PROBE_ATTEMPTS = 3;
 const LAUNCH_GRACE_MS = 30_000;
 
 // The definition clients see: additionalProperties: false tells a model
-// nothing it acts on, so it is left out of what every turn pays for. Calls
-// are still validated against the full schema.
+// nothing it acts on, so it is left out of what every turn pays for, and
+// sessionId is not required, since a call without it uses the default
+// session (see defaultSessionId). Calls are still validated against the full
+// schema once the default is filled in.
 function advertisedDefinition(definition) {
   const strip = (value) => {
     if (Array.isArray(value)) {
@@ -94,7 +96,16 @@ function advertisedDefinition(definition) {
         .map(([key, item]) => [key, strip(item)]),
     );
   };
-  return strip(definition);
+  const advertised = strip(definition);
+  const required = advertised.inputSchema?.required;
+  if (required?.includes("sessionId")) {
+    const rest = required.filter((name) => name !== "sessionId");
+    advertised.inputSchema = { ...advertised.inputSchema, required: rest };
+    if (rest.length === 0) {
+      delete advertised.inputSchema.required;
+    }
+  }
+  return advertised;
 }
 
 function sleep(ms) {
@@ -301,7 +312,11 @@ export class McpBrowserDevToolsServer {
       runTabsTool(this.tabRunner, stepTools, this.config.browserFamily),
     );
     if (hidden.size > 0) {
-      tools.push(moreToolsTool(hidden, advertisedDefinition));
+      tools.push(
+        moreToolsTool(hidden, advertisedDefinition, (schema, args) =>
+          this.withDefaultSession(schema, args),
+        ),
+      );
     }
 
     return new Map(tools);
@@ -389,7 +404,7 @@ export class McpBrowserDevToolsServer {
               name: SERVER_NAME,
               version: SERVER_VERSION,
             },
-            instructions: `Browser tools for Chromium (CDP) and Firefox (BiDi). Start with attach_tab, by the tab's url or a targetId from list_tabs or new_tab: it returns the sessionId other tools take and the page's snapshot, one line per visible heading and control (iframes too) with a ref such as e12 or f1e3. get_snapshot reads the page again, far cheaper than a screenshot. To act, prefer run_steps: send the actions you already know, such as every field of a form, in one call: {"sessionId":"<id>","steps":[{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"ref=e4"}}]}. Actions return what changed once the page settles (controls, new text such as a toast, URL, console errors, a new page's snapshot); that is usually the check, so add wait_for only for something later. Read several pages at once with run_tabs and read_text. Locators: ref=e12, until the page navigates; CSS, the first match; text=Foo and name=Foo, the first visible element whose text, or accessible name, equals, else contains, Foo (a label finds its control); role=button[name="Save"], by role and accessible name; a >> b, b inside a; has-text=Foo filters: tr >> has-text=Ada >> text=Delete. Case-sensitive; only refs reach into iframes. more_tools lists and calls the other tools (drag, cookies, request mocking, HAR, performance); they also work as run_steps steps.`,
+            instructions: `Start with attach_tab, by the tab's url or a targetId from list_tabs or new_tab: it returns the page's snapshot, one line per visible heading and control with a ref such as e12 (f1e3 inside an iframe, which only refs reach). Tools then act on the tab attached last unless given another sessionId. To act, prefer run_steps: send the actions you already know, such as every field of a form, in one call: {"steps":[{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"ref=e4"}}]}. Actions return what changed once the page settles, which is usually the check; add wait_for only for something later. Read several pages at once with run_tabs. Locators, case-sensitive: ref=e12 until the page navigates; CSS; text=Foo and name=Foo, the first visible element whose text or accessible name equals, else contains, Foo (a label finds its control); role=button[name="Save"]; a >> b for b inside a, and has-text=Foo to filter: tr >> has-text=Ada >> text=Delete. more_tools lists and calls the other tools (drag, cookies, request mocking, HAR, performance).`,
           });
         case "notifications/initialized":
           return null;
@@ -414,6 +429,43 @@ export class McpBrowserDevToolsServer {
     }
   }
 
+  // A tool that needs a session and got none uses the tab attached last,
+  // while it is still attached, else the only attached tab. Leaving the id
+  // out saves the model writing it into every call.
+  withDefaultSession(schema, args) {
+    // Arguments that are not an object are left for validation to reject.
+    if (
+      !args ||
+      typeof args !== "object" ||
+      Array.isArray(args) ||
+      args.sessionId !== undefined ||
+      !schema?.required?.includes("sessionId")
+    ) {
+      return args;
+    }
+    return { ...args, sessionId: this.defaultSessionId() };
+  }
+
+  defaultSessionId() {
+    const sessions = this.browserAdapter.listSessions();
+    if (
+      this.lastAttachedSessionId &&
+      sessions.some(
+        (session) => session.sessionId === this.lastAttachedSessionId,
+      )
+    ) {
+      return this.lastAttachedSessionId;
+    }
+    if (sessions.length === 1) {
+      return sessions[0].sessionId;
+    }
+    throw new Error(
+      sessions.length === 0
+        ? "No tab is attached: call attach_tab first"
+        : `${sessions.length} tabs are attached and the one attached last is gone; pass the sessionId of one: ${sessions.map((session) => session.sessionId).join(", ")}`,
+    );
+  }
+
   async callTool(params = {}) {
     const startedAt = Date.now();
     let response = null;
@@ -432,7 +484,10 @@ export class McpBrowserDevToolsServer {
         );
       }
 
-      const args = params.arguments ?? {};
+      const args = this.withDefaultSession(
+        tool.definition.inputSchema,
+        params.arguments ?? {},
+      );
       validateValue("arguments", args, tool.definition.inputSchema);
       tool.validate?.(args);
       const result = await tool.handler(args);

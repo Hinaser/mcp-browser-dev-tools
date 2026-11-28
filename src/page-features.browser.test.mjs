@@ -247,6 +247,9 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         session.nodes.some((line) => /^e\d+ button "Delete"/.test(line)),
         session.nodes.join("\n"),
       );
+      // Without a sessionId, a tool works on the tab attached last.
+      const { title } = await call("get_page_state", {});
+      assert.equal(title, "Team");
       await call("detach_tab", { sessionId: session.sessionId });
     },
   );

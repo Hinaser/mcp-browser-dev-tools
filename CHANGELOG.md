@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- `sessionId` can be left out: a tool that needs a session works on the tab attached last while it is still attached, else on the only attached tab, and fails with the attached sessions to choose from when that is unclear. Tool definitions no longer list it as required. Every call an agent writes carried the id: in the comparison benchmark it was 29% of what Sonnet 5.5 wrote into its calls, and output tokens cost the most.
+- Session ids are `s` and seven characters, such as `s4k2x9qa`, instead of UUIDs, so a call that does pass one stays short.
+- The server instructions are 1,095 characters instead of 1,373: they leave out what the tool descriptions already say.
+
 ## [0.5.1] - 2026-11-28
 
 An agent starts on a page that is already open in one call instead of

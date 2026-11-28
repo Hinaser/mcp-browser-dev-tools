@@ -21,7 +21,7 @@ function firstSentence(text) {
 // lists them, describes one, or calls one, so an agent can find and use a
 // tool without every turn paying for its definition. run_steps and
 // run_tabs steps can use them too.
-export function moreToolsTool(hidden, advertise) {
+export function moreToolsTool(hidden, advertise, withDefaultSession) {
   const lookup = (name) => {
     const tool = hidden.get(name);
     if (!tool) {
@@ -72,13 +72,17 @@ export function moreToolsTool(hidden, advertise) {
             group: groupOf(args.name),
           };
         }
+        const toolArgs = withDefaultSession(
+          tool.definition.inputSchema,
+          args.arguments,
+        );
         validateValue(
           "arguments.arguments",
-          args.arguments,
+          toolArgs,
           tool.definition.inputSchema,
         );
-        tool.validate?.(args.arguments);
-        return tool.handler(args.arguments, options);
+        tool.validate?.(toolArgs);
+        return tool.handler(toolArgs, options);
       },
       // A call's result is formatted as the tool itself would format it;
       // the list goes as one line per tool, which costs less than JSON.

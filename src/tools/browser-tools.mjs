@@ -234,6 +234,7 @@ async function attachTab(server, { targetId, url }) {
   const session = await server.browserAdapter.attachToTarget(
     targetId ?? (await tabForUrl(server, url)),
   );
+  server.lastAttachedSessionId = session.sessionId;
   const settled = await settleAfterAttach(server, session.sessionId);
   try {
     const snapshot = await server.browserAdapter.snapshotPage(
