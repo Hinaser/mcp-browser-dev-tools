@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, `launch_browser` and `ensure_browser` no longer start a second Chrome, Edge, or Firefox on a profile that is already open ([#61](https://github.com/Hinaser/mcp-browser-dev-tools/issues/61)). Chrome and Edge handed such a launch to the running browser, which opened another window, and the result said `launched: true` even when the requested endpoint never answered because the running browser listened on another port; Firefox started a second process that kept running without the profile. The broker now checks whether the profile's lock file is held (`lockfile` for Chrome and Edge, `parent.lock` for Firefox) and, as on macOS and Linux, waits for the running browser's endpoint instead
+
 ## [0.4.1] - 2026-10-22
 
 This release fixes a server that never exited after its MCP client went

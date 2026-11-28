@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import path from "node:path";
 
 import { loadConfig } from "./config.mjs";
 import {
+  findProfileProcesses,
   launchBrowser,
   resolveLaunchFamily,
   supportedLaunchFamilies,
@@ -425,4 +427,88 @@ test("launchBrowser ignores non-browser processes that mention the profile", asy
 
   assert.equal(result.launched, true);
   assert.equal(spawned.length, 1);
+});
+
+// Windows: a running browser holds its profile's lock file, so opening it
+// for writing fails with EBUSY.
+function lockOpener(codes) {
+  const opened = [];
+  const fail = (code) => {
+    throw Object.assign(new Error(code), { code });
+  };
+  const openFn = async (file, flags) => {
+    opened.push([file, flags]);
+    const code = codes[path.basename(file)];
+    if (code) {
+      fail(code);
+    }
+    return { close: async () => {} };
+  };
+  const statFn = async (file) => {
+    if (codes[path.basename(file)] === "ENOENT") {
+      fail("ENOENT");
+    }
+    return {};
+  };
+  return { opened, openFn, statFn };
+}
+
+test("findProfileProcesses on Windows reports a held Chrome or Edge lockfile", async () => {
+  const { opened, openFn, statFn } = lockOpener({ lockfile: "EBUSY" });
+
+  const found = await findProfileProcesses("chromium", "C:/profiles/debug", {
+    platform: "win32",
+    openFn,
+    statFn,
+  });
+
+  assert.deepEqual(found, [path.join("C:/profiles/debug", "lockfile")]);
+  assert.deepEqual(opened, [
+    [path.join("C:/profiles/debug", "lockfile"), "r+"],
+  ]);
+});
+
+test("findProfileProcesses on Windows checks Firefox's parent.lock", async () => {
+  const { opened, openFn, statFn } = lockOpener({ "parent.lock": "EBUSY" });
+
+  assert.deepEqual(
+    await findProfileProcesses("firefox", "C:/profiles/fx", {
+      platform: "win32",
+      openFn,
+      statFn,
+    }),
+    [path.join("C:/profiles/fx", "parent.lock")],
+  );
+  // Firefox shares parent.lock with nobody, so a read open is enough.
+  assert.deepEqual(opened, [[path.join("C:/profiles/fx", "parent.lock"), "r"]]);
+});
+
+test("findProfileProcesses on Windows treats a free, missing, or unreadable lock as not in use", async () => {
+  for (const codes of [{}, { lockfile: "ENOENT" }, { lockfile: "EPERM" }]) {
+    const { opened, openFn, statFn } = lockOpener(codes);
+    assert.deepEqual(
+      await findProfileProcesses("edge", "C:/profiles/debug", {
+        platform: "win32",
+        openFn,
+        statFn,
+      }),
+      [],
+    );
+    // A missing lock file is never opened.
+    assert.equal(opened.length, codes.lockfile === "ENOENT" ? 0 : 1);
+  }
+});
+
+test("findProfileProcesses cannot tell from WSL", async () => {
+  const { opened, openFn, statFn } = lockOpener({ lockfile: "EBUSY" });
+
+  assert.deepEqual(
+    await findProfileProcesses("chromium", "/mnt/c/profiles/debug", {
+      platform: "wsl",
+      openFn,
+      statFn,
+    }),
+    [],
+  );
+  assert.deepEqual(opened, []);
 });
