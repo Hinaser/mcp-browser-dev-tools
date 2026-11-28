@@ -1,9 +1,12 @@
-// Runs the benchmark scenarios through headless Claude Code (or the Codex
-// CLI for gpt-* models) against a throwaway headless Chrome, and appends one
-// JSON line per run to bench/results/. See PERFORMANCE.md for the method.
+// Runs the benchmark scenarios through headless Claude Code (the Codex CLI
+// for gpt-* models, the Antigravity CLI for gemini-* models) against a
+// throwaway headless Chrome, and appends one JSON line per run to
+// bench/results/. --server picks the MCP server under test (bench/servers.mjs).
+// See PERFORMANCE.md for the method.
 //
 //   node bench/run.mjs --model claude-sonnet-5-5 --effort medium --repeats 3
 //   node bench/run.mjs --model gpt-6.1-sol --effort medium --modes batch
+//   node bench/run.mjs --model gemini-4-neon --modes batch --server playwright-mcp
 
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -23,6 +26,13 @@ import { parseArgs } from "node:util";
 
 import { startFixtureServer } from "./fixture-server.mjs";
 import { SCENARIOS, scenarioPrompt } from "./scenarios.mjs";
+import {
+  DEFAULT_SERVER,
+  SERVERS,
+  listTools,
+  serverLaunch,
+  serverVersion,
+} from "./servers.mjs";
 
 const REPO_ROOT = new URL("../", import.meta.url);
 const SERVER_NAME = "browser";
@@ -55,6 +65,9 @@ const { values: options } = parseArgs({
       default: SCENARIOS.map((s) => s.id).join(","),
     },
     modes: { type: "string", default: Object.keys(MODES).join(",") },
+    server: { type: "string", default: DEFAULT_SERVER },
+    // The Codex CLI to run, for a newer release than the one on PATH.
+    codex: { type: "string", default: "codex" },
     chrome: {
       type: "string",
       default: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
@@ -80,13 +93,26 @@ const scenarios = options.scenarios.split(",").map((id) => {
   return scenario;
 });
 const modes = options.modes.split(",");
-const isCodex = options.model.startsWith("gpt-");
-if (isCodex && modes.includes("single")) {
-  throw new Error("single mode is not supported for Codex runs yet");
+const agent = options.model.startsWith("gpt-")
+  ? "codex"
+  : options.model.startsWith("gemini-")
+    ? "agy"
+    : "claude";
+if (!SERVERS[options.server]) {
+  throw new Error(
+    `Unknown server ${options.server}; expected one of ${Object.keys(SERVERS).join(", ")}`,
+  );
 }
 for (const mode of modes) {
   if (!MODES[mode]) {
     throw new Error(`Unknown mode ${mode}`);
+  }
+  // The other modes name this server's batching tools.
+  if (options.server !== DEFAULT_SERVER && mode !== "batch") {
+    throw new Error(`${options.server} runs support only batch mode`);
+  }
+  if (agent !== "claude" && mode === "single") {
+    throw new Error(`single mode is not supported for ${agent} runs yet`);
   }
 }
 
@@ -173,8 +199,16 @@ async function openTab(url) {
   return (await response.json()).id;
 }
 
-async function closeTab(targetId) {
-  await fetch(`${cdpOrigin}/json/close/${targetId}`).catch(() => {});
+// Closes every other page, such as Chrome's first blank tab and the tabs of
+// earlier runs, so each run starts with only its own tab and a server that
+// picks "the first page" picks that one.
+async function closeOtherTabs(targetId) {
+  const targets = await (await fetch(`${cdpOrigin}/json/list`)).json();
+  for (const target of targets) {
+    if (target.type === "page" && target.id !== targetId) {
+      await fetch(`${cdpOrigin}/json/close/${target.id}`).catch(() => {});
+    }
+  }
 }
 
 function runClaude({ prompt, mode, runDir, mcpConfigPath }) {
@@ -248,10 +282,13 @@ const CODEX_DISABLED_FEATURES = [
   "goals",
 ];
 
-// OpenAI API standard-tier list prices in USD per 1M tokens, short context,
-// from developers.openai.com/api/docs/pricing on 2026-09-30. Codex under a
-// ChatGPT login reports tokens but no cost, so GPT costs are estimates.
-const OPENAI_PRICES = {
+// API standard-tier list prices in USD per 1M tokens, short context: OpenAI's
+// from developers.openai.com/api/docs/pricing (GPT-6 and GPT-6.1 Sol on
+// 2026-09-30, the rest on 2026-11-28), Google's from
+// aistudio.google.com/docs/pricing on 2026-11-28. Codex under a ChatGPT login
+// and the Antigravity CLI report tokens but no cost, so these costs are
+// estimates.
+const PRICES = {
   "gpt-6-astra": {
     input: 10.0,
     cachedInput: 1.0,
@@ -270,11 +307,30 @@ const OPENAI_PRICES = {
     cacheWrite: 0.125,
     output: 0.5,
   },
+  "gpt-6.2-sol": {
+    input: 2.0,
+    cachedInput: 0.1,
+    cacheWrite: 2.5,
+    output: 10.0,
+  },
+  "gpt-6.1-terra": {
+    input: 1.0,
+    cachedInput: 0.05,
+    cacheWrite: 1.25,
+    output: 5.0,
+  },
+  // Implicit caching only, so no cache writes; output includes thinking.
+  "gemini-4-neon": {
+    input: 3.0,
+    cachedInput: 0.15,
+    cacheWrite: 3.0,
+    output: 15.0,
+  },
 };
 
 // Output tokens include reasoning tokens, which are billed as output.
-function estimateOpenAiCost(model, usage) {
-  const price = OPENAI_PRICES[model];
+function estimateCost(model, usage) {
+  const price = PRICES[model];
   if (!price) {
     return null;
   }
@@ -291,12 +347,7 @@ function tomlString(value) {
   return JSON.stringify(value);
 }
 
-function runCodex({ prompt, runDir, timingLog }) {
-  const env = {
-    MCP_BROWSER_FAMILY: "chromium",
-    CDP_BASE_URL: cdpOrigin,
-    MCP_BROWSER_TIMING_LOG: timingLog,
-  };
+function runCodex({ prompt, runDir, launch }) {
   const args = [
     "exec",
     "--model",
@@ -315,18 +366,153 @@ function runCodex({ prompt, runDir, timingLog }) {
     "-c",
     'web_search="disabled"',
     "-c",
-    `mcp_servers.${SERVER_NAME}.command=${tomlString(process.execPath)}`,
+    `mcp_servers.${SERVER_NAME}.command=${tomlString(launch.command)}`,
     "-c",
-    `mcp_servers.${SERVER_NAME}.args=[${tomlString(fileURLToPath(new URL("cli.mjs", REPO_ROOT)))},"serve"]`,
+    `mcp_servers.${SERVER_NAME}.args=[${launch.args.map(tomlString).join(",")}]`,
     "-c",
     `mcp_servers.${SERVER_NAME}.default_tools_approval_mode="approve"`,
     "-c",
-    `mcp_servers.${SERVER_NAME}.env={${Object.entries(env)
+    `mcp_servers.${SERVER_NAME}.env={${Object.entries(launch.env)
       .map(([key, value]) => `${key}=${tomlString(value)}`)
       .join(",")}}`,
     prompt,
   ];
-  return runAgent("codex", args, runDir);
+  return runAgent(options.codex, args, runDir);
+}
+
+// Gemini models run through the Antigravity CLI (agy). It has no option to
+// hide its built-in tools (shell, files, web, its own browser, subagents), so
+// a PreToolUse hook denies every tool call except this run's server, and deny
+// rules back that up. The server's tools are loaded up front ("eager"), as
+// Claude Code and Codex load them, instead of through call_mcp_tool. The
+// user's own settings still load; --settings overrides the ones that matter.
+const AGY_HOOK = fileURLToPath(new URL("agy-hook.mjs", import.meta.url));
+
+async function runAgy({ prompt, runDir, launch, toolNames }) {
+  const configDir = path.join(runDir, ".agents");
+  await mkdir(configDir);
+  await writeFile(
+    path.join(configDir, "mcp_config.json"),
+    JSON.stringify({
+      mcpServers: {
+        [SERVER_NAME]: {
+          ...launch,
+          tools: Object.fromEntries(
+            toolNames.map((name) => [name, { eager: true }]),
+          ),
+        },
+      },
+    }),
+  );
+  await writeFile(
+    path.join(configDir, "allowed-tools.json"),
+    JSON.stringify({ server: SERVER_NAME, tools: toolNames }),
+  );
+  await writeFile(
+    path.join(configDir, "hooks.json"),
+    JSON.stringify({
+      "benchmark-server-only": {
+        PreToolUse: [
+          {
+            matcher: "*",
+            hooks: [
+              {
+                command: `${JSON.stringify(process.execPath)} ${JSON.stringify(AGY_HOOK)}`,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const settings = {
+    toolPermission: "always-proceed",
+    allowNonWorkspaceAccess: false,
+    trustedWorkspaces: [runDir],
+    permissions: {
+      allow: [`mcp(${SERVER_NAME}/*)`],
+      deny: [
+        "command(*)",
+        "read_url(*)",
+        "execute_url(*)",
+        "download_url(*)",
+        "read_file(*)",
+        "write_file(*)",
+      ],
+    },
+  };
+  // agy lists each effort as its own model id, such as gemini-4-neon-medium.
+  const args = [
+    "-p",
+    prompt,
+    "--model",
+    `${options.model}-${options.effort}`,
+    "--output-format",
+    "stream-json",
+    "--disable-slash-commands",
+    "--settings",
+    JSON.stringify(settings),
+  ];
+  return runAgent("agy", args, runDir);
+}
+
+// agy prints one JSON event per line: init (with the conversation id), a
+// step_update per step, and a result with the reply and token usage. Its
+// num_turns counts user turns, so turns are counted as the model's responses.
+// Its input_tokens exclude cached input, and its output_tokens include
+// thinking.
+function parseAgyStream(stdout) {
+  const toolCalls = {};
+  let result = null;
+  let conversationId = null;
+  let responses = 0;
+  for (const line of stdout.split("\n")) {
+    let event;
+    try {
+      event = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (event.event === "init") {
+      conversationId = event.conversation_id ?? null;
+    }
+    const step = event.step_update;
+    if (step?.state === "DONE") {
+      if (step.step_type === "agent_response") {
+        responses += 1;
+      } else if (step.step_type === "tool" && step.tool_name) {
+        const name = step.tool_name.replace(`mcp_${SERVER_NAME}_`, "");
+        toolCalls[name] = (toolCalls[name] ?? 0) + 1;
+      }
+    }
+    if (event.event === "result") {
+      result = event.result;
+    }
+  }
+  // A failed run keeps its result too, so its token usage is still counted;
+  // the scenario check then fails on the page state or the reply.
+  const usage = result?.usage ?? {};
+  return {
+    toolCalls,
+    conversationId,
+    error:
+      result && result.status !== "SUCCESS"
+        ? (result.error ?? result.status)
+        : null,
+    result: result
+      ? {
+          result: result.response ?? "",
+          num_turns: responses,
+          usage: {
+            input_tokens: usage.input_tokens ?? 0,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: usage.cache_read_tokens ?? 0,
+            output_tokens: usage.output_tokens ?? 0,
+            reasoning_output_tokens: usage.thinking_tokens ?? 0,
+          },
+        }
+      : null,
+  };
 }
 
 // Codex prints one JSON event per line. Its usage counts cached input inside
@@ -464,14 +650,26 @@ await mkdir(resultsDir, { recursive: true });
 const outFile =
   options.out ??
   new URL(
-    `${new Date().toISOString().replace(/[:.]/g, "-")}-${options.model}-${options.effort}.jsonl`,
+    `${new Date().toISOString().replace(/[:.]/g, "-")}-${options.model}-${options.effort}${options.server === DEFAULT_SERVER ? "" : `-${options.server}`}.jsonl`,
     resultsDir,
   ).pathname;
+const agentCommand = { claude: "claude", codex: options.codex, agy: "agy" }[
+  agent
+];
+const agentVersion = execFileSync(agentCommand, ["--version"], {
+  encoding: "utf8",
+}).trim();
 const commit = git(["rev-parse", "--short", "HEAD"]);
 const dirty = git(["status", "--porcelain", "--", "src"]) !== "";
 const packageVersion = JSON.parse(
   await readFile(new URL("package.json", REPO_ROOT), "utf8"),
 ).version;
+
+// The tool definitions are listed once, before Chrome starts: their size is
+// recorded with every run, and agy needs their names to load them up front.
+const toolDefinitions = await listTools(
+  await serverLaunch(options.server, { cdpOrigin, timingLog: "/dev/null" }),
+);
 
 const fixtures = await startFixtureServer({
   fixturesDir: new URL("fixtures/", import.meta.url),
@@ -490,37 +688,36 @@ try {
         const runDir = path.join(workDir, run);
         await mkdir(runDir);
         const timingLog = path.join(runDir, "timing.jsonl");
+        const launch = await serverLaunch(options.server, {
+          cdpOrigin,
+          timingLog,
+        });
         const mcpConfigPath = path.join(runDir, "mcp.json");
         await writeFile(
           mcpConfigPath,
-          JSON.stringify({
-            mcpServers: {
-              [SERVER_NAME]: {
-                command: process.execPath,
-                args: [fileURLToPath(new URL("cli.mjs", REPO_ROOT)), "serve"],
-                env: {
-                  MCP_BROWSER_FAMILY: "chromium",
-                  CDP_BASE_URL: cdpOrigin,
-                  MCP_BROWSER_TIMING_LOG: timingLog,
-                },
-              },
-            },
-          }),
+          JSON.stringify({ mcpServers: { [SERVER_NAME]: launch } }),
         );
 
         const url = `${fixtures.origin}${scenario.path}?run=${run}`;
         const targetId = await openTab(url);
+        await closeOtherTabs(targetId);
         const prompt = scenarioPrompt(scenario, {
           url,
-          targetId,
           hint: MODES[mode].hint,
         });
         const startedAt = Date.now();
-        const claude = isCodex
-          ? await runCodex({ prompt, runDir, timingLog })
-          : await runClaude({ prompt, mode, runDir, mcpConfigPath });
+        const claude =
+          agent === "codex"
+            ? await runCodex({ prompt, runDir, launch })
+            : agent === "agy"
+              ? await runAgy({
+                  prompt,
+                  runDir,
+                  launch,
+                  toolNames: toolDefinitions.names,
+                })
+              : await runClaude({ prompt, mode, runDir, mcpConfigPath });
         const wallMs = Date.now() - startedAt;
-        await closeTab(targetId);
         if (options.transcripts) {
           await mkdir(options.transcripts, { recursive: true });
           await writeFile(
@@ -532,9 +729,20 @@ try {
           );
         }
 
-        const { toolCalls, result, error } = isCodex
-          ? parseCodexStream(claude.stdout)
-          : parseStream(claude.stdout);
+        const { toolCalls, result, error, conversationId } =
+          agent === "codex"
+            ? parseCodexStream(claude.stdout)
+            : agent === "agy"
+              ? parseAgyStream(claude.stdout)
+              : parseStream(claude.stdout);
+        // agy keeps every conversation; this one is of no use to anyone.
+        if (conversationId) {
+          await runAgent(
+            "agy",
+            ["conversations", "clean", "--yes", conversationId],
+            runDir,
+          );
+        }
         const reply = result?.result ?? "";
         const verdict = result
           ? scenario.check({ state: fixtures.state(run), reply })
@@ -549,7 +757,14 @@ try {
           dirty,
           packageVersion,
           chrome: chromeVersion.Browser,
-          agent: isCodex ? "codex" : "claude",
+          serverName: options.server,
+          serverVersion: serverVersion(options.server, packageVersion),
+          toolDefinitions: {
+            count: toolDefinitions.count,
+            chars: toolDefinitions.chars,
+          },
+          agent,
+          agentVersion,
           model: options.model,
           effort: options.effort,
           scenario: scenario.id,
@@ -561,20 +776,21 @@ try {
           durationMs: result?.duration_ms ?? null,
           durationApiMs: result?.duration_api_ms ?? null,
           numTurns: result?.num_turns ?? null,
-          costUsd: isCodex
-            ? result
-              ? estimateOpenAiCost(options.model, usage)
-              : null
-            : (result?.total_cost_usd ?? null),
-          ...(isCodex ? { costEstimated: true } : {}),
+          costUsd:
+            agent === "claude"
+              ? (result?.total_cost_usd ?? null)
+              : result
+                ? estimateCost(options.model, usage)
+                : null,
+          ...(agent === "claude" ? {} : { costEstimated: true }),
           tokens: {
             input: usage.input_tokens ?? 0,
             cacheCreation: usage.cache_creation_input_tokens ?? 0,
             cacheRead: usage.cache_read_input_tokens ?? 0,
             output: usage.output_tokens ?? 0,
-            ...(isCodex
-              ? { reasoning: usage.reasoning_output_tokens ?? 0 }
-              : {}),
+            ...(agent === "claude"
+              ? {}
+              : { reasoning: usage.reasoning_output_tokens ?? 0 }),
           },
           toolCalls,
           server: await readTimingLog(timingLog),

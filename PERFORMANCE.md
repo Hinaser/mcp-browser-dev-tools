@@ -1,8 +1,22 @@
 # Performance
 
-How fast an AI agent finishes browser tasks through this MCP server, and what it costs. Except in [0.5.0 against 0.4.1](#050-against-041), which compares two later builds, every number here is for build `f00bf00`, measured on 2026-10-04 with Chrome 154 headless, Node.js 24.20, and macOS 26.6 on Apple Silicon. Earlier builds' numbers are in this file's history; the previous run, on build `38d4ed2`, is the "before" in the comparisons below. Haiku 5.5, released after that run, was measured on 2026-10-11 on build `c4bbf40` (version 0.4.0) with Chrome 155; that build lists the same default tools as `f00bf00`, so its numbers compare with the others.
+How fast an AI agent finishes browser tasks through this MCP server, and what it costs. Except in [Against other servers](#against-other-servers) and [0.5.0 against 0.4.1](#050-against-041), which measure later builds, every number here is for build `f00bf00`, measured on 2026-10-04 with Chrome 154 headless, Node.js 24.20, and macOS 26.6 on Apple Silicon. Earlier builds' numbers are in this file's history; the previous run, on build `38d4ed2`, is the "before" in the comparisons below. Haiku 5.5, released after that run, was measured on 2026-10-11 on build `c4bbf40` (version 0.4.0) with Chrome 155; that build lists the same default tools as `f00bf00`, so its numbers compare with the others.
 
 Seven models at medium effort ran the four [scenarios](#scenarios) 3 times each with the default tool set (`batch` mode), and Sonnet 5.5 ran them again with one action per call (`single` mode): 96 runs, all passed, $11.72 in total. Haiku 5.5 then ran the four scenarios 3 times in `batch` mode: 12 runs, 11 passed, $0.04. Haiku 4.5's `research` runs were repeated after a fixture fix (see [Method](#method)). Each chart bar is the median of 3 runs, or for a model's bar, the average over the scenarios of each scenario's median.
+
+## Against other servers
+
+On 2026-11-28, six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running: 324 runs, all passed, $15.71 in total. The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/) has the per-model and per-scenario numbers, a feature comparison that includes Claude in Chrome, and every run's record (`docs/data/`).
+
+Per task, the average over the models of each model's average over the scenarios of each scenario's median:
+
+| Server                | Wall time | Turns | Cost   |
+| --------------------- | --------- | ----- | ------ |
+| mcp-browser-dev-tools | 18.2 s    | 5.1   | $0.045 |
+| Playwright MCP        | 23.2 s    | 7.5   | $0.046 |
+| Chrome DevTools MCP   | 23.0 s    | 7.8   | $0.051 |
+
+Earlier the same day, the same benchmark against 0.5.0 put this server at 22.0 s, 7.1 turns, and $0.053, with Playwright MCP at 24.3 s, 7.9 turns, and $0.047 and Chrome DevTools MCP at 23.3 s, 7.8 turns, and $0.052: every run started with `list_tabs` and `attach_tab`, and then read the page with `get_snapshot` or `read_text`, so the short tasks (`board-archive`, `compact-layout`) took 2 to 3 turns more than with the others, and Opus 5.5 was slower and more expensive here than with either. 0.5.1's `attach_tab` by URL, which returns the page's snapshot, removed those calls. Playwright MCP stays the cheapest for five of the six models: a batch is written by the model, and output tokens cost several times what input does.
 
 ## Model comparison
 
@@ -173,12 +187,14 @@ Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the t
 
 ## Method
 
-`bench/run.mjs` runs every scenario through headless Claude Code, or through the Codex CLI for `gpt-*` models, with a fresh MCP server per run.
+`bench/run.mjs` runs every scenario through headless Claude Code, through the Codex CLI for `gpt-*` models, or through the Antigravity CLI for `gemini-*` models, with a fresh MCP server per run.
 
 - **Browser.** A throwaway headless Chrome with its own temporary profile, on port 9333, so benchmark runs never touch a real profile.
 - **Pages.** `bench/fixture-server.mjs` serves the fixture pages from `bench/fixtures/` on loopback, with no network access. It keeps per-run state (what was submitted, how many attempts were made) so a run can be judged by what actually happened on the page. Until `275faa1`, an article's "Back to results" link dropped the run id, so an agent that clicked back and forth read another run's codenames; Haiku 4.5 does that, and its `research` runs here were made after the fix.
-- **Agent.** `claude -p` with `--model` and `--effort`, isolated from the machine it runs on: `--setting-sources ""` (no user or project `CLAUDE.md` or settings), `--strict-mcp-config` with only this server, `--tools ""` (no built-in tools such as Bash or Read), and `--allowedTools mcp__browser`. The runner opens the tab and gives the agent its URL and target id.
-- **GPT models.** `codex exec --json` with `--ignore-user-config`, `--ephemeral`, a read-only sandbox, only this server (its tools approved in advance), and Codex's built-in browser, shell, web, app, and plugin tools turned off. Codex calls MCP tools through its code-mode `exec` tool, which stays on. Codex also loads the user's global `~/.codex/AGENTS.md` whatever the flags, so that file was moved aside during the GPT runs, matching the Claude runs, which load no user instructions.
+- **Agent.** `claude -p` with `--model` and `--effort`, isolated from the machine it runs on: `--setting-sources ""` (no user or project `CLAUDE.md` or settings), `--strict-mcp-config` with only this server, `--tools ""` (no built-in tools such as Bash or Read), and `--allowedTools mcp__browser`. The runner opens the tab and gives the agent its URL. Until `7d07f25` the prompt also gave the tab's target id and asked the agent to attach to it, which suits only this server's `attach_tab`; since then every agent finds the tab itself: with this server, by `list_tabs` and then `attach_tab` before 0.5.1, and by `attach_tab` with the URL from 0.5.1.
+- **GPT models.** `codex exec --json` with `--ignore-user-config`, `--ephemeral`, a read-only sandbox, only this server (its tools approved in advance), and Codex's built-in browser, shell, web, app, and plugin tools turned off. Codex calls MCP tools through its code-mode `exec` tool, which stays on. Codex also loads the user's global `~/.codex/AGENTS.md` whatever the flags, so that file was moved aside during the GPT runs, matching the Claude runs, which load no user instructions. `--codex <path>` runs a newer Codex CLI than the one on `PATH`; GPT-6.2 Sol needs 0.172.0 or later.
+- **Gemini models.** `agy -p` with `--output-format stream-json`, the model id with its effort (`gemini-4-neon-medium`), and the server's tools loaded up front from a per-run `.agents/mcp_config.json`. The Antigravity CLI cannot hide its built-in tools (shell, files, web, its own browser, subagents), so a per-run `PreToolUse` hook (`bench/agy-hook.mjs`) denies every tool call except the server's tools by exact name, and `--settings` adds deny rules for commands, files, and URLs. The user's own settings still load; the ones that matter are overridden by `--settings`. Each run's saved conversation is deleted afterwards.
+- **Other servers.** `--server playwright-mcp` or `--server chrome-devtools-mcp` runs the same scenarios against Playwright MCP or Chrome DevTools MCP instead (`bench/servers.mjs`): a pinned release installed into `bench/.servers/` on first use, with its default tool set, attached to the runner's headless Chrome. They run behind `bench/mcp-proxy.mjs`, which passes the protocol through unchanged and logs each tool call's time and result size in this server's timing-log format. Only `batch` mode applies to them. Each record names the server and its version and the size of the server's tool definitions. `bench/site.mjs` turns these runs into the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/).
 - **Fixed overhead.** Answering "OK" with the same isolation and server takes 2.2–4.2 s through Claude Code and 4.1–8.6 s through Codex, so the CLI accounts for a few seconds of each run, not the gap between the models.
 - **Modes.**
   - `single`: `run_steps` and `run_tabs` are disallowed, so every action and check is its own tool call.
@@ -191,12 +207,12 @@ Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the t
 Metrics in the tables:
 
 - **Wall time**: from starting `claude -p` or `codex exec` until it exits.
-- **Turns**: model turns reported by Claude Code. Codex does not report turns, so for GPT models it is tool calls plus the final answer.
+- **Turns**: model turns reported by Claude Code. Codex does not report turns, so for GPT models it is tool calls plus the final answer. For Gemini models it is the model responses the Antigravity CLI reports, since its own turn count counts user turns.
 - **Tool calls**: browser tool calls made by the agent.
 - **Server time**: total time the server spent inside tool calls.
 - **Response chars**: total text returned by the tools, a rough measure of how much the tools add to the context.
 - **Input tokens**: uncached, cache-write, and cache-read input tokens added together.
-- **Cost**: the `total_cost_usd` Claude Code reports. For GPT models, an estimate from OpenAI's standard short-context list prices on 2026-09-30 (per 1M tokens: GPT-6-Astra $10.00 input, $1.00 cached input, $50.00 output; GPT-6.1 Sol $2.00, $0.10, $10.00; GPT-6-Luna $0.10, $0.01, $0.50), counting reasoning tokens as output.
+- **Cost**: the `total_cost_usd` Claude Code reports. For GPT models, an estimate from OpenAI's standard short-context list prices (per 1M tokens: GPT-6-Astra $10.00 input, $1.00 cached input, $50.00 output; GPT-6.1 Sol $2.00, $0.10, $10.00; GPT-6-Luna $0.10, $0.01, $0.50, all on 2026-09-30; GPT-6.2 Sol $2.00, $0.10, $10.00 and GPT-6.1 Terra $1.00, $0.05, $5.00 on 2026-11-28), counting reasoning tokens as output. For Gemini 4 Neon, an estimate from Google's standard list price on 2026-11-28 ($3.00 input, $0.15 cached input, $15.00 output including thinking).
 
 ### Running it
 
@@ -204,15 +220,17 @@ Metrics in the tables:
 node bench/run.mjs --model claude-sonnet-5-5 --effort medium --repeats 3 --modes single
 node bench/run.mjs --model claude-sonnet-5-5 --effort medium --repeats 3 --modes batch
 node bench/run.mjs --model gpt-6.1-sol --effort medium --repeats 3 --modes batch
+node bench/run.mjs --model gemini-4-neon --effort medium --repeats 3 --modes batch
+node bench/run.mjs --model claude-sonnet-5-5 --repeats 3 --modes batch --server playwright-mcp --cdp-port 9334
 node bench/report.mjs --out docs/images bench/results/<single>.jsonl bench/results/<batch>.jsonl ...
 node bench/report.mjs --out docs/images --per-model bench/results/<model>.jsonl ...
 ```
 
-`--scenarios` and `--modes` take comma-separated lists, and `--transcripts <dir>` saves each run's stream-json transcript there. Raw results go to `bench/results/`, which is not committed; each line records the build, model, effort, Chrome version, verdict, timings, token usage, tool calls, and the per-call server timings. `bench/report.mjs` prints the tables in this file from result files, in the order given; with `--out` it writes the per-scenario charts, and with `--per-model` the per-model charts instead. The runner needs macOS Chrome at its default path, or `--chrome <path>`, and a logged-in `claude` CLI (or `codex` CLI for GPT models).
+`--scenarios` and `--modes` take comma-separated lists, and `--transcripts <dir>` saves each run's stream-json transcript there. Raw results go to `bench/results/`, which is not committed; each line records the build, model, effort, Chrome version, verdict, timings, token usage, tool calls, and the per-call server timings. `bench/report.mjs` prints the tables in this file from result files, in the order given; with `--out` it writes the per-scenario charts, and with `--per-model` the per-model charts instead. The runner needs macOS Chrome at its default path, or `--chrome <path>`, and a logged-in `claude` CLI (or `codex` CLI for GPT models, `agy` for Gemini models), and `pnpm` to install the other servers. To compare servers under the same conditions, run them at the same time with a different `--cdp-port` each.
 
 ## Scenarios
 
-The source of truth is `bench/scenarios.mjs` (task prompts and success checks) and `bench/fixtures/` (the pages). Every prompt starts with the tab's URL and target id and asks the agent to attach to it; except in `research`, it also asks the agent not to open other tabs. In `batch-hinted` mode, the `research` prompt also suggests `run_tabs`.
+The source of truth is `bench/scenarios.mjs` (task prompts and success checks) and `bench/fixtures/` (the pages). Every prompt starts with the tab's URL (and until `7d07f25` its target id, with a request to attach to it); except in `research`, it also asks the agent not to open other tabs. In `batch-hinted` mode, the `research` prompt also suggests `run_tabs`.
 
 | Id               | What the agent must do                                                                                                                                                                                                                                                                                                                                                       | Passes when                                                                                                                                    |
 | ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
