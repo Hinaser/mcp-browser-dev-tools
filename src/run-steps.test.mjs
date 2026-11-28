@@ -1015,3 +1015,268 @@ test("run_steps tracks the frame when every action names an element in it", asyn
   assert.deepEqual(frames, ["f2", null, "f2"]);
   assert.deepEqual(value.changes.updated, ['f2e2 checkbox "Digest" checked']);
 });
+
+// A manager whose pages can be watched: it logs each tool call and each
+// change-tracking phase ("watch" for a baseline that only watches), and
+// reports a page that is already quiet.
+function createWatchedServer() {
+  const manager = createFakeManager();
+  const log = [];
+  for (const [method, name] of [
+    ["click", "click"],
+    ["type", "type"],
+    ["navigate", "navigate"],
+    ["evaluate", "evaluate_js"],
+    ["readText", "read_text"],
+    ["waitFor", "wait_for"],
+    ["inspectElement", "inspect"],
+  ]) {
+    manager[method] = async (sessionId, selector) => {
+      log.push(name);
+      return {
+        selector,
+        found: true,
+        node: { visible: true, innerText: "ok" },
+      };
+    };
+  }
+  manager.pendingRequests = async () => [];
+  manager.trackChanges = async (sessionId, phase, options) => {
+    const frame = options.frameKey ? `:${options.frameKey}` : "";
+    log.push((options.watchOnly ? "watch" : phase) + frame);
+    if (phase === "baseline") {
+      return { documentId: "doc-1" };
+    }
+    if (phase === "status") {
+      return { document: "same", quietMs: 1000 };
+    }
+    return {
+      newDocument: false,
+      added: { lines: [], more: 0 },
+      removed: { lines: [], more: 0 },
+      updated: { lines: [], more: 0 },
+      text: { items: [], more: 0 },
+    };
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+  server.changeTracker.quietMs = 5;
+  server.changeTracker.pollMs = 1;
+  // Repeated polls of one wait count once.
+  const phases = () =>
+    log.filter(
+      (entry, index) => !entry.startsWith("status") || log[index - 1] !== entry,
+    );
+  return { server, log, phases };
+}
+
+const READ = { tool: "evaluate_js", arguments: { expression: "1" } };
+const CLICK = { tool: "click", arguments: { selector: "#go" } };
+
+test("run_steps waits for the page before the step that reads it after an action", async () => {
+  const { server, phases } = createWatchedServer();
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      READ,
+      CLICK,
+      { tool: "type", arguments: { selector: "#q", text: "a" } },
+      READ,
+      READ,
+      CLICK,
+      READ,
+    ],
+  });
+
+  const { steps } = response.result.structuredContent;
+  // No wait before the first read. One watch covers the two actions and
+  // ends with the wait before the read that follows them; the read after
+  // that does not wait; the next action starts a new watch. The batch's
+  // own report comes last.
+  assert.deepEqual(phases(), [
+    "baseline",
+    "evaluate_js",
+    "watch",
+    "click",
+    "type",
+    "status",
+    "stop",
+    "evaluate_js",
+    "evaluate_js",
+    "watch",
+    "click",
+    "status",
+    "stop",
+    "evaluate_js",
+    "status",
+    "report",
+  ]);
+  assert.deepEqual(
+    steps.map((step) => "settledMs" in step),
+    [false, false, false, true, false, false, true],
+  );
+  assert.equal("settled" in steps[3], false);
+});
+
+test("run_steps does not wait before sleep or wait_for, and still waits before the read after them", async () => {
+  const { server, phases } = createWatchedServer();
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      CLICK,
+      { tool: "sleep", arguments: { ms: 1 } },
+      { tool: "wait_for", arguments: { selector: "#done" } },
+      { tool: "read_text" },
+    ],
+  });
+
+  assert.deepEqual(phases(), [
+    "baseline",
+    "watch",
+    "click",
+    "wait_for",
+    "status",
+    "stop",
+    "read_text",
+    "status",
+    "report",
+  ]);
+  const { steps } = response.result.structuredContent;
+  assert.equal("settledMs" in steps[2], false);
+  assert.equal("settledMs" in steps[3], true);
+});
+
+test("run_steps watches a page it navigated to once it has loaded, without reporting changes", async () => {
+  const { server, phases } = createWatchedServer();
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      { tool: "navigate", arguments: { url: "https://example.com/app" } },
+      READ,
+    ],
+  });
+
+  assert.deepEqual(phases(), [
+    "navigate",
+    "watch",
+    "status",
+    "stop",
+    "evaluate_js",
+  ]);
+  const value = response.result.structuredContent;
+  assert.equal("changes" in value, false);
+  assert.equal("settledMs" in value.steps[1], true);
+});
+
+test("run_steps ends a watch before navigating away from its page", async () => {
+  const { server, phases } = createWatchedServer();
+  await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      CLICK,
+      { tool: "navigate", arguments: { url: "https://example.com/app" } },
+      CLICK,
+      READ,
+    ],
+  });
+  assert.deepEqual(phases(), [
+    "baseline",
+    "watch",
+    "click",
+    "stop",
+    "navigate",
+    "watch",
+    "click",
+    "status",
+    "stop",
+    "evaluate_js",
+    "status",
+    "report",
+  ]);
+});
+
+test("run_steps leaves a navigation that does not wait for the load alone", async () => {
+  const { server, log } = createWatchedServer();
+  await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      {
+        tool: "navigate",
+        arguments: { url: "https://example.com/app", waitUntil: "none" },
+      },
+      READ,
+    ],
+  });
+  assert.deepEqual(log, ["navigate", "evaluate_js"]);
+});
+
+test("run_steps does not watch a batch in which nothing reads the page", async () => {
+  const { server, log } = createWatchedServer();
+  await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [CLICK, { tool: "type", arguments: { selector: "#q", text: "a" } }],
+  });
+  assert.deepEqual(
+    log.filter((entry) => entry !== "status"),
+    ["baseline", "click", "type", "report"],
+  );
+});
+
+test("run_steps watches the frame an action names along with the top page", async () => {
+  const { server, phases } = createWatchedServer();
+  await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [{ tool: "click", arguments: { selector: "ref=f2e5" } }, READ],
+  });
+  assert.deepEqual(phases(), [
+    "baseline:f2",
+    "watch",
+    "watch:f2",
+    "click",
+    "status",
+    "status:f2",
+    "stop",
+    "stop:f2",
+    "evaluate_js",
+    "status:f2",
+    "report:f2",
+  ]);
+});
+
+test("run_steps waits before the conditions of if and repeat and says so", async () => {
+  const { server, phases } = createWatchedServer();
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      CLICK,
+      {
+        tool: "if",
+        arguments: { condition: { selector: "#done" }, then: [] },
+      },
+      {
+        tool: "repeat",
+        arguments: { steps: [CLICK], until: { selector: "#done" }, max: 1 },
+      },
+    ],
+  });
+  assert.deepEqual(phases(), [
+    "baseline",
+    "watch",
+    "click",
+    "status",
+    "stop",
+    "inspect",
+    "watch",
+    "click",
+    "status",
+    "stop",
+    "inspect",
+    "status",
+    "report",
+  ]);
+  const [, branch, loop] = response.result.structuredContent.steps;
+  assert.equal("settledMs" in branch.result.checked[0], true);
+  assert.equal("settledMs" in loop.result.runs[0].until, true);
+});

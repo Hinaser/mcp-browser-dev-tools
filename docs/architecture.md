@@ -85,6 +85,7 @@ The broker exposes stable, task-oriented MCP tools instead of raw protocol metho
 - `get_snapshot`
 - `get_document`
 - `inspect_element`
+- `query_elements`
 - `take_screenshot`
 - `get_events`
 - `run_steps`

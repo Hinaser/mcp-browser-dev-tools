@@ -178,7 +178,9 @@ export class ChangeTracker {
   // mid-navigation, or blocks scripts), and the action then reports nothing.
   // With frameKey, the changes are those inside that frame (an action on
   // an element named by a frame ref).
-  async begin(sessionId, frameKey = null) {
+  // With watchOnly, the baseline takes no snapshot: it serves
+  // waitUntilQuiet and ends with stop, never with a report.
+  async begin(sessionId, frameKey = null, { watchOnly = false } = {}) {
     const changeId = crypto.randomUUID();
     const startedAt = new Date().toISOString();
     const active = this.activeIds(sessionId);
@@ -192,6 +194,7 @@ export class ChangeTracker {
           owner: this.owner,
           active: Array.from(active),
           ...(frameKey ? { frameKey } : {}),
+          ...(watchOnly ? { watchOnly } : {}),
         },
       );
       return { sessionId, changeId, documentId, startedAt, frameKey };
@@ -235,10 +238,19 @@ export class ChangeTracker {
     }
   }
 
-  // Waits until the DOM is quiet and the action's requests are done, or a
-  // navigation it started has loaded, within the settle and navigation
-  // limits; then asks the page for the report.
-  async settle(baseline) {
+  // Waits until the DOM is quiet and the requests and short timers started
+  // since the baseline are done, or a navigation has loaded, within the
+  // settle and navigation limits.
+  //
+  // A batch waits like this before a step that reads the page, with:
+  // endedAt, when the step that changed the page ended; since, to count
+  // requests from before the baseline (a navigation step is watched only
+  // once its page has loaded); and animations, to also wait for transitions
+  // and animations that are about to end, since the step looks at the page.
+  async waitUntilQuiet(
+    baseline,
+    { endedAt = Date.now(), since, animations = false } = {},
+  ) {
     const { sessionId, changeId, documentId, startedAt, frameKey } = baseline;
     const ids = {
       changeId,
@@ -246,13 +258,12 @@ export class ChangeTracker {
       owner: this.owner,
       ...(frameKey ? { frameKey } : {}),
     };
-    const actionEndedAt = Date.now();
     let pending;
+    let status;
     let timedOut = false;
     while (true) {
-      const elapsed = Date.now() - actionEndedAt;
-      pending = await this.pending(sessionId, startedAt);
-      let status;
+      const elapsed = Date.now() - endedAt;
+      pending = await this.pending(sessionId, since ?? startedAt);
       try {
         status = await this.browserAdapter.trackChanges(
           sessionId,
@@ -274,6 +285,7 @@ export class ChangeTracker {
         elapsed >= this.quietMs &&
         status.quietMs >= this.quietMs &&
         !(status.timers > 0) &&
+        !(animations && status.animations > 0) &&
         pending.length === 0;
       if (
         status.document === "new" &&
@@ -292,6 +304,20 @@ export class ChangeTracker {
       }
       await sleep(this.pollMs);
     }
+    return { pending, timedOut, lost: status.lost === true };
+  }
+
+  // Waits for the page to settle after the action, then asks the page for
+  // the report.
+  async settle(baseline) {
+    const { sessionId, changeId, documentId, startedAt, frameKey } = baseline;
+    const ids = {
+      changeId,
+      documentId,
+      owner: this.owner,
+      ...(frameKey ? { frameKey } : {}),
+    };
+    const { pending, timedOut } = await this.waitUntilQuiet(baseline);
 
     let report;
     try {

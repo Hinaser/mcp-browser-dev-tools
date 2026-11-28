@@ -15,6 +15,12 @@ test("frame refs name a frame and an element in it", () => {
     frameKey: "f2",
     selector: "ref=e17",
   });
+  // A frame ref can start a chain; the rest is looked up inside the frame.
+  assert.deepEqual(parseFrameRef("ref=f2e17 >> text=Pay"), {
+    frameKey: "f2",
+    selector: "ref=e17 >> text=Pay",
+  });
+  assert.equal(parseFrameRef("ref=f2e17x"), null);
   assert.equal(parseFrameRef("ref=e3"), null);
   assert.equal(parseFrameRef("#save"), null);
   assert.equal(parseFrameRef(undefined), null);

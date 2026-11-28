@@ -142,29 +142,42 @@ export class TabRunner {
     let sessionId = tab.sessionId;
 
     const work = (async () => {
-      if (tab.url !== undefined) {
-        ({ targetId: opened } = await this.browserAdapter.createTab(
-          "about:blank",
-          { browserFamily: options.browserFamily },
-        ));
-        if (controller.signal.aborted) {
-          return null;
-        }
-        ({ sessionId } = await this.browserAdapter.attachToTarget(opened));
-        if (controller.signal.aborted) {
-          return null;
-        }
-        await this.browserAdapter.navigate(sessionId, tab.url, {
-          waitUntil: tab.waitUntil,
-        });
-      }
-      return this.stepRunner.executeSteps(tab.steps, {
+      const context = {
         sessionId,
         continueOnError: options.continueOnError,
         images,
         count: 0,
         signal: controller.signal,
-      });
+        settles: this.stepRunner.readsPage(tab.steps),
+      };
+      try {
+        if (tab.url !== undefined) {
+          ({ targetId: opened } = await this.browserAdapter.createTab(
+            "about:blank",
+            { browserFamily: options.browserFamily },
+          ));
+          if (controller.signal.aborted) {
+            return null;
+          }
+          ({ sessionId } = await this.browserAdapter.attachToTarget(opened));
+          context.sessionId = sessionId;
+          if (controller.signal.aborted) {
+            return null;
+          }
+          // The first step that reads the page waits for what the page
+          // fetches and renders after its load event.
+          const since = new Date().toISOString();
+          await this.browserAdapter.navigate(sessionId, tab.url, {
+            waitUntil: tab.waitUntil,
+          });
+          if (!["none", "interactive"].includes(tab.waitUntil)) {
+            await this.stepRunner.settleAfterNavigation(context, since);
+          }
+        }
+        return await this.stepRunner.executeSteps(tab.steps, context);
+      } finally {
+        await this.stepRunner.stopWatching(context).catch(() => {});
+      }
     })();
 
     const timeout = timeoutAfter(options.timeoutMs);

@@ -8,9 +8,16 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- Locators can be scoped: `a >> b` looks for `b` inside the elements `a` matches, and the part `has-text=Foo` keeps the elements whose text contains `Foo`. `[role=dialog] >> text=Delete` is the Delete button in the dialog rather than the one in a row behind it, and `tr >> has-text=Ada >> text=Delete` is the one in Ada's row. A ref, including a frame ref, can start a chain. Agents were clicking such buttons through `evaluate_js`, which skips the checks a real click makes: in real sessions, 85% of 422 scripted clicks picked their element by text or label inside a CSS scope.
+- `query_elements` lists every element a locator matches, each with a ref and a line as in `get_snapshot`, and on request its box, named attributes, and computed styles. It reads what agents wrote `evaluate_js` for (the rows of a list, which buttons are disabled, the width of each card) and works with `MCP_BROWSER_ENABLE_EVAL=0`. It is in the default tool set.
+- Inside `run_steps` and `run_tabs`, a step that reads the page (`evaluate_js`, `take_screenshot`, `get_snapshot`, `read_text`, `query_elements`, the condition of an `if` or `repeat`, and the other read-only tools) first waits for the page to settle when an earlier step acted on it, scrolled it, or navigated: no DOM mutations for 150 ms, the requests and short timers those steps started finished, and CSS transitions and animations with at most a second left done, for at most 2 s (10 s while a navigation an action started loads). The step reports `settledMs`. Until now only the end of a batch waited, so `click` then `take_screenshot` saw the page before it reacted and agents padded batches with `sleep`: a fifth of all steps in real sessions.
+
 ### Changed
 
-- `click`, `hover`, `type`, `select`, `press_key`, `scroll`, `upload_file`, and `wait_for` describe the element they acted on or waited for in one line, `element`, such as `button "Saving…" disabled`, instead of `node`, the full description with attributes, box, styles, and up to 1,200 characters of HTML. In 35 real agent sessions that description was half of everything `run_steps` returned, about 1,500 characters per click. `inspect_element` still returns it.
+- `click`, `hover`, `type`, `select`, `press_key`, `scroll`, `upload_file`, and `wait_for` describe the element they acted on or waited for in one line, `element`, such as `button "Saving…" disabled`, instead of `node`, the full description with attributes, box, styles, and up to 1,200 characters of HTML. In real sessions that description was half of everything `run_steps` returned, about 1,500 characters per click. `inspect_element` still returns it.
+- `inspect_element` moves from the default tool set to the `state` group, where `more_tools` and `run_steps` still reach it; `query_elements` takes its place. No agent called it in 35 real sessions, and 3 of 465 benchmark runs did. The default set stays at 24 tools.
 
 ## [0.4.1] - 2026-10-22
 

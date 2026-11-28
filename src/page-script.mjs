@@ -693,6 +693,101 @@ export function pageScript(payload) {
     };
   }
 
+  // The elements a locator matches, each with a ref and what its line
+  // needs, and on request its box, attributes, and computed styles.
+  function queryElements() {
+    const result = {
+      browserFamily: payload.browserFamily,
+      selector: payload.selector,
+    };
+    const { elements: matches, ...resolved } = resolveLocatorAll(
+      payload.selector,
+    );
+    if (resolved.error) {
+      return {
+        ...result,
+        found: false,
+        locator: summarizeLocator(resolved),
+        error: resolved.error,
+      };
+    }
+    pruneRefs(refRegistry());
+    const names = (list) => (Array.isArray(list) ? list.map(String) : []);
+    const attributes = names(payload.attributes);
+    const styles = names(payload.styles);
+    const tenth = (value) => Math.round(value * 10) / 10;
+    return {
+      ...result,
+      count: matches.length,
+      elements: matches.slice(0, payload.limit).map((element) => {
+        const entry = {
+          ref: refFor(element),
+          node: {
+            tagName: element.tagName,
+            id: element.getAttribute("id"),
+            className: element.getAttribute("class"),
+            attributes: {
+              type: element.getAttribute("type"),
+              "aria-checked": element.getAttribute("aria-checked"),
+            },
+            // A password's value stays in the page; the line says filled.
+            value:
+              "value" in element && typeof element.value === "string"
+                ? isPassword(element)
+                  ? element.value && "filled"
+                  : clipText(element.value)
+                : null,
+            accessibleName:
+              clipText(normalizeText(getAccessibleName(element))) || null,
+            role: inferRole(element),
+            visible: isVisible(element),
+            disabled: isDisabled(element),
+            checked: "checked" in element ? Boolean(element.checked) : null,
+          },
+        };
+        if (payload.box) {
+          const rect = element.getBoundingClientRect();
+          entry.box = {
+            x: tenth(rect.x),
+            y: tenth(rect.y),
+            width: tenth(rect.width),
+            height: tenth(rect.height),
+          };
+        }
+        if (attributes.length > 0) {
+          entry.attributes = Object.fromEntries(
+            attributes.map((name) => [
+              name,
+              isPassword(element) && name.toLowerCase() === "value"
+                ? null
+                : element.getAttribute(name),
+            ]),
+          );
+        }
+        if (styles.length > 0) {
+          const computed = getComputedStyle(element);
+          entry.styles = Object.fromEntries(
+            styles.map((name) => [
+              name,
+              computed
+                .getPropertyValue(
+                  name.startsWith("--")
+                    ? name
+                    : name.replace(
+                        /[A-Z]/g,
+                        (letter) => "-" + letter.toLowerCase(),
+                      ),
+                )
+                .trim(),
+            ]),
+          );
+        }
+        return entry;
+      }),
+      nextRef: refRegistry().next,
+    };
+  }
+
   // Actions report what they changed. change_baseline records the visible
   // headings and controls, and the text of live regions, before the action
   // and watches the DOM; change_status tells the server how long the DOM has
@@ -998,6 +1093,22 @@ export function pageScript(payload) {
 
   function changeBaseline() {
     dropAbandonedStates();
+    // A watch only tells when the page is quiet, so it takes no snapshot.
+    // It follows a new action, so a timer handler that ran under an earlier
+    // watch counts again.
+    if (payload.watchOnly) {
+      startChangeTracking({
+        id: payload.changeId,
+        owner: payload.owner,
+        createdAt: Date.now(),
+        touched: new Set(),
+        revealed: new Set(),
+        lastMutationAt: Date.now(),
+        observer: null,
+      });
+      timerWatch().ran = new WeakSet();
+      return { documentId: documentId() };
+    }
     pruneRefs(refRegistry());
     const { lines, beyond } = changeSnapshot();
     startChangeTracking({
@@ -1015,6 +1126,37 @@ export function pageScript(payload) {
       observer: null,
     });
     return { documentId: documentId(), nextRef: refRegistry().next };
+  }
+
+  // CSS transitions and animations that are running and end within a
+  // second: a page showing one has not reached the state it is moving to.
+  // Endless ones, such as a spinner, never count.
+  const ANIMATION_WAIT_MS = 1000;
+
+  function finishingAnimations() {
+    if (typeof document.getAnimations !== "function") {
+      return 0;
+    }
+    try {
+      return document.getAnimations().filter((animation) => {
+        const end = animation.effect?.getComputedTiming?.().endTime;
+        const now = animation.currentTime;
+        const rate = animation.playbackRate;
+        if (
+          animation.playState !== "running" ||
+          typeof end !== "number" ||
+          typeof now !== "number" ||
+          !rate
+        ) {
+          return false;
+        }
+        // Time left on the clock: played backwards, it ends at zero.
+        const left = rate > 0 ? (end - now) / rate : now / -rate;
+        return left <= ANIMATION_WAIT_MS;
+      }).length;
+    } catch {
+      return 0;
+    }
   }
 
   function changeStatus() {
@@ -1038,6 +1180,7 @@ export function pageScript(payload) {
         readyState: document.readyState,
         quietMs: Date.now() - watcher.lastMutationAt,
         timers: pendingTimers(watcher),
+        animations: finishingAnimations(),
       };
     }
     const state = states.get(payload.changeId);
@@ -1048,6 +1191,7 @@ export function pageScript(payload) {
       document: "same",
       quietMs: Date.now() - state.lastMutationAt,
       timers: pendingTimers(state),
+      animations: finishingAnimations(),
     };
   }
 
@@ -1335,119 +1479,245 @@ export function pageScript(payload) {
     }
   }
 
-  function resolveLocator(rawLocator) {
-    const locator = typeof rawLocator === "string" ? rawLocator.trim() : "";
-    if (!locator) {
-      throw new Error("selector must be a non-empty string");
-    }
-
-    if (locator.startsWith("ref=")) {
-      const query = locator.slice(4).trim();
-      const { element, error } = resolveRef(query);
-      const resolved = { locator, strategy: "ref", query, element };
-      if (error) {
-        resolved.error = error;
+  // The elements one part of a locator matches, in document order. scopes
+  // are the elements the part before it matched (null for the whole page):
+  // the part then looks inside them. Without all, the search stops at the
+  // first match.
+  function matchLocatorPart(part, scopes, all) {
+    const candidates = () =>
+      scopes
+        ? scopes.flatMap((scope) => Array.from(scope.querySelectorAll("*")))
+        : collectCandidates();
+    const pick = (list, test) => {
+      if (all) {
+        return Array.from(new Set(list.filter(test)));
       }
-      return resolved;
+      const first = list.find(test);
+      return first ? [first] : [];
+    };
+    // Prefers elements that pass exact; falls back to those that pass loose.
+    const pickEither = (list, exact, loose) => {
+      const matches = pick(list, exact);
+      return matches.length > 0 ? matches : pick(list, loose);
+    };
+
+    if (part.startsWith("ref=")) {
+      const query = part.slice(4).trim();
+      if (scopes) {
+        return {
+          strategy: "ref",
+          query,
+          elements: [],
+          error: "ref= can only start a locator",
+        };
+      }
+      const { element, error } = resolveRef(query);
+      return {
+        strategy: "ref",
+        query,
+        elements: element ? [element] : [],
+        ...(error ? { error } : {}),
+      };
     }
 
-    if (locator.startsWith("text=")) {
-      const query = normalizeText(locator.slice(5));
-      const candidates = collectCandidates();
-      const match =
-        candidates.find(
+    if (part.startsWith("has-text=")) {
+      const query = normalizeText(part.slice(9));
+      if (!scopes) {
+        return {
+          strategy: "has-text",
+          query,
+          elements: [],
+          error:
+            "has-text= filters the elements of the locator before it, for example tr >> has-text=Foo",
+        };
+      }
+      return {
+        strategy: "has-text",
+        query,
+        elements: pick(scopes, (element) =>
+          normalizeText(getVisibleText(element)).includes(query),
+        ),
+      };
+    }
+
+    if (part.startsWith("text=")) {
+      const query = normalizeText(part.slice(5));
+      return {
+        strategy: "text",
+        query,
+        elements: pickEither(
+          candidates(),
           (element) =>
             isVisible(element) &&
             normalizeText(getVisibleText(element)) === query,
-        ) ??
-        candidates.find((element) => {
-          const text = normalizeText(getVisibleText(element));
-          return isVisible(element) && text && text.includes(query);
-        });
-
-      return {
-        locator,
-        strategy: "text",
-        query,
-        element: match ?? null,
+          (element) => {
+            const text = normalizeText(getVisibleText(element));
+            return isVisible(element) && text && text.includes(query);
+          },
+        ),
       };
     }
 
-    if (locator.startsWith("role=")) {
-      const { role, name } = parseRoleLocator(locator.slice(5).trim());
-      const candidates = collectCandidates();
-      const match = candidates.find((element) => {
-        const elementRole = normalizeText(inferRole(element) ?? "");
-        const accessibleName = normalizeText(getAccessibleName(element));
-        if (!elementRole || elementRole !== role) {
-          return false;
-        }
-
-        if (!name) {
-          return true;
-        }
-
-        return accessibleName === name || accessibleName.includes(name);
-      });
-
+    if (part.startsWith("role=")) {
+      const { role, name } = parseRoleLocator(part.slice(5).trim());
       return {
-        locator,
         strategy: "role",
         role,
         name,
-        element: match ?? null,
+        elements: pick(candidates(), (element) => {
+          const elementRole = normalizeText(inferRole(element) ?? "");
+          if (!elementRole || elementRole !== role) {
+            return false;
+          }
+          if (!name) {
+            return true;
+          }
+          const accessibleName = normalizeText(getAccessibleName(element));
+          return accessibleName === name || accessibleName.includes(name);
+        }),
       };
     }
 
-    if (locator.startsWith("name=")) {
-      const query = normalizeText(locator.slice(5));
-      const candidates = collectCandidates();
-      const found =
-        candidates.find((element) => {
-          const accessibleName = normalizeText(getAccessibleName(element));
-          return isVisible(element) && accessibleName === query;
-        }) ??
-        candidates.find((element) => {
+    if (part.startsWith("name=")) {
+      const query = normalizeText(part.slice(5));
+      const found = pickEither(
+        candidates(),
+        (element) =>
+          isVisible(element) &&
+          normalizeText(getAccessibleName(element)) === query,
+        (element) => {
           const accessibleName = normalizeText(getAccessibleName(element));
           return (
             isVisible(element) &&
             accessibleName &&
             accessibleName.includes(query)
           );
-        });
-
+        },
+      );
       // A label's text names its control, so act on the control when it is
       // visible; a styled checkbox hides its input and leaves the label.
-      const match =
-        found?.tagName === "LABEL" && found.control && isVisible(found.control)
-          ? found.control
-          : found;
-
+      // Inside a scope, only a control that is inside it too.
       return {
-        locator,
         strategy: "name",
         query,
-        element: match ?? null,
+        elements: Array.from(
+          new Set(
+            found.map((element) =>
+              element.tagName === "LABEL" &&
+              element.control &&
+              isVisible(element.control) &&
+              (!scopes ||
+                scopes.some((scope) => scope.contains(element.control)))
+                ? element.control
+                : element,
+            ),
+          ),
+        ),
       };
     }
 
-    const cssSelector = locator.startsWith("css=") ? locator.slice(4) : locator;
+    const cssSelector = part.startsWith("css=") ? part.slice(4) : part;
     try {
-      return {
-        locator,
-        strategy: "css",
-        query: cssSelector,
-        element: document.querySelector(cssSelector),
-      };
+      const roots = scopes ?? [document];
+      const elements =
+        all || scopes
+          ? Array.from(
+              new Set(
+                roots.flatMap((root) =>
+                  Array.from(root.querySelectorAll(cssSelector)),
+                ),
+              ),
+            )
+          : [document.querySelector(cssSelector)].filter(Boolean);
+      return { strategy: "css", query: cssSelector, elements };
     } catch (error) {
       return {
-        locator,
         strategy: "css",
         query: cssSelector,
-        element: null,
+        elements: [],
         error: error instanceof Error ? error.message : String(error),
       };
     }
+  }
+
+  // Splits a locator at each >> that has whitespace on both sides. One
+  // inside square brackets belongs to a quoted value, as in
+  // [title="a >> b"] or role=button[name="a >> b"], and is left alone;
+  // quotes only count there, so an apostrophe in text=Don't is just text.
+  function splitLocatorParts(locator) {
+    const parts = [];
+    let start = 0;
+    let depth = 0;
+    let quote = null;
+    for (let index = 0; index < locator.length; index += 1) {
+      const char = locator[index];
+      if (quote) {
+        if (char === "\\") {
+          index += 1;
+        } else if (char === quote) {
+          quote = null;
+        }
+      } else if (char === "[") {
+        depth += 1;
+      } else if (char === "]") {
+        depth = Math.max(0, depth - 1);
+      } else if (depth > 0 && (char === '"' || char === "'")) {
+        quote = char;
+      } else if (depth === 0 && char === ">" && locator[index + 1] === ">") {
+        const before = /\s$/.test(locator.slice(start, index));
+        const after = /^\s/.test(locator.slice(index + 2));
+        if (before && after && locator.slice(start, index).trim()) {
+          parts.push(locator.slice(start, index).trim());
+          start = index + 2;
+          index += 1;
+        }
+      }
+    }
+    parts.push(locator.slice(start).trim());
+    return parts;
+  }
+
+  // Resolves a locator to its elements. a >> b looks for b inside the
+  // elements a matches, and has-text= keeps the ones containing a text, so
+  // tr >> has-text=Ada >> text=Delete is the Delete button of Ada's row.
+  // Without all, only the first element is looked for.
+  function resolveLocatorAll(rawLocator, all = true) {
+    const locator = typeof rawLocator === "string" ? rawLocator.trim() : "";
+    if (!locator) {
+      throw new Error("selector must be a non-empty string");
+    }
+
+    const parts = splitLocatorParts(locator);
+    if (parts.length === 1) {
+      return { locator, ...matchLocatorPart(locator, null, all) };
+    }
+
+    let scopes = null;
+    for (const [index, part] of parts.entries()) {
+      const last = index === parts.length - 1;
+      const matched = part
+        ? matchLocatorPart(part, scopes, all || !last)
+        : { elements: [], error: "empty part" };
+      if (matched.error) {
+        return {
+          locator,
+          strategy: "chain",
+          query: locator,
+          elements: [],
+          error: 'Part "' + part + '" of the locator: ' + matched.error,
+        };
+      }
+      scopes = matched.elements;
+      if (scopes.length === 0) {
+        break;
+      }
+    }
+    return { locator, strategy: "chain", query: locator, elements: scopes };
+  }
+
+  function resolveLocator(rawLocator) {
+    const { elements, ...resolved } = resolveLocatorAll(rawLocator, false);
+    return { ...resolved, element: elements[0] ?? null };
   }
 
   function ensureResolved(rawLocator) {
@@ -2167,6 +2437,8 @@ export function pageScript(payload) {
         return readText();
       case "snapshot":
         return snapshotPage();
+      case "query":
+        return queryElements();
       case "change_baseline":
         return changeBaseline();
       case "change_status":

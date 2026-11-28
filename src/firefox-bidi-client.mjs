@@ -27,6 +27,7 @@ import {
   FrameKeys,
   probeScope,
   addFrameSnapshots,
+  frameElementQuery,
   frameElementSnapshot,
   parseFrameRef,
   restoreFrameSelector,
@@ -2155,6 +2156,21 @@ export class FirefoxBidiSessionManager {
       selector,
       textChecks: options.textChecks,
     });
+  }
+
+  async queryElements(sessionId, options = {}) {
+    const session = this.getSession(sessionId);
+    const route = parseFrameRef(options.selector);
+    if (route) {
+      return frameElementQuery({
+        route,
+        frameKeys: this.frameKeys(session),
+        runInFrame: (key, payload, runOptions) =>
+          this.runInFrame(session, key, payload, runOptions),
+        options,
+      });
+    }
+    return this.runSnapshotAction(sessionId, { action: "query", ...options });
   }
 
   // Counts trusted input from the start of every later document, and from

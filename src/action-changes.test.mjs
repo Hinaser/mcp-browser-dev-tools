@@ -458,3 +458,98 @@ test("ChangeTracker.around skips the report when the element was not found or no
     { clicked: true },
   );
 });
+
+test("waitUntilQuiet waits for finishing animations only when asked", async () => {
+  let animations = 1;
+  setTimeout(() => {
+    animations = 0;
+  }, 80);
+  const adapter = fakeAdapter({
+    statuses: [() => ({ document: "same", quietMs: 100, animations })],
+    report: sameReport,
+  });
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  const baseline = await tracker.begin("s1");
+
+  // An action's report does not look at the page, so it does not wait.
+  let startedAt = Date.now();
+  assert.equal((await tracker.waitUntilQuiet(baseline)).timedOut, false);
+  assert.ok(Date.now() - startedAt < 60);
+
+  startedAt = Date.now();
+  const waited = await tracker.waitUntilQuiet(baseline, { animations: true });
+  assert.equal(waited.timedOut, false);
+  assert.ok(Date.now() - startedAt >= 40, `waited ${Date.now() - startedAt}ms`);
+});
+
+test("waitUntilQuiet counts the quiet time from when the action ended", async () => {
+  const adapter = fakeAdapter({
+    statuses: [{ document: "same", quietMs: 100 }],
+    report: sameReport,
+  });
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  const baseline = await tracker.begin("s1");
+
+  const startedAt = Date.now();
+  await tracker.waitUntilQuiet(baseline, { endedAt: Date.now() - 1000 });
+  assert.ok(Date.now() - startedAt < 15, "an old action needs no more time");
+});
+
+test("waitUntilQuiet counts requests from since when that is before the baseline", async () => {
+  const adapter = fakeAdapter({
+    statuses: [{ document: "same", quietMs: 100 }],
+    report: sameReport,
+  });
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  // The page's own request started before it was watched.
+  const since = new Date().toISOString();
+  adapter.events.push({
+    ...request("init", "https://example.com/api/init", { resourceType: "XHR" }),
+    capturedAt: since,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  const watch = await tracker.begin("s1", null, { watchOnly: true });
+  setTimeout(() => adapter.events.push(finished("init")), 60);
+
+  let startedAt = Date.now();
+  await tracker.waitUntilQuiet(watch);
+  assert.ok(Date.now() - startedAt < 50, "the watch alone does not see it");
+
+  startedAt = Date.now();
+  const waited = await tracker.waitUntilQuiet(watch, { since });
+  assert.equal(waited.timedOut, false);
+  assert.ok(Date.now() - startedAt >= 30, `waited ${Date.now() - startedAt}ms`);
+});
+
+test("a watch-only baseline asks the page for no snapshot", async () => {
+  const adapter = fakeAdapter({
+    statuses: [{ document: "same", quietMs: 100 }],
+    report: sameReport,
+  });
+  const seen = [];
+  const trackChanges = adapter.trackChanges;
+  adapter.trackChanges = (sessionId, phase, options) => {
+    seen.push([phase, options.watchOnly === true, options.frameKey ?? null]);
+    return trackChanges(sessionId, phase, options);
+  };
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  await tracker.begin("s1");
+  const watch = await tracker.begin("s1", "f2", { watchOnly: true });
+  await tracker.stop(watch);
+  assert.deepEqual(seen, [
+    ["baseline", false, null],
+    ["baseline", true, "f2"],
+    ["stop", false, "f2"],
+  ]);
+});
+
+test("waitUntilQuiet says when the page dropped the baseline", async () => {
+  const adapter = fakeAdapter({
+    statuses: [{ document: "same", lost: true }],
+    report: sameReport,
+  });
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  const waited = await tracker.waitUntilQuiet(await tracker.begin("s1"));
+  assert.equal(waited.lost, true);
+  assert.equal(waited.timedOut, false);
+});

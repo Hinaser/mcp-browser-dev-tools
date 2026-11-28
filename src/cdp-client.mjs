@@ -31,6 +31,7 @@ import {
   probeScope,
   restoreFrameSelector,
   addFrameSnapshots,
+  frameElementQuery,
   frameElementSnapshot,
   parseFrameRef,
   shiftFramePoints,
@@ -1401,6 +1402,20 @@ export class CdpSession {
 
   async readText(options = {}) {
     return this.runPageAction({ action: "read_text", ...options });
+  }
+
+  async queryElements(options = {}) {
+    const route = parseFrameRef(options.selector);
+    if (route) {
+      return frameElementQuery({
+        route,
+        frameKeys: this.frameKeys,
+        runInFrame: (key, payload, runOptions) =>
+          this.runInFrame(key, payload, runOptions),
+        options,
+      });
+    }
+    return this.runSnapshotAction({ action: "query", ...options });
   }
 
   async inspectElement(selector, options = {}) {
@@ -2904,6 +2919,10 @@ export class CdpSessionManager {
 
   async inspectElement(sessionId, selector, options) {
     return this.getSession(sessionId).inspectElement(selector, options);
+  }
+
+  async queryElements(sessionId, options) {
+    return this.getSession(sessionId).queryElements(options);
   }
 
   pendingRequests(sessionId) {

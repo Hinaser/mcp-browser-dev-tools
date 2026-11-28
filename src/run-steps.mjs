@@ -214,6 +214,71 @@ function batchFrame(steps) {
   return frames.size === 1 ? [...frames][0] : null;
 }
 
+// Steps that leave the page reacting: requests in flight, the DOM still
+// changing, a transition running.
+const SETTLING_TOOLS = new Set([
+  ...CHANGE_REPORTING_TOOLS,
+  "navigate",
+  "reload",
+  "scroll",
+  "set_viewport",
+]);
+
+// Steps that look at the page. After a settling step, the next of these
+// first waits for the page to settle, as an action outside a batch does
+// before it reports its changes, so it does not see the page mid-change.
+// The conditions of if and repeat wait the same way. Actions do not: they
+// retry until their element is ready, and wait_for polls for its own
+// condition.
+const READING_TOOLS = new Set([
+  "evaluate_js",
+  "take_screenshot",
+  "get_snapshot",
+  "read_text",
+  "query_elements",
+  "inspect_element",
+  "get_document",
+  "get_page_state",
+  "get_console_messages",
+  "get_network_requests",
+  "get_events",
+  "get_har",
+  "get_cookies",
+  "get_storage",
+  "get_performance",
+  "capture_debug_report",
+  "capture_session_snapshot",
+  "compare_page_state",
+  "compare_selector",
+]);
+
+// Whether steps hold one that waits for the page: a reading step, or an if
+// or repeat, whose condition reads. A batch without any is never watched.
+function containsReadingStep(steps) {
+  return steps.some(
+    (step) =>
+      READING_TOOLS.has(step.tool) ||
+      step.tool === "if" ||
+      step.tool === "repeat",
+  );
+}
+
+function isNavigationStep(step) {
+  return step.tool === "navigate" || step.tool === "reload";
+}
+
+// Whether a settling step leaves the page for the next reading step to
+// wait on. A navigation told not to wait for the load is left alone.
+function leavesPageSettling(step) {
+  return (
+    SETTLING_TOOLS.has(step.tool) &&
+    !(
+      isNavigationStep(step) &&
+      ["none", "interactive"].includes(step.args?.waitUntil)
+    )
+  );
+}
+
 // Validates and runs run_steps batches against the server's tools.
 export class StepRunner {
   constructor({
@@ -318,7 +383,79 @@ export class StepRunner {
     });
   }
 
+  // Whether the steps a context runs include one that waits for the page.
+  // The caller sets context.settles from this before running them.
+  readsPage(steps) {
+    return Boolean(this.changeTracker) && containsReadingStep(steps);
+  }
+
+  // Watches the page, so the wait before the next reading step can tell
+  // when it is quiet: the top document, and the frame the step acts in.
+  // One watch covers a run of settling steps and ends with the wait; it
+  // takes no snapshot. A frame is watched along with the top document,
+  // since what happens in one can change the other.
+  async watchPage(context, frameKey = null) {
+    if (!context.settles) {
+      return;
+    }
+    context.watches ??= new Map();
+    for (const key of frameKey ? [null, frameKey] : [null]) {
+      if (!context.watches.has(key)) {
+        const watch = await this.changeTracker.begin(context.sessionId, key, {
+          watchOnly: true,
+        });
+        if (watch) {
+          context.watches.set(key, watch);
+        }
+      }
+    }
+  }
+
+  // Leaves the page settling after a navigation that waited for the load:
+  // the new document is watched from here, and its requests are counted
+  // from since, before the navigation. run_tabs calls this for the page it
+  // loads into a tab.
+  async settleAfterNavigation(context, since) {
+    await this.watchPage(context);
+    context.settling = { endedAt: Date.now(), since };
+  }
+
+  // Waits for the page to settle when a settling step ran since the last
+  // wait. Returns how long that took, or null when there was nothing to
+  // wait for.
+  async settlePage(context) {
+    const settling = context.settling;
+    if (!settling || !context.watches?.size) {
+      return null;
+    }
+    context.settling = null;
+    const startedAt = Date.now();
+    let busy = false;
+    for (const watch of context.watches.values()) {
+      const { timedOut } = await this.changeTracker.waitUntilQuiet(watch, {
+        endedAt: settling.endedAt,
+        since: settling.since,
+        animations: true,
+      });
+      busy ||= timedOut;
+    }
+    await this.stopWatching(context);
+    return {
+      settledMs: Date.now() - startedAt,
+      ...(busy ? { settled: false } : {}),
+    };
+  }
+
+  // Ends the watches of a context: after a wait, before a navigation, and
+  // when its steps are done.
+  async stopWatching(context) {
+    const watches = Array.from(context.watches?.values() ?? []);
+    context.watches?.clear();
+    await Promise.all(watches.map((watch) => this.changeTracker.stop(watch)));
+  }
+
   async checkStepCondition(condition, context) {
+    const settled = await this.settlePage(context);
     const check = await checkPageCondition({
       getPageState: () => this.browserAdapter.getPageState(context.sessionId),
       inspectElement: (selector, options) =>
@@ -334,11 +471,13 @@ export class StepRunner {
     if (!condition.anyOf) {
       return {
         matched: check.matched,
+        ...settled,
         observed: observeCondition(condition, check),
       };
     }
     return {
       matched: check.matched,
+      ...settled,
       observed: {
         matchedIndex: check.matchedIndex,
         anyOf: check.alternatives.map((alternative, index) =>
@@ -395,11 +534,11 @@ export class StepRunner {
     const checked = [];
     let selected = null;
     for (const branch of step.branches) {
-      const { matched, observed } = await this.checkStepCondition(
+      const { matched, ...seen } = await this.checkStepCondition(
         branch.condition,
         context,
       );
-      checked.push({ branch: branch.name, matched, observed });
+      checked.push({ branch: branch.name, matched, ...seen });
       if (matched) {
         selected = branch;
         break;
@@ -430,10 +569,31 @@ export class StepRunner {
     }
 
     let result;
+    let settled = null;
     if (step.tool === "sleep") {
       await sleep(step.args.ms, context.signal);
       result = { sleptMs: step.args.ms };
     } else {
+      const settles = leavesPageSettling(step);
+      const navigates = isNavigationStep(step);
+      let since;
+      if (navigates) {
+        // Nothing is learned from the page being left.
+        await this.stopWatching(context);
+        context.settling = null;
+        since = new Date().toISOString();
+      } else if (settles) {
+        await this.watchPage(
+          context,
+          parseFrameRef(step.args?.selector)?.frameKey ?? null,
+        );
+        // Set before the step runs, so a step that fails partway still
+        // leaves the page to settle for a later step. since stays, when a
+        // navigation before this step has not been waited for yet.
+        context.settling = { ...context.settling, endedAt: Date.now() };
+      } else if (READING_TOOLS.has(step.tool)) {
+        settled = await this.settlePage(context);
+      }
       // run_tabs prepares steps before it opens their tab, so the session
       // comes from the context rather than the prepared arguments.
       // The batch reports its changes once, at the end.
@@ -443,10 +603,16 @@ export class StepRunner {
           { ...step.args, sessionId: context.sessionId },
           { reportChanges: false },
         );
+      if (navigates && settles) {
+        await this.settleAfterNavigation(context, since);
+      } else if (settles) {
+        context.settling.endedAt = Date.now();
+      }
     }
 
     const entry = {
       ok: true,
+      ...settled,
       result: extractStepImages(step.tool, result, context.images),
     };
     // Actions report a missing element as found: false instead of throwing;
@@ -524,7 +690,13 @@ export class StepRunner {
       this.changeTracker && containsChangeReportingStep(steps)
         ? await this.changeTracker.begin(args.sessionId, batchFrame(steps))
         : null;
-    const results = await this.executeSteps(steps, context);
+    context.settles = this.readsPage(steps);
+    let results;
+    try {
+      results = await this.executeSteps(steps, context);
+    } finally {
+      await this.stopWatching(context);
+    }
     const ok =
       results.length === steps.length && results.every((result) => result.ok);
     const changes = baseline
@@ -552,7 +724,7 @@ export function runStepsTool(runner) {
     {
       definition: {
         name: "run_steps",
-        description: `Run session tools in order in one call: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else}, which branches once on wait_for fields; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. Prefer wait_for to sleep.`,
+        description: `Run session tools in order in one call: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else}, which branches once on wait_for fields; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. A step that reads the page after an action or navigation first waits for the page to settle, so it needs no sleep.`,
         inputSchema: runStepsInputSchema(),
       },
       handler: async (args) => runner.runSteps(args),

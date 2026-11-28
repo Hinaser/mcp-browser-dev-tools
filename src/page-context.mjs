@@ -174,10 +174,13 @@ export const MAX_SNAPSHOT_FRAMES = 10;
 export function parseFrameRef(selector) {
   const match =
     typeof selector === "string"
-      ? selector.trim().match(/^ref=f(\d+)(e\d+)$/)
+      ? selector.trim().match(/^ref=f(\d+)(e\d+)(\s+>>\s.*)?$/s)
       : null;
   return match
-    ? { frameKey: `f${match[1]}`, selector: `ref=${match[2]}` }
+    ? {
+        frameKey: `f${match[1]}`,
+        selector: `ref=${match[2]}${match[3] ?? ""}`,
+      }
     : null;
 }
 
@@ -256,6 +259,21 @@ export function shiftFramePoints(result, offset) {
       x: result.point.x + offset.x,
       y: result.point.y + offset.y,
     };
+  }
+  if (Array.isArray(result.elements)) {
+    const tenth = (value) => Math.round(value * 10) / 10;
+    shifted.elements = result.elements.map((element) =>
+      element?.box
+        ? {
+            ...element,
+            box: {
+              ...element.box,
+              x: tenth(element.box.x + offset.x),
+              y: tenth(element.box.y + offset.y),
+            },
+          }
+        : element,
+    );
   }
   if (result.node?.box) {
     const box = result.node.box;
@@ -364,6 +382,43 @@ export async function frameElementSnapshot({
     ...rest,
     nodes: nodes.map((line) => line.replace(/^e(\d+)/, `${route.frameKey}e$1`)),
     more,
+  };
+}
+
+// query_elements inside a frame, for a locator that starts with a frame
+// ref: the elements' refs carry the frame's key, and their boxes are in the
+// top page's viewport. The frame is not scrolled into view.
+export async function frameElementQuery({
+  route,
+  frameKeys,
+  runInFrame,
+  options,
+}) {
+  const entry = frameKeys.get(route.frameKey);
+  if (!entry) {
+    return unknownFrame(route.frameKey, options.selector);
+  }
+  const result = await runInFrame(
+    route.frameKey,
+    {
+      action: "query",
+      ...options,
+      selector: route.selector,
+      refStart: entry.refStart ?? 1,
+    },
+    { scroll: false },
+  );
+  if (!Array.isArray(result?.elements)) {
+    return restoreFrameSelector(result, route, options.selector);
+  }
+  const { elements, ...rest } = takeNextRef(entry, result);
+  return {
+    ...rest,
+    selector: options.selector,
+    elements: elements.map((element) => ({
+      ...element,
+      ref: `${route.frameKey}${element.ref}`,
+    })),
   };
 }
 

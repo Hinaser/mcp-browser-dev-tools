@@ -1,0 +1,549 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, rm } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { findBrowserExecutable } from "./browser-launcher.mjs";
+import { CdpSessionManager } from "./cdp-client.mjs";
+import { loadConfig } from "./config.mjs";
+import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { callTool } from "./mcp-test-support.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// A throwaway headless Chrome with its own profile on a free port, never
+// a browser someone is using.
+async function startChrome(executable, port, profile) {
+  const chrome = spawn(
+    executable,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${profile}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "--window-size=1280,800",
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  let exited = null;
+  chrome.once("error", (error) => {
+    exited = error.message;
+  });
+  chrome.once("exit", (code, signal) => {
+    exited = `exit ${signal ?? code}`;
+  });
+  for (let attempt = 0; attempt < 100 && !exited; attempt += 1) {
+    const answers = await fetch(`http://127.0.0.1:${port}/json/version`).then(
+      (response) => response.ok,
+      () => false,
+    );
+    if (answers) {
+      return chrome;
+    }
+    await sleep(100);
+  }
+  chrome.kill();
+  throw new Error(`Chrome did not expose port ${port}: ${exited}`);
+}
+
+// Rows with the same buttons, a dialog appended after them with a button of
+// the same name, and an iframe.
+const TEAM_PAGE = `<!doctype html><html><head><title>Team</title><style>
+  body { margin: 0; font: 16px/1.2 sans-serif; }
+  td { padding: 4px 8px; }
+  .name { width: 200px; font-size: 18px; }
+  #b .name { font-size: 14px; }
+  .hidden-row { display: none; }
+</style></head><body>
+<h1>Team</h1>
+<table><tbody>
+  <tr id="a"><td class="name">Ada</td><td><button>Edit</button> <button>Delete</button></td></tr>
+  <tr id="b" data-role="owner"><td class="name">Grace</td><td><button>Edit</button> <button disabled>Delete</button></td></tr>
+  <tr id="c"><td class="name">Linus</td><td><button>Edit</button> <button>Delete</button></td></tr>
+  <tr id="d" class="hidden-row"><td class="name">Hidden</td><td><button>Delete</button></td></tr>
+</tbody></table>
+<p id="log"></p>
+<div role="dialog" aria-label="Confirm"><p>Delete Linus?</p><button>Cancel</button> <button>Delete</button></div>
+<input id="secret" type="password" value="hunter2" aria-label="Password">
+<button title="a >> b" aria-label="Next >> step">Forward</button>
+<section id="inner"><label for="outside">Nickname</label><label>Email <input id="inside"></label></section>
+<input id="outside">
+<iframe id="pay" style="position:absolute;left:300px;top:400px;width:300px;height:100px;border:0"
+  srcdoc="<body style='margin:0'><button style='position:absolute;left:20px;top:10px;width:80px;height:30px'><span>Pay</span> now</button></body>"></iframe>
+<script>
+  document.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    const row = button.closest("tr");
+    const where = row ? row.id : button.closest("[role=dialog]") ? "dialog" : "page";
+    document.getElementById("log").textContent += where + ":" + button.textContent + " ";
+  });
+</script></body></html>`;
+
+// Each control changes the page a moment after it is used: a timer and then
+// a slow request, a CSS transition, or a mutation loop that never ends.
+const SLOW_PAGE = `<!doctype html><html><head><title>Slow</title><style>
+  #box { width: 300px; height: 20px; background: teal; transition: width 400ms; }
+  #box.small { width: 120px; }
+</style></head><body>
+<button id="load">Load</button><p id="out"></p>
+<button id="shrink">Shrink</button><div id="box"></div>
+<button id="noise">Noise</button><p id="ticks"></p>
+<button id="count">Count</button><p id="counted">0</p>
+<script>
+  document.getElementById("load").onclick = () => {
+    setTimeout(async () => {
+      const response = await fetch("/slow");
+      document.getElementById("out").textContent = await response.text();
+    }, 300);
+  };
+  document.getElementById("shrink").onclick = () => {
+    document.getElementById("box").classList.add("small");
+  };
+  const bump = () => {
+    const counted = document.getElementById("counted");
+    counted.textContent = String(Number(counted.textContent) + 1);
+  };
+  document.getElementById("count").onclick = () => setTimeout(bump, 300);
+  document.getElementById("noise").onclick = () => {
+    let ticks = 0;
+    setInterval(() => {
+      document.getElementById("ticks").textContent = String(++ticks);
+    }, 40);
+  };
+</script></body></html>`;
+
+// Renders its content from a request made after the load event.
+const APP_PAGE = `<!doctype html><html><head><title>App</title></head><body>
+<main id="app">Loading…</main>
+<script>
+  addEventListener("load", async () => {
+    const response = await fetch("/slow");
+    document.getElementById("app").textContent = "App " + (await response.text());
+  });
+</script></body></html>`;
+
+function startPages() {
+  const pages = {
+    "/team": TEAM_PAGE,
+    "/slow-page": SLOW_PAGE,
+    "/app": APP_PAGE,
+  };
+  const server = http.createServer(async (request, response) => {
+    const { pathname } = new URL(request.url, "http://127.0.0.1");
+    if (pathname === "/slow") {
+      await sleep(400);
+      response.writeHead(200, { "content-type": "text/plain" });
+      response.end("loaded");
+      return;
+    }
+    response.writeHead(pages[pathname] ? 200 : 404, {
+      "content-type": "text/html; charset=utf-8",
+    });
+    response.end(pages[pathname] ?? "");
+  });
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      resolve({
+        origin: `http://127.0.0.1:${server.address().port}`,
+        close: () => new Promise((done) => server.close(done)),
+      });
+    });
+  });
+}
+
+// Scoped locators, query_elements, and the wait before a batch reads the
+// page, against real pages. Skipped without Chrome.
+test("locators, element queries, and settling in a real browser", async (t) => {
+  const chromeExecutable = await findBrowserExecutable("chromium");
+  if (!chromeExecutable) {
+    t.skip("needs Chrome");
+    return;
+  }
+
+  const workDir = await mkdtemp(path.join(tmpdir(), "page-features-test-"));
+  const port = await freePort();
+  const chrome = await startChrome(
+    chromeExecutable,
+    port,
+    path.join(workDir, "profile"),
+  );
+  const pages = await startPages();
+  const config = loadConfig({
+    MCP_BROWSER_FAMILY: "chromium",
+    CDP_BASE_URL: `http://127.0.0.1:${port}`,
+    MCP_BROWSER_TOOLS: "all",
+  });
+  const manager = new CdpSessionManager(config);
+  const server = new McpBrowserDevToolsServer({
+    config,
+    browserAdapter: manager,
+  });
+  t.after(async () => {
+    await manager.closeAll();
+    chrome.kill();
+    await new Promise((resolve) => chrome.once("exit", resolve));
+    await pages.close();
+    await rm(workDir, { recursive: true, force: true });
+  });
+  const call = async (name, args) => {
+    const response = await callTool(server, name, args);
+    assert.equal(
+      response.error,
+      undefined,
+      `${name}: ${response.error?.message}`,
+    );
+    return response.result.structuredContent;
+  };
+  const open = async (pathname) => {
+    const tab = await call("new_tab", { url: `${pages.origin}${pathname}` });
+    const { sessionId } = await call("attach_tab", { targetId: tab.targetId });
+    return sessionId;
+  };
+  const evaluate = async (sessionId, expression) =>
+    (await call("evaluate_js", { sessionId, expression })).result;
+
+  await t.test("a >> b looks for b inside a", async () => {
+    const sessionId = await open("/team");
+    const log = () =>
+      evaluate(sessionId, "document.getElementById('log').textContent");
+
+    const inRow = await call("click", {
+      sessionId,
+      selector: "tr >> has-text=Linus >> text=Delete",
+    });
+    assert.equal(inRow.element, 'button "Delete"');
+    assert.equal(await log(), "c:Delete ");
+
+    await call("click", {
+      sessionId,
+      selector: "[role=dialog] >> text=Delete",
+    });
+    assert.equal(await log(), "c:Delete dialog:Delete ");
+
+    await call("click", {
+      sessionId,
+      selector: '#a >> role=button[name="Edit"]',
+    });
+    assert.equal(await log(), "c:Delete dialog:Delete a:Edit ");
+
+    // The plain locator still takes the first match on the page.
+    await call("click", { sessionId, selector: "text=Delete" });
+    assert.equal(await log(), "c:Delete dialog:Delete a:Edit a:Delete ");
+
+    // A >> inside a quoted attribute value or name is not a separator.
+    await call("click", { sessionId, selector: '[title="a >> b"]' });
+    await call("click", {
+      sessionId,
+      selector: 'role=button[name="Next >> step"]',
+    });
+    await call("click", {
+      sessionId,
+      selector: 'body >> [title="a >> b"]',
+    });
+    assert.equal(
+      await log(),
+      "c:Delete dialog:Delete a:Edit a:Delete page:Forward page:Forward page:Forward ",
+    );
+
+    // A label names its control only when the control is inside the scope.
+    const scoped = async (selector) =>
+      (await call("query_elements", { sessionId, selector })).elements.map(
+        (found) => found.element,
+      );
+    assert.deepEqual(await scoped("#inner >> name=Email"), [
+      'textbox "Email" value=""',
+    ]);
+    assert.deepEqual(await scoped("#inner >> name=Nickname"), [
+      'label "Nickname"',
+    ]);
+    assert.deepEqual(await scoped("name=Nickname"), [
+      'textbox "Nickname" value=""',
+    ]);
+
+    const none = await call("click", {
+      sessionId,
+      selector: "tr >> has-text=Nobody >> text=Delete",
+      timeoutMs: 0,
+    });
+    assert.equal(none.found, false);
+
+    for (const [selector, pattern] of [
+      ["has-text=Ada", /filters the elements of the locator before it/],
+      ["tr >> ref=e1", /ref= can only start a locator/],
+      ["tr >> td[", /Part "td\["/],
+    ]) {
+      const failed = await call("click", { sessionId, selector, timeoutMs: 0 });
+      assert.equal(failed.found, false, selector);
+      assert.match(failed.error, pattern, selector);
+    }
+  });
+
+  await t.test(
+    "query_elements lists every match with what was asked",
+    async () => {
+      const sessionId = await open("/team");
+
+      const rows = await call("query_elements", { sessionId, selector: "tr" });
+      assert.equal(rows.count, 4);
+      assert.deepEqual(
+        rows.elements.map((row) => row.element),
+        [
+          'tr#a "Ada Edit Delete"',
+          'tr#b "Grace Edit Delete"',
+          'tr#c "Linus Edit Delete"',
+          'tr#d "HiddenDelete" hidden',
+        ],
+      );
+      assert.match(rows.elements[0].ref, /^e\d+$/);
+      assert.equal("box" in rows.elements[0], false);
+
+      // A ref it returned works as a locator, and can start a chain.
+      const viaRef = await call("click", {
+        sessionId,
+        selector: `ref=${rows.elements[2].ref} >> text=Edit`,
+      });
+      assert.equal(viaRef.clicked, true);
+      assert.equal(
+        await evaluate(sessionId, "document.getElementById('log').textContent"),
+        "c:Edit ",
+      );
+
+      const names = await call("query_elements", {
+        sessionId,
+        selector: "tr >> .name",
+        box: true,
+        styles: ["font-size", "fontSize", "display"],
+        limit: 2,
+      });
+      assert.equal(names.count, 4);
+      assert.equal(names.more, 2);
+      assert.equal(names.elements.length, 2);
+      assert.equal(names.elements[0].element, 'td.name "Ada"');
+      assert.equal(names.elements[0].box.width, 216);
+      assert.deepEqual(names.elements[0].styles, {
+        "font-size": "18px",
+        fontSize: "18px",
+        display: "table-cell",
+      });
+      assert.equal(names.elements[1].styles["font-size"], "14px");
+
+      const buttons = await call("query_elements", {
+        sessionId,
+        selector: "tr >> has-text=Grace >> button",
+        attributes: ["disabled", "data-missing"],
+      });
+      assert.deepEqual(
+        buttons.elements.map(({ element, attributes }) => [
+          element,
+          attributes,
+        ]),
+        [
+          ['button "Edit"', { disabled: null, "data-missing": null }],
+          ['button "Delete" disabled', { disabled: "", "data-missing": null }],
+        ],
+      );
+
+      const password = await call("query_elements", {
+        sessionId,
+        selector: "#secret",
+        attributes: ["value", "type"],
+      });
+      assert.equal(password.elements[0].element, 'textbox "Password" filled');
+      assert.deepEqual(password.elements[0].attributes, {
+        value: null,
+        type: "password",
+      });
+      assert.doesNotMatch(JSON.stringify(password), /hunter2/);
+
+      const none = await call("query_elements", {
+        sessionId,
+        selector: ".absent",
+      });
+      assert.equal(none.count, 0);
+      assert.deepEqual(none.elements, []);
+      assert.equal("found" in none, false);
+
+      const invalid = await call("query_elements", {
+        sessionId,
+        selector: "td[",
+      });
+      assert.equal(invalid.found, false);
+      assert.ok(invalid.error);
+    },
+  );
+
+  await t.test(
+    "query_elements reaches into a frame through a frame ref",
+    async () => {
+      const sessionId = await open("/team");
+      const snapshot = await call("get_snapshot", { sessionId });
+      const line = snapshot.nodes.find((node) =>
+        /^f\d+e\d+ button "Pay now"/.test(node),
+      );
+      assert.ok(line, snapshot.nodes.join("\n"));
+      const frameRef = line.split(" ")[0];
+
+      const inFrame = await call("query_elements", {
+        sessionId,
+        selector: `ref=${frameRef} >> span`,
+        box: true,
+      });
+      assert.equal(inFrame.selector, `ref=${frameRef} >> span`);
+      assert.equal(inFrame.count, 1);
+      assert.equal(inFrame.elements[0].element, 'span "Pay"');
+      assert.match(inFrame.elements[0].ref, /^f\d+e\d+$/);
+      // The frame is at (300, 400) and the button at (20, 10) inside it.
+      const { x, y } = inFrame.elements[0].box;
+      assert.ok(x >= 320 && x < 340, `x ${x}`);
+      assert.ok(y >= 410 && y < 440, `y ${y}`);
+
+      const clicked = await call("click", {
+        sessionId,
+        selector: `ref=${inFrame.elements[0].ref}`,
+      });
+      assert.equal(clicked.clicked, true);
+    },
+  );
+
+  const steps = async (sessionId, list) =>
+    (await call("run_steps", { sessionId, steps: list })).steps;
+  const READ_OUT = {
+    tool: "evaluate_js",
+    arguments: { expression: "document.getElementById('out').textContent" },
+  };
+
+  await t.test(
+    "a batch waits for the page before a step that reads it",
+    async () => {
+      const sessionId = await open("/slow-page");
+
+      // Without a settling step before it, a read does not wait.
+      const [plain] = await steps(sessionId, [READ_OUT]);
+      assert.equal("settledMs" in plain, false);
+
+      // The click starts a 300 ms timer and then a 400 ms request.
+      const [, read, again] = await steps(sessionId, [
+        { tool: "click", arguments: { selector: "#load" } },
+        READ_OUT,
+        READ_OUT,
+      ]);
+      assert.equal(read.result.result, "loaded");
+      assert.ok(read.settledMs >= 600, `settled in ${read.settledMs} ms`);
+      assert.equal("settled" in read, false);
+      // One wait per settling step.
+      assert.equal("settledMs" in again, false);
+    },
+  );
+
+  await t.test(
+    "each action's timer is waited for, even with the same handler",
+    async () => {
+      const sessionId = await open("/slow-page");
+      const count = { tool: "click", arguments: { selector: "#count" } };
+      const read = {
+        tool: "evaluate_js",
+        arguments: {
+          expression: "document.getElementById('counted').textContent",
+        },
+      };
+      const results = await steps(sessionId, [count, read, count, read]);
+      assert.equal(results[1].result.result, "1");
+      assert.equal(results[3].result.result, "2");
+      assert.ok(
+        results[3].settledMs >= 250,
+        `settled in ${results[3].settledMs} ms`,
+      );
+    },
+  );
+
+  await t.test(
+    "the wait covers a transition that is about to end",
+    async () => {
+      const sessionId = await open("/slow-page");
+      const [, measured] = await steps(sessionId, [
+        { tool: "click", arguments: { selector: "#shrink" } },
+        { tool: "query_elements", arguments: { selector: "#box", box: true } },
+      ]);
+      assert.equal(measured.result.elements[0].box.width, 120);
+      assert.ok(
+        measured.settledMs >= 300,
+        `settled in ${measured.settledMs} ms`,
+      );
+    },
+  );
+
+  await t.test(
+    "the wait covers what a page loads after a navigation step",
+    async () => {
+      const sessionId = await open("/slow-page");
+      const [, text] = await steps(sessionId, [
+        { tool: "navigate", arguments: { url: `${pages.origin}/app` } },
+        { tool: "read_text", arguments: { selector: "#app" } },
+      ]);
+      assert.match(JSON.stringify(text.result), /App loaded/);
+      assert.ok(text.settledMs >= 300, `settled in ${text.settledMs} ms`);
+
+      // An if step's condition waits the same way.
+      await call("navigate", { sessionId, url: `${pages.origin}/slow-page` });
+      const [, branch] = await steps(sessionId, [
+        { tool: "click", arguments: { selector: "#load" } },
+        {
+          tool: "if",
+          arguments: {
+            condition: { selector: "#out", textIncludes: "loaded" },
+            then: [READ_OUT],
+          },
+        },
+      ]);
+      assert.equal(branch.result.branch, "then");
+    },
+  );
+
+  await t.test(
+    "a page that never goes quiet is read after the settle limit",
+    async () => {
+      const sessionId = await open("/slow-page");
+      const [, first, second] = await steps(sessionId, [
+        { tool: "click", arguments: { selector: "#noise" } },
+        READ_OUT,
+        READ_OUT,
+      ]);
+      assert.equal(first.settled, false);
+      assert.ok(
+        first.settledMs >= 1900 && first.settledMs < 3000,
+        `settled in ${first.settledMs} ms`,
+      );
+      assert.equal("settledMs" in second, false);
+    },
+  );
+
+  await t.test("run_tabs waits for what a tab's page loads", async () => {
+    const result = await call("run_tabs", {
+      tabs: [
+        {
+          url: `${pages.origin}/app`,
+          steps: [{ tool: "read_text", arguments: { selector: "#app" } }],
+        },
+      ],
+    });
+    assert.match(JSON.stringify(result.tabs[0].steps[0].result), /App loaded/);
+  });
+});
