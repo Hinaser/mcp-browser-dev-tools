@@ -15,6 +15,8 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
+import { DEFAULT_SERVER, SERVERS } from "./servers.mjs";
+
 const { values: options, positionals: files } = parseArgs({
   allowPositionals: true,
   options: {
@@ -62,6 +64,9 @@ const MODEL_NAMES = {
   "gpt-6-astra": "GPT-6-Astra",
   "gpt-6.1-sol": "GPT-6.1 Sol",
   "gpt-6-luna": "GPT-6-Luna",
+  "gpt-6.2-sol": "GPT-6.2 Sol",
+  "gpt-6.1-terra": "GPT-6.1 Terra",
+  "gemini-4-neon": "Gemini 4 Neon",
 };
 
 const modelName = (model) =>
@@ -138,16 +143,18 @@ for (const file of files) {
   }
 }
 
-// A series is one model, effort, and mode; a group is one series' runs of
-// one scenario. Both keep the order in which the files first mention them.
+// A series is one model, effort, mode, and server; a group is one series'
+// runs of one scenario. Both keep the order in which the files first mention
+// them. Records from before --server existed are this server's.
 const series = new Map();
 const scenarios = [];
 for (const record of records) {
-  const key = `${modelName(record.model)}|${record.effort}|${record.mode}`;
+  const server = record.serverName ?? DEFAULT_SERVER;
+  const key = `${modelName(record.model)}|${record.effort}|${record.mode}|${server}`;
   if (!series.has(key)) {
     series.set(key, {
       key,
-      label: `${modelName(record.model)} ${record.mode}`,
+      label: `${modelName(record.model)} ${server === DEFAULT_SERVER ? record.mode : SERVERS[server].title}`,
       groups: new Map(),
     });
   }
@@ -165,8 +172,8 @@ for (const record of records) {
 const efforts = new Set([...series.keys()].map((key) => key.split("|")[1]));
 if (efforts.size > 1) {
   for (const entry of series.values()) {
-    const [model, effort, mode] = entry.key.split("|");
-    entry.label = `${model} ${effort} ${mode}`;
+    const [, effort] = entry.key.split("|");
+    entry.label = entry.label.replace(" ", ` ${effort} `);
   }
 }
 
@@ -179,8 +186,10 @@ console.log(
 );
 
 for (const entry of series.values()) {
-  const [model, effort, mode] = entry.key.split("|");
-  console.log(`### ${model}, ${effort} effort, \`${mode}\` mode\n`);
+  const [model, effort, mode, server] = entry.key.split("|");
+  console.log(
+    `### ${model}, ${effort} effort, \`${mode}\` mode${server === DEFAULT_SERVER ? "" : `, ${SERVERS[server].title}`}\n`,
+  );
   console.log(`| Scenario | OK | ${METRICS.map((m) => m.label).join(" | ")} |`);
   console.log(`| --- | --- | ${METRICS.map(() => "---").join(" | ")} |`);
   for (const [scenario, runs] of entry.groups) {
@@ -199,7 +208,7 @@ const MAX_SERIES = 8;
 if (options.out) {
   if (series.size > MAX_SERIES) {
     throw new Error(
-      `Charts show at most ${MAX_SERIES} series (model, effort, and mode); pass fewer result files`,
+      `Charts show at most ${MAX_SERIES} series (model, effort, mode, and server); pass fewer result files`,
     );
   }
   for (const metric of METRICS.filter((m) => m.chart)) {

@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Browser MCP servers, measured · mcp-browser-dev-tools</title>
+    <meta
+      name="description"
+      content="The same browser tasks, run by six AI models through mcp-browser-dev-tools, Playwright MCP, and Chrome DevTools MCP, with every run judged by what happened on the page."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --surface: #f6f8fa;
+        --text: #1f2328;
+        --muted: #59636e;
+        --line: #d1d9e0;
+        --link: #0969da;
+        --warn: #9a6700;
+        --s0: #0969da;
+        --s1: #1a7f37;
+        --s2: #bf8700;
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d1117;
+          --surface: #151b23;
+          --text: #f0f6fc;
+          --muted: #9198a1;
+          --line: #3d444d;
+          --link: #4493f8;
+          --warn: #d29922;
+          --s0: #4493f8;
+          --s1: #3fb950;
+          --s2: #d29922;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          16px/1.6 ui-sans-serif,
+          -apple-system,
+          "Segoe UI",
+          Helvetica,
+          Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 48px 24px 96px;
+      }
+      a {
+        color: var(--link);
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 0.88em;
+      }
+      h1 {
+        font-size: 2.25rem;
+        line-height: 1.2;
+        margin: 8px 0 16px;
+        letter-spacing: -0.01em;
+      }
+      h2 {
+        font-size: 1.5rem;
+        margin: 64px 0 12px;
+        padding-top: 24px;
+        border-top: 1px solid var(--line);
+      }
+      h3 {
+        font-size: 1.1rem;
+        margin: 32px 0 8px;
+      }
+      .eyebrow {
+        color: var(--muted);
+        font-size: 0.9rem;
+        margin: 0;
+      }
+      .lede {
+        font-size: 1.15rem;
+        max-width: 46em;
+      }
+      .muted,
+      .note {
+        color: var(--muted);
+      }
+      .note {
+        font-size: 0.9rem;
+      }
+      .dot {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 50%;
+        margin-right: 8px;
+        vertical-align: baseline;
+      }
+      .dot.s0,
+      .bar.s0 {
+        background: var(--s0);
+        fill: var(--s0);
+      }
+      .dot.s1,
+      .bar.s1 {
+        background: var(--s1);
+        fill: var(--s1);
+      }
+      .dot.s2,
+      .bar.s2 {
+        background: var(--s2);
+        fill: var(--s2);
+      }
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+        gap: 16px;
+        margin: 32px 0 16px;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 12px;
+        padding: 16px 20px;
+      }
+      .card h3 {
+        margin: 0 0 12px;
+        font-size: 1rem;
+      }
+      .card .version {
+        color: var(--muted);
+        font-weight: 400;
+        font-family: var(--mono);
+        font-size: 0.85em;
+      }
+      .card dl {
+        margin: 0;
+      }
+      .card dl div {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 4px 0;
+        border-top: 1px solid var(--line);
+      }
+      .card dt {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .card dd {
+        margin: 0;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      .findings {
+        padding-left: 1.25em;
+      }
+      .findings li {
+        margin: 8px 0;
+      }
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px 24px;
+        list-style: none;
+        padding: 0;
+        margin: 16px 0;
+        font-size: 0.9rem;
+      }
+      .chart {
+        margin: 24px 0;
+      }
+      .chart figcaption {
+        font-weight: 600;
+        margin-bottom: 4px;
+      }
+      .chart .unit {
+        color: var(--muted);
+        font-weight: 400;
+      }
+      .chart svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .chart .grid {
+        stroke: var(--line);
+      }
+      .chart text {
+        fill: var(--muted);
+        font-size: 11px;
+        font-family: inherit;
+      }
+      .chart .value {
+        fill: var(--text);
+      }
+      .chart .group {
+        fill: var(--text);
+        font-size: 13px;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.9rem;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      thead th {
+        color: var(--muted);
+        font-weight: 600;
+        border-bottom: 1px solid var(--muted);
+      }
+      .num {
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .data tr.group-start > * {
+        border-top: 1px solid var(--muted);
+      }
+      .data th[scope="rowgroup"] {
+        font-weight: 600;
+      }
+      .data .via {
+        display: block;
+        color: var(--muted);
+        font-weight: 400;
+        font-size: 0.85em;
+      }
+      .best {
+        font-weight: 700;
+      }
+      .warn {
+        color: var(--warn);
+        font-weight: 600;
+      }
+      .features thead th {
+        white-space: nowrap;
+      }
+      .features th[scope="row"] {
+        font-weight: 600;
+        width: 18%;
+      }
+      .features td {
+        width: 20.5%;
+      }
+      .yes,
+      .no {
+        font-weight: 600;
+      }
+      .no {
+        color: var(--muted);
+      }
+      .scenario p {
+        color: var(--muted);
+        margin: 0 0 8px;
+        font-size: 0.95rem;
+      }
+      footer {
+        margin-top: 64px;
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">
+        <a href="https://github.com/Hinaser/mcp-browser-dev-tools"
+          >mcp-browser-dev-tools</a
+        >
+        · benchmark of {{dates}}
+      </p>
+      <h1>Browser MCP servers, measured</h1>
+      <p class="lede">
+        The same {{scenario-count}} browser tasks, run by {{model-count}} models
+        through three MCP servers: mcp-browser-dev-tools, Microsoft's Playwright
+        MCP, and Google's Chrome DevTools MCP. Every run is judged by what
+        actually happened on the page, not by what the agent said. {{runs}}
+        runs, {{passed}} passed.
+      </p>
+
+      <div class="cards">{{summary-cards}}</div>
+      <p class="note">
+        Per task: the average over the {{scenario-count}} scenarios of each
+        scenario's median, then the average over the {{model-count}} models.
+        Costs for GPT and Gemini models are estimated from list prices.
+      </p>
+
+      <h2 id="findings">What the runs show</h2>
+      <ol class="findings">
+        <li>
+          <strong>Every server passed every run.</strong> On these tasks the
+          three are equally reliable; they differ in time, turns, and cost.
+        </li>
+        <li>
+          <strong
+            >On multi-step flows, mcp-browser-dev-tools needs the fewest
+            turns.</strong
+          >
+          Averaged over the models, <code>research</code> took 5.7 turns and
+          19.7 s, against 10.7 turns and 36.1 s with Playwright MCP and 9.2
+          turns and 28.4 s with Chrome DevTools MCP: every agent opened the five
+          articles together with <code>run_tabs</code>, in all 18 runs.
+          <code>settings-login</code> took 7.7 turns against 10.5 and 10.7, and
+          <code>signup</code> 6.0 against 6.5 and 7.7. Agents batched with
+          <code>run_steps</code> in 37 of 108 runs without being asked to.
+        </li>
+        <li>
+          <strong>On short tasks it takes the most turns.</strong>
+          <code>board-archive</code> took 8.5 turns against 6.0 and 5.7, and
+          <code>compact-layout</code> 6.7 against 4.3 and 5.0. Every run here
+          starts with <code>list_tabs</code> and <code>attach_tab</code>, two
+          calls the others do not need: Playwright MCP acts on the open tab at
+          once, and Chrome DevTools MCP has it selected already. On a task of
+          four or five calls, those two cost more than batching saves.
+        </li>
+        <li>
+          <strong>It takes the fewest turns for five of the six models</strong>
+          and is the fastest for three (Haiku 5.5, GPT-6.2 Sol, Gemini 4 Neon),
+          tied with Playwright MCP for GPT-6.1 Terra. Opus 5.5 is the exception:
+          with this server it took 7.8 turns, 16.8 s, and $0.079 per task,
+          against 6.3 turns, 15.5 s, and $0.056 with Playwright MCP. Opus
+          finishes most tasks in few turns with any server, so the two setup
+          calls weigh most.
+        </li>
+        <li>
+          <strong
+            >Playwright MCP is the cheapest for five of the six models</strong
+          >, $0.047 per task on average against $0.053 here and $0.052 for
+          Chrome DevTools MCP. It takes more turns but sends less on each: no
+          server instructions (this server sends 1,600 characters of them
+          besides its tool definitions), and the page snapshot after an action
+          goes to a file instead of the reply. Only for Gemini 4 Neon is this
+          server the cheapest.
+        </li>
+        <li>
+          <strong>Gemini 4 Neon gains the most</strong>: 42.3 s per task,
+          against 54.3 s and 48.1 s. Its turns are the slowest of the six
+          models, so each turn saved counts for more.
+        </li>
+        <li>
+          <strong>Agents rarely wrote Playwright code.</strong> They filled
+          forms in one call with Playwright MCP's
+          <code>browser_fill_form</code> and Chrome DevTools MCP's
+          <code>fill_form</code> in 36 of 108 runs each, as often as they used
+          <code>run_steps</code> here (37 of 108), but used Playwright MCP's
+          <code>browser_run_code_unsafe</code> in only 3.
+        </li>
+      </ol>
+
+      <h2 id="by-model">By model</h2>
+      <p>
+        Each model ran each scenario {{repeats}} times with each server, in the
+        CLI built for it: Claude models in Claude Code, GPT models in the Codex
+        CLI, and Gemini 4 Neon in the Antigravity CLI. Compare servers within a
+        model: turns are counted differently by each CLI (see
+        <a href="#method">Method</a>).
+      </p>
+      {{legend}} {{chart-wall}} {{chart-turns}} {{chart-cost}}
+      <div class="table-wrap">{{model-table}}</div>
+      <p class="note">
+        Bold marks the lowest value among the servers for that model. Tool
+        output is the text the server's tool results added to the context. Input
+        tokens count cached input too. * Estimated from list prices, because the
+        Codex CLI under a ChatGPT login and the Antigravity CLI report tokens
+        but no cost.
+      </p>
+
+      <h2 id="by-scenario">By scenario</h2>
+      <p>
+        Median wall time and model turns per run; a pass count appears when not
+        every run passed.
+      </p>
+      {{scenario-tables}}
+
+      <h2 id="features">What each one offers</h2>
+      <p>
+        Claude in Chrome is compared on features only. It acts through an
+        extension in your own signed-in browser, in a visible window, so it
+        cannot run in a throwaway headless browser like the others, and it
+        serves only Claude. Its column comes from Anthropic's documentation and
+        the tools it exposes to Claude Code.
+      </p>
+      <div class="table-wrap">
+        <table class="features">
+          <thead>
+            <tr>
+              <th scope="col"></th>
+              <th scope="col">
+                <span class="dot s0" aria-hidden="true"></span
+                >mcp-browser-dev-tools
+              </th>
+              <th scope="col">
+                <span class="dot s1" aria-hidden="true"></span>Playwright MCP
+              </th>
+              <th scope="col">
+                <span class="dot s2" aria-hidden="true"></span>Chrome DevTools
+                MCP
+              </th>
+              <th scope="col">Claude in Chrome</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Agents</th>
+              <td>Any MCP client</td>
+              <td>Any MCP client</td>
+              <td>Any MCP client</td>
+              <td>Claude only</td>
+            </tr>
+            <tr>
+              <th scope="row">Browsers</th>
+              <td>Chrome, Edge, Firefox</td>
+              <td>Chrome, Edge, Firefox, WebKit</td>
+              <td>Chrome</td>
+              <td>Chrome, Edge, and other Chromium browsers</td>
+            </tr>
+            <tr>
+              <th scope="row">Your own browser, with its sign-ins</th>
+              <td><span class="yes">Yes</span>, by its debugging port</td>
+              <td>
+                <span class="yes">Yes</span>, with its browser extension or a
+                CDP endpoint
+              </td>
+              <td><span class="yes">Yes</span>, by its debugging port</td>
+              <td><span class="yes">Always</span>; it runs in your Chrome</td>
+            </tr>
+            <tr>
+              <th scope="row">Headless, for CI and scripts</th>
+              <td><span class="yes">Yes</span></td>
+              <td><span class="yes">Yes</span></td>
+              <td><span class="yes">Yes</span></td>
+              <td><span class="no">No</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Several actions in one call</th>
+              <td>
+                <span class="yes">Yes</span>: <code>run_steps</code> runs
+                actions, waits, checks, <code>if</code>, and
+                <code>repeat</code>, and replies once
+              </td>
+              <td>
+                Forms with <code>browser_fill_form</code>;
+                <code>browser_run_code_unsafe</code> runs arbitrary Playwright
+                code, which it calls RCE-equivalent
+              </td>
+              <td>Forms with <code>fill_form</code></td>
+              <td>
+                A <code>browser_batch</code> tool, which its documentation names
+                but does not describe
+              </td>
+            </tr>
+            <tr>
+              <th scope="row">Several tabs at once</th>
+              <td>
+                <span class="yes">Yes</span>: <code>run_tabs</code> runs steps
+                in several tabs in parallel
+              </td>
+              <td>
+                No dedicated tool; code for
+                <code>browser_run_code_unsafe</code> can drive several pages
+              </td>
+              <td><span class="no">No</span>, one page per call</td>
+              <td class="muted">Not documented</td>
+            </tr>
+            <tr>
+              <th scope="row">What an action returns</th>
+              <td>
+                What changed once the page settled: controls added, removed, or
+                changed, new text such as a toast, the URL, console errors
+              </td>
+              <td>
+                The Playwright code it ran, the open tabs, and a link to a page
+                snapshot written to a file
+              </td>
+              <td>
+                A confirmation, or the page snapshot with
+                <code>includeSnapshot</code>
+              </td>
+              <td class="muted">Not compared</td>
+            </tr>
+            <tr>
+              <th scope="row">Waiting</th>
+              <td>
+                For any of several outcomes (text, element state, URL,
+                expression), also inside a batch
+              </td>
+              <td>For text to appear or disappear, or a fixed time</td>
+              <td>For text to appear</td>
+              <td class="muted">Not compared</td>
+            </tr>
+            <tr>
+              <th scope="row">Network</th>
+              <td>Requests, HAR export, blocking and mocking</td>
+              <td>Requests with headers and bodies</td>
+              <td>Requests; mocking as an opt-in tool group</td>
+              <td>Requests</td>
+            </tr>
+            <tr>
+              <th scope="row">Performance and recording</th>
+              <td>Web Vitals, traces, MP4 video, as an opt-in tool group</td>
+              <td>Traces and video, as the opt-in devtools capability</td>
+              <td>
+                Traces with insights, Lighthouse audits, heap snapshots,
+                screencasts
+              </td>
+              <td>GIF recording</td>
+            </tr>
+            <tr>
+              <th scope="row">JavaScript dialogs</th>
+              <td>Answered as they open; answers configurable</td>
+              <td>Answered with <code>browser_handle_dialog</code></td>
+              <td>Answered with <code>handle_dialog</code></td>
+              <td>A dialog stops the extension until you dismiss it</td>
+            </tr>
+            <tr>
+              <th scope="row">Tool definitions sent every turn</th>
+              <td>{{tools:mcp-browser-dev-tools}}</td>
+              <td>{{tools:playwright-mcp}}</td>
+              <td>{{tools:chrome-devtools-mcp}}</td>
+              <td class="muted">Not measured</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="note">
+        Versions: mcp-browser-dev-tools {{version:mcp-browser-dev-tools}},
+        Playwright MCP {{version:playwright-mcp}}, Chrome DevTools MCP
+        {{version:chrome-devtools-mcp}}, each with its default tool set. Claude
+        in Chrome as of {{dates}}.
+      </p>
+
+      <h2 id="method">Method</h2>
+      <ul>
+        <li>
+          <strong>Tasks.</strong> Local fixture pages with the parts that trip
+          agents up: a cookie banner that covers the form late, a payment that
+          fails twice, a login redirect, five slow articles, rows with identical
+          buttons, a layout mid-transition. A run passes only if the fixture
+          server recorded the right outcome and the agent's reply has the code
+          the page showed.
+        </li>
+        <li>
+          <strong>Same conditions.</strong> One prompt for every server, naming
+          only the URL of an open tab. For each model the three servers ran at
+          the same time, each with its own throwaway headless Chrome
+          ({{chrome}}), on one Mac with nothing else running.
+        </li>
+        <li>
+          <strong>Isolated agents.</strong> Each agent sees only the server
+          under test: no user settings or instructions, no built-in shell, file,
+          web, or browser tools. The Antigravity CLI cannot hide its built-in
+          tools, so a hook denies every tool call except the server's. Agents:
+          {{agents}}, at medium effort.
+        </li>
+        <li>
+          <strong>Turns.</strong> Claude Code reports model turns. For the Codex
+          CLI, turns are tool calls plus the final answer; for the Antigravity
+          CLI, the model's responses.
+        </li>
+        <li>
+          <strong>Playwright MCP's snapshot files.</strong> After an action,
+          Playwright MCP writes the page snapshot to a file and returns its
+          path. With no file tools, the agents here read the page with
+          <code>browser_snapshot</code> instead, one call either way.
+        </li>
+        <li>
+          <strong>Cost.</strong> What Claude Code reports; for GPT and Gemini
+          models, an estimate from the providers' standard list prices on the
+          day. All {{runs}} runs together: {{total-cost}}.
+        </li>
+      </ul>
+      <p>
+        The runner, scenarios, and fixture pages are in
+        <a
+          href="https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/bench"
+          ><code>bench/</code></a
+        >; <code>node bench/run.mjs --server playwright-mcp</code> repeats a
+        run. Every run's record is in
+        <a href="data/{{data-file}}"><code>{{data-file}}</code></a> (build
+        {{builds}}).
+      </p>
+
+      <footer>
+        <p>
+          Measured by the maintainers of mcp-browser-dev-tools, who have an
+          interest in the outcome; the data and the runner are published so
+          anyone can check or repeat it.
+          <a href="https://github.com/Hinaser/mcp-browser-dev-tools"
+            >Source on GitHub</a
+          >
+          ·
+          <a
+            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/PERFORMANCE.md"
+            >Performance notes</a
+          >
+        </p>
+      </footer>
+    </main>
+  </body>
+</html>

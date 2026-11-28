@@ -32,5 +32,5 @@ This repository's canonical agent memory is in `AGENTS.md`. Keep both files alig
 
 - Repo memory and conventions: `AGENTS.md`
 - Public usage docs: `README.md` (overview), `docs/tools.md` (tool reference), `docs/configuration.md` (clients and settings)
-- Benchmark method, scenarios, and results: `PERFORMANCE.md`
+- Benchmark method, scenarios, and results: `PERFORMANCE.md`; comparison with other browser MCP servers: `docs/index.html` (built by `bench/site.mjs`)
 - GitHub protection model: `docs/repository-settings.md`
