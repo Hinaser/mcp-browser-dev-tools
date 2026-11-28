@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- `if` steps in `run_steps` and `run_tabs` take `timeoutMs` (at most 30000, default 0): when no branch condition holds, the conditions are checked again every 100ms until one does, and `else` runs only once the time has passed ([#63](https://github.com/Hinaser/mcp-browser-dev-tools/issues/63)). A branch that depends on a toast or a redirect after the previous action no longer needs a separate `wait_for` with `anyOf` repeating its conditions. The result then reports `attempts` and `waitedMs`. A `run_tabs` tab that times out stops the checks
+
 ## [0.4.1] - 2026-10-22
 
 This release fixes a server that never exited after its MCP client went
