@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- `set_dialog_answers` chooses how a session answers JavaScript dialogs ([#62](https://github.com/Hinaser/mcp-browser-dev-tools/issues/62)): `confirm` and `prompt` can each be accepted or dismissed, `promptText` sets what an accepted prompt returns, and `once: true` covers only the next dialog of each type, so the cancel path of a `confirm()` or a `prompt()` that needs input can be tested. Without it, dialogs are answered as before: `confirm` accepted, `prompt` dismissed, `alert` and `beforeunload` accepted. The answers belong to the tab, shared by every session attached to it. Chromium and Firefox; on Firefox the server now asks, when it starts its WebDriver BiDi session, for these dialogs to be left to it, since Firefox may otherwise dismiss them itself. It is in the `input` group, not the default tool list
+
 ## [0.4.1] - 2026-10-22
 
 This release fixes a server that never exited after its MCP client went

@@ -1015,3 +1015,25 @@ test("run_steps tracks the frame when every action names an element in it", asyn
   assert.deepEqual(frames, ["f2", null, "f2"]);
   assert.deepEqual(value.changes.updated, ['f2e2 checkbox "Digest" checked']);
 });
+
+test("run_steps checks set_dialog_answers arguments before running", async () => {
+  const { manager, calls } = createBranchingManager({});
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      { tool: "click", arguments: { selector: "#a" } },
+      {
+        tool: "set_dialog_answers",
+        arguments: { prompt: "dismiss", promptText: "Ada" },
+      },
+    ],
+  });
+
+  assert.match(response.error.message, /promptText requires prompt/);
+  assert.deepEqual(calls, []);
+});
