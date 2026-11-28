@@ -93,6 +93,23 @@ function findJsonMessage(buffer) {
   return null;
 }
 
+// A JSON.parse error quotes part of the input, which can hold tool
+// arguments, and the server logs this error, so it keeps only the size and,
+// when V8 reports one, the position.
+function parseMessage(text) {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    const bytes = Buffer.byteLength(text, "utf8");
+    const position = /at position (\d+)/.exec(error.message)?.[1];
+    // No cause: it would carry the quoted input along.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(
+      `Invalid JSON message (${bytes} bytes${position === undefined ? "" : `, error at character ${position}`})`,
+    );
+  }
+}
+
 export function encodeMessage(message, transportMode = "content-length") {
   const payload = Buffer.from(JSON.stringify(message), "utf8");
   if (transportMode === "json") {
@@ -147,7 +164,7 @@ export class MessageBuffer {
         const body = this.buffer.slice(bodyStart, bodyEnd).toString("utf8");
         this.buffer = this.buffer.slice(bodyEnd);
         this.transportMode ??= "content-length";
-        messages.push(JSON.parse(body));
+        messages.push(parseMessage(body));
         continue;
       }
 
@@ -159,7 +176,7 @@ export class MessageBuffer {
       const { consumedBytes, jsonText } = jsonMatch;
       this.buffer = this.buffer.slice(consumedBytes);
       this.transportMode ??= "json";
-      messages.push(JSON.parse(jsonText));
+      messages.push(parseMessage(jsonText));
     }
   }
 }

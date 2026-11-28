@@ -1,4 +1,5 @@
 import { retryUntilActionable } from "../action-retry.mjs";
+import { validateDialogAnswers } from "../dialog-answers.mjs";
 import { parseKeyCombo } from "../keyboard.mjs";
 import {
   DEFAULT_DRAG_STEPS,
@@ -451,6 +452,41 @@ export function actionTools(server) {
             height: args.height,
             deviceScaleFactor: args.deviceScaleFactor,
             mobile: args.mobile,
+          }),
+      },
+    ],
+    [
+      "set_dialog_answers",
+      {
+        definition: {
+          name: "set_dialog_answers",
+          description:
+            "How this session answers confirm and prompt dialogs (default: confirm accepted, prompt dismissed; alert and beforeunload always accepted).",
+          inputSchema: sessionSchema(
+            {
+              confirm: { type: "string", enum: ["accept", "dismiss"] },
+              prompt: { type: "string", enum: ["accept", "dismiss"] },
+              promptText: {
+                type: "string",
+                description: "Default: the prompt's default value.",
+              },
+              once: {
+                type: "boolean",
+                description: "Only the next dialog of each given type.",
+              },
+            },
+            [],
+          ),
+        },
+        validate: (args) => {
+          validateDialogAnswers(args);
+        },
+        handler: async (args) =>
+          server.browserAdapter.setDialogAnswers(args.sessionId, {
+            confirm: args.confirm,
+            prompt: args.prompt,
+            promptText: args.promptText,
+            once: args.once === true,
           }),
       },
     ],

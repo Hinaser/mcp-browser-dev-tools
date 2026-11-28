@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
+import { createDialogAnswers } from "./dialog-answers.mjs";
 import {
   normalizeFirefoxContext,
   resolveBidiEventContext,
@@ -466,6 +467,7 @@ test("FirefoxBidiSessionManager auto-dismisses prompt dialogs with accept=false"
     id: "session-1",
     target: { targetId: "ctx-1" },
     closed: false,
+    dialogAnswers: createDialogAnswers(),
     bufferedEvents: [],
     bufferEvent(method, params) {
       this.bufferedEvents.push({ method, params });
@@ -493,6 +495,153 @@ test("FirefoxBidiSessionManager auto-dismisses prompt dialogs with accept=false"
   );
 
   assert.equal(sentCommands[0].params.accept, false);
+});
+
+test("FirefoxBidiSessionManager answers prompts as set_dialog_answers says", async () => {
+  const manager = new FirefoxBidiSessionManager({
+    firefoxBidiWsUrl: "ws://127.0.0.1:9222/session/direct",
+    eventBufferSize: 10,
+  });
+  const session = {
+    id: "session-1",
+    target: { targetId: "ctx-1" },
+    closed: false,
+    dialogAnswers: createDialogAnswers(),
+    bufferedEvents: [],
+    bufferEvent(method, params) {
+      this.bufferedEvents.push({ method, params });
+    },
+  };
+  manager.sessions.set("session-1", session);
+  const sentCommands = [];
+  manager.send = async (method, params) => {
+    sentCommands.push({ method, params });
+    return {};
+  };
+  manager.websocket = { readyState: 1 };
+
+  const set = await manager.setDialogAnswers("session-1", {
+    confirm: "dismiss",
+    prompt: "accept",
+  });
+  for (const type of ["confirm", "prompt"]) {
+    await manager.handleMessage(
+      JSON.stringify({
+        type: "event",
+        method: "browsingContext.userPromptOpened",
+        params: { context: "ctx-1", type, message: "?", defaultValue: "dv" },
+      }),
+    );
+  }
+
+  assert.equal(set.sessionId, "session-1");
+  assert.deepEqual(
+    sentCommands.map((command) => command.params),
+    [
+      { context: "ctx-1", accept: false },
+      { context: "ctx-1", accept: true, userText: "dv" },
+    ],
+  );
+});
+
+function promptManager(sessions) {
+  const manager = new FirefoxBidiSessionManager({
+    firefoxBidiWsUrl: "ws://127.0.0.1:9222/session/direct",
+    eventBufferSize: 10,
+  });
+  const answersByContext = new Map();
+  for (const [id, context] of sessions) {
+    if (!answersByContext.has(context)) {
+      answersByContext.set(context, createDialogAnswers());
+    }
+    manager.sessions.set(id, {
+      id,
+      target: { targetId: context },
+      closed: false,
+      dialogAnswers: answersByContext.get(context),
+      bufferedEvents: [],
+      bufferEvent(method, params) {
+        this.bufferedEvents.push({ method, params });
+      },
+    });
+  }
+  const sentCommands = [];
+  manager.send = async (method, params) => {
+    sentCommands.push({ method, params });
+    if (method === "browsingContext.getTree") {
+      return {
+        contexts: [
+          {
+            context: "ctx-1",
+            children: [{ context: "frame-1", children: [] }],
+          },
+        ],
+      };
+    }
+    return {};
+  };
+  manager.websocket = { readyState: 1 };
+  const prompt = (params) =>
+    manager.handleMessage(
+      JSON.stringify({
+        type: "event",
+        method: "browsingContext.userPromptOpened",
+        params: { message: "?", ...params },
+      }),
+    );
+  return { manager, sentCommands, prompt };
+}
+
+test("FirefoxBidiSessionManager answers as any of the tab's sessions set", async () => {
+  const { manager, sentCommands, prompt } = promptManager([
+    ["session-1", "ctx-1"],
+    ["session-2", "ctx-1"],
+  ]);
+
+  await manager.setDialogAnswers("session-2", {
+    confirm: "dismiss",
+    once: true,
+  });
+  await prompt({ context: "ctx-1", type: "confirm" });
+  await prompt({ context: "ctx-1", type: "confirm" });
+
+  assert.deepEqual(
+    sentCommands.map((command) => command.params.accept),
+    [false, true],
+  );
+  assert.deepEqual(manager.sessions.get("session-1").dialogAnswers.once, {});
+});
+
+test("FirefoxBidiSessionManager answers an iframe's prompt as its tab says", async () => {
+  const { manager, sentCommands, prompt } = promptManager([
+    ["session-1", "ctx-1"],
+  ]);
+
+  await manager.setDialogAnswers("session-1", { confirm: "dismiss" });
+  await prompt({ context: "frame-1", type: "confirm" });
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(sentCommands.at(-1), {
+    method: "browsingContext.handleUserPrompt",
+    params: { context: "frame-1", accept: false },
+  });
+});
+
+test("FirefoxBidiSessionManager leaves a prompt Firefox handles itself", async () => {
+  const { manager, sentCommands, prompt } = promptManager([
+    ["session-1", "ctx-1"],
+  ]);
+
+  await manager.setDialogAnswers("session-1", {
+    confirm: "dismiss",
+    once: true,
+  });
+  await prompt({ context: "ctx-1", type: "confirm", handler: "dismiss" });
+
+  assert.deepEqual(sentCommands, []);
+  assert.deepEqual(manager.sessions.get("session-1").dialogAnswers.once, {
+    confirm: { accept: false },
+  });
 });
 
 test("closeAll ends the Firefox session and closes the websocket", async () => {

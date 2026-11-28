@@ -8,9 +8,20 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- `if` steps in `run_steps` and `run_tabs` take `timeoutMs` (at most 30000, default 0): when no branch condition holds, the conditions are checked again every 100ms until one does, and `else` runs only once the time has passed ([#63](https://github.com/Hinaser/mcp-browser-dev-tools/issues/63)). A branch that depends on a toast or a redirect after the previous action no longer needs a separate `wait_for` with `anyOf` repeating its conditions. The result then reports `attempts` and `waitedMs`. A `run_tabs` tab that times out stops the checks
+- `set_dialog_answers` chooses how a session answers JavaScript dialogs ([#62](https://github.com/Hinaser/mcp-browser-dev-tools/issues/62)): `confirm` and `prompt` can each be accepted or dismissed, `promptText` sets what an accepted prompt returns, and `once: true` covers only the next dialog of each type, so the cancel path of a `confirm()` or a `prompt()` that needs input can be tested. Without it, dialogs are answered as before: `confirm` accepted, `prompt` dismissed, `alert` and `beforeunload` accepted. The answers belong to the tab, shared by every session attached to it. Chromium and Firefox. It is in the `input` group, not the default tool list
+
 ### Fixed
 
+- `launch_browser`'s description named `unsafeArgs`, which is in its schema only with `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, so by default it named a parameter the model could not pass ([#64](https://github.com/Hinaser/mcp-browser-dev-tools/issues/64)). It now names it only when the parameter is exposed
+- On Firefox, `confirm` dialogs were dismissed, not accepted as documented, because Firefox's WebDriver BiDi session dismissed dialogs itself before the server answered them. The server now asks, when it starts the session, for alert, beforeunload, confirm, and prompt dialogs to be left to it (`unhandledPromptBehavior: ignore`), retrying without that if Firefox rejects it. Checked on Windows with Firefox
 - On Windows, `launch_browser` and `ensure_browser` no longer start a second Chrome, Edge, or Firefox on a profile that is already open ([#61](https://github.com/Hinaser/mcp-browser-dev-tools/issues/61)). Chrome and Edge handed such a launch to the running browser, which opened another window, and the result said `launched: true` even when the requested endpoint never answered because the running browser listened on another port; Firefox started a second process that kept running without the profile. The broker now checks whether the profile's lock file is held (`lockfile` for Chrome and Edge, `parent.lock` for Firefox) and, as on macOS and Linux, waits for the running browser's endpoint instead
+
+### Security
+
+- Logs no longer include text that can quote tool arguments or page content ([#65](https://github.com/Hinaser/mcp-browser-dev-tools/issues/65)). An incoming message that is not valid JSON is logged with its size and the position of the error instead of the `JSON.parse` message, which quoted part of it, and an uncaught exception or unhandled rejection is logged with the error's type, code, and stack frames, without its message. Both are logged at the default level. `docs/configuration.md` adds a "What gets logged" section, which names `MCP_BROWSER_DEBUG_STDIO=1` as the one setting that logs raw input
 
 ## [0.4.1] - 2026-10-22
 
