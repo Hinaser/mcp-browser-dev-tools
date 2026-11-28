@@ -884,6 +884,7 @@ test("auto mode requires browserFamily when launching a browser", async () => {
     Object.hasOwn(launchBrowserTool.inputSchema.properties, "unsafeArgs"),
     false,
   );
+  assert.doesNotMatch(launchBrowserTool.description, /unsafeArgs/);
 });
 
 test("auto mode requires browserFamily when ensuring a browser", async () => {
@@ -948,6 +949,7 @@ test("unsafe launch args are only exposed when explicitly enabled", async () => 
     });
     assert.match(description, /Extra browser flags/);
   }
+  assert.match(launchBrowserTool.description, /unsafeArgs/);
 });
 
 test("launch_browser reuses a reachable browser instead of launching another", async () => {
