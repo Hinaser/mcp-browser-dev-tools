@@ -6,12 +6,14 @@ How to register the server in each MCP client, how it finds or launches a browse
 
 The same launch-profile advice applies to every MCP client config below: if you later ask the agent to launch Chrome or Edge, you can pass `userDataDir` to force a specific profile path, but if you omit it the broker can auto-create a temporary profile when an already-running Chromium-family browser would otherwise swallow the new debug flags. The config commands themselves still only launch `serve`; they do not carry browser launch arguments.
 
+Every example runs `mcp-browser-dev-tools@latest`, so npx checks for the current release at start-up and reuses its cached copy when nothing changed. Without a version, npx uses an already installed copy, such as one from `npm install -g`, however old.
+
 ### Codex
 
 Minimal local setup:
 
 ```bash
-codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools serve
+codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools@latest serve
 ```
 
 Equivalent `~/.codex/config.toml` entry:
@@ -19,7 +21,7 @@ Equivalent `~/.codex/config.toml` entry:
 ```toml
 [mcp_servers.browser-devtools]
 command = "npx"
-args = ["-y", "mcp-browser-dev-tools", "serve"]
+args = ["-y", "mcp-browser-dev-tools@latest", "serve"]
 ```
 
 ### Claude Code
@@ -27,13 +29,13 @@ args = ["-y", "mcp-browser-dev-tools", "serve"]
 Minimal local setup:
 
 ```bash
-claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools serve
+claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools@latest serve
 ```
 
 On native Windows, wrap `npx` with `cmd /c`:
 
 ```powershell
-claude mcp add browser-devtools --scope user --env MCP_BROWSER_FAMILY=auto --env CDP_BASE_URL=http://127.0.0.1:9223 --env FIREFOX_BIDI_WS_URL=ws://127.0.0.1:9222 -- cmd /c npx -y mcp-browser-dev-tools serve
+claude mcp add browser-devtools --scope user --env MCP_BROWSER_FAMILY=auto --env CDP_BASE_URL=http://127.0.0.1:9223 --env FIREFOX_BIDI_WS_URL=ws://127.0.0.1:9222 -- cmd /c npx -y mcp-browser-dev-tools@latest serve
 ```
 
 Equivalent `.mcp.json` shape:
@@ -43,7 +45,7 @@ Equivalent `.mcp.json` shape:
   "mcpServers": {
     "browser-devtools": {
       "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools", "serve"]
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"]
     }
   }
 }
@@ -58,7 +60,7 @@ Minimal local setup:
   "mcpServers": {
     "browser-devtools": {
       "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools", "serve"]
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"]
     }
   }
 }

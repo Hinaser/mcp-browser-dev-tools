@@ -13,7 +13,7 @@ The agent-first setup lives in [README.md](../README.md).
 Use the published package directly:
 
 ```bash
-npx -y mcp-browser-dev-tools --help
+npx -y mcp-browser-dev-tools@latest --help
 ```
 
 If you install the package globally or project-locally, use `mbdt` as the CLI command.
@@ -30,19 +30,19 @@ The main manual commands are:
 Chrome and Edge often ignore `--remote-debugging-port` when an existing browser process is reused. The broker now auto-creates a temporary profile for Chromium-family launches when it detects that case, but an explicit dedicated profile directory is still the safest path when you want a stable or reusable profile.
 
 ```powershell
-npx -y mcp-browser-dev-tools open about:blank --family chromium --user-data-dir "$env:TEMP\mcp-browser-dev-tools-profile"
+npx -y mcp-browser-dev-tools@latest open about:blank --family chromium --user-data-dir "$env:TEMP\mcp-browser-dev-tools-profile"
 ```
 
 For Firefox:
 
 ```powershell
-npx -y mcp-browser-dev-tools open about:blank --family firefox --user-data-dir "$env:TEMP\mcp-browser-dev-tools-firefox"
+npx -y mcp-browser-dev-tools@latest open about:blank --family firefox --user-data-dir "$env:TEMP\mcp-browser-dev-tools-firefox"
 ```
 
 For Edge in `auto` mode alongside Firefox, use a separate CDP port:
 
 ```powershell
-npx -y mcp-browser-dev-tools open about:blank --family edge --port 9223 --user-data-dir "$env:TEMP\mcp-browser-dev-tools-edge"
+npx -y mcp-browser-dev-tools@latest open about:blank --family edge --port 9223 --user-data-dir "$env:TEMP\mcp-browser-dev-tools-edge"
 ```
 
 What you want to see:
@@ -53,7 +53,7 @@ What you want to see:
 If you also want to verify your app endpoint:
 
 ```powershell
-npx -y mcp-browser-dev-tools doctor --url http://localhost:3000
+npx -y mcp-browser-dev-tools@latest doctor --url http://localhost:3000
 ```
 
 If `open` fails to report `adapter available: true`, use the raw endpoint check as troubleshooting:
@@ -86,7 +86,7 @@ For Codex, a Windows broker is still the simplest choice when Firefox runs on Wi
 Use PowerShell on Windows, or call it from WSL through `powershell.exe` if you prefer.
 
 ```powershell
-npx -y mcp-browser-dev-tools open about:blank --family chromium --user-data-dir "$env:TEMP\mcp-browser-dev-tools-profile"
+npx -y mcp-browser-dev-tools@latest open about:blank --family chromium --user-data-dir "$env:TEMP\mcp-browser-dev-tools-profile"
 ```
 
 ### Launch Firefox Or Edge On Windows
@@ -94,13 +94,13 @@ npx -y mcp-browser-dev-tools open about:blank --family chromium --user-data-dir 
 Firefox:
 
 ```powershell
-npx -y mcp-browser-dev-tools open http://localhost:3000 --family firefox --user-data-dir "$env:TEMP\mcp-browser-dev-tools-firefox"
+npx -y mcp-browser-dev-tools@latest open http://localhost:3000 --family firefox --user-data-dir "$env:TEMP\mcp-browser-dev-tools-firefox"
 ```
 
 Edge with a dedicated CDP port:
 
 ```powershell
-npx -y mcp-browser-dev-tools open http://localhost:3000 --family edge --port 9223 --user-data-dir "$env:TEMP\mcp-browser-dev-tools-edge"
+npx -y mcp-browser-dev-tools@latest open http://localhost:3000 --family edge --port 9223 --user-data-dir "$env:TEMP\mcp-browser-dev-tools-edge"
 ```
 
 If you use `MCP_BROWSER_FAMILY=auto`, keep Firefox on `9222` and use `9223` for Chrome or Edge.
@@ -110,7 +110,7 @@ If you use `MCP_BROWSER_FAMILY=auto`, keep Firefox on `9222` and use `9223` for 
 In a second Windows terminal:
 
 ```powershell
-npx -y mcp-browser-dev-tools relay --wsl
+npx -y mcp-browser-dev-tools@latest relay --wsl
 ```
 
 Expected output:
@@ -127,7 +127,7 @@ for WSL use: CDP_BASE_URL=http://<windows-wsl-host-ip>:9223
 If your broker runs in WSL, the simpler path is to let `serve` start the Windows-side relay automatically:
 
 ```bash
-npx -y mcp-browser-dev-tools serve --bootstrap-wsl-relay
+npx -y mcp-browser-dev-tools@latest serve --bootstrap-wsl-relay
 ```
 
 That mode is for CDP-backed browsers only. It starts the relay on Windows, rewrites `CDP_BASE_URL` for the broker process, and tears the relay down when the broker exits. Use `--target-port` if the Windows browser listens on a non-default CDP port such as Edge on `9223`, and use `--bridge-port` if you want the WSL-facing relay to listen on a different port. If Windows PowerShell cannot find `node`, set `MCP_BROWSER_WINDOWS_NODE` to the Windows Node executable name or full path first.
@@ -141,7 +141,7 @@ WINDOWS_HOST=$(ip route show | awk '/default/ { print $3; exit }')
 curl "http://${WINDOWS_HOST}:9223/json/version"
 MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1 \
 CDP_BASE_URL="http://${WINDOWS_HOST}:9223" \
-npx -y mcp-browser-dev-tools doctor --url https://google.com
+npx -y mcp-browser-dev-tools@latest doctor --url https://google.com
 ```
 
 What you want to see:
@@ -174,7 +174,7 @@ After restarting WSL, use loopback directly:
 
 ```bash
 curl http://127.0.0.1:9222/json/version
-npx -y mcp-browser-dev-tools doctor --url https://google.com
+npx -y mcp-browser-dev-tools@latest doctor --url https://google.com
 ```
 
 Mirrored mode changes WSL networking globally. The relay is narrower in scope.
@@ -195,7 +195,7 @@ Example `~/.codex/config.toml` entry for Chrome or Edge on Windows with a WSL br
 ```toml
 [mcp_servers.browser-devtools]
 command = "npx"
-args = ["-y", "mcp-browser-dev-tools", "serve", "--bootstrap-wsl-relay", "--target-port", "9223"]
+args = ["-y", "mcp-browser-dev-tools@latest", "serve", "--bootstrap-wsl-relay", "--target-port", "9223"]
 
 [mcp_servers.browser-devtools.env]
 MCP_BROWSER_FAMILY = "edge"
@@ -236,8 +236,8 @@ After updating `config.toml`, restart Codex so it respawns the MCP server with t
 If Chrome or Chromium is installed on Linux, the built-in `open` flow is usually enough:
 
 ```bash
-npx -y mcp-browser-dev-tools open https://google.com --family chromium --user-data-dir "$HOME/.cache/mcp-browser-dev-tools-profile"
-npx -y mcp-browser-dev-tools doctor --url https://google.com
+npx -y mcp-browser-dev-tools@latest open https://google.com --family chromium --user-data-dir "$HOME/.cache/mcp-browser-dev-tools-profile"
+npx -y mcp-browser-dev-tools@latest doctor --url https://google.com
 ```
 
 ## macOS
@@ -245,8 +245,8 @@ npx -y mcp-browser-dev-tools doctor --url https://google.com
 Use the same flow as Linux, but with a macOS-installed Chromium-family browser:
 
 ```bash
-npx -y mcp-browser-dev-tools open https://google.com --family chromium --user-data-dir "$HOME/Library/Caches/mcp-browser-dev-tools-profile"
-npx -y mcp-browser-dev-tools doctor --url https://google.com
+npx -y mcp-browser-dev-tools@latest open https://google.com --family chromium --user-data-dir "$HOME/Library/Caches/mcp-browser-dev-tools-profile"
+npx -y mcp-browser-dev-tools@latest doctor --url https://google.com
 ```
 
 ## Manual MCP Client Wiring
@@ -254,7 +254,7 @@ npx -y mcp-browser-dev-tools doctor --url https://google.com
 Once `doctor` shows `adapter available: true`, point your MCP client at a stdio server command:
 
 ```bash
-npx -y mcp-browser-dev-tools serve
+npx -y mcp-browser-dev-tools@latest serve
 ```
 
 If you already installed the package, use:
@@ -268,13 +268,13 @@ The most common client-specific examples are:
 Codex:
 
 ```bash
-codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools serve
+codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools@latest serve
 ```
 
 Claude Code:
 
 ```bash
-claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools serve
+claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools@latest serve
 ```
 
 Cursor:
@@ -284,7 +284,7 @@ Cursor:
   "mcpServers": {
     "browser-devtools": {
       "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools", "serve"]
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"]
     }
   }
 }
