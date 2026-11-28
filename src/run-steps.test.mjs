@@ -1506,6 +1506,40 @@ test("run_steps waits before the conditions of if and repeat and says so", async
   assert.equal("settledMs" in loop.result.runs[0].until, true);
 });
 
+test("an if that polls with timeoutMs checks at once, without waiting for the page", async () => {
+  const { server, phases } = createWatchedServer();
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      CLICK,
+      {
+        tool: "if",
+        arguments: {
+          condition: { selector: "#toast" },
+          timeoutMs: 500,
+          then: [READ],
+        },
+      },
+    ],
+  });
+  // The condition is looked at straight after the click; the read in the
+  // branch is what waits for the page.
+  assert.deepEqual(phases(), [
+    "baseline",
+    "watch",
+    "click",
+    "inspect",
+    "status",
+    "stop",
+    "evaluate_js",
+    "status",
+    "report",
+  ]);
+  const [, branch] = response.result.structuredContent.steps;
+  assert.equal("settledMs" in branch.result, false);
+  assert.equal("settledMs" in branch.result.steps[0], true);
+});
+
 test("run_steps checks set_dialog_answers arguments before running", async () => {
   const { manager, calls } = createBranchingManager({});
   const server = new McpBrowserDevToolsServer({

@@ -241,9 +241,9 @@ const SETTLING_TOOLS = new Set([
 // Steps that look at the page. After a settling step, the next of these
 // first waits for the page to settle, as an action outside a batch does
 // before it reports its changes, so it does not see the page mid-change.
-// The conditions of if and repeat wait the same way. Actions do not: they
-// retry until their element is ready, and wait_for polls for its own
-// condition.
+// The condition of a repeat, and of an if that checks once, wait the same
+// way. Actions do not: they retry until their element is ready. Neither do
+// wait_for and an if with timeoutMs, which poll for their own conditions.
 const READING_TOOLS = new Set([
   "evaluate_js",
   "take_screenshot",
@@ -505,8 +505,11 @@ export class StepRunner {
     await Promise.all(watches.map((watch) => this.changeTracker.stop(watch)));
   }
 
-  async checkStepCondition(condition, context) {
-    const settled = await this.settlePage(context);
+  // settle is false for an if that polls with timeoutMs: like wait_for, it
+  // watches for its condition from the start, and a wait for the page
+  // first could let a state it is looking for come and go unseen.
+  async checkStepCondition(condition, context, { settle = true } = {}) {
+    const settled = settle ? await this.settlePage(context) : null;
     const check = await checkPageCondition({
       getPageState: () => this.browserAdapter.getPageState(context.sessionId),
       inspectElement: (selector, options) =>
@@ -603,7 +606,9 @@ export class StepRunner {
       for (const branch of step.branches) {
         let check;
         try {
-          check = await this.checkStepCondition(branch.condition, context);
+          check = await this.checkStepCondition(branch.condition, context, {
+            settle: step.timeoutMs === 0,
+          });
         } catch (error) {
           if (context.signal?.aborted) {
             return stopped();
