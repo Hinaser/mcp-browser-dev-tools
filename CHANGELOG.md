@@ -12,6 +12,14 @@ release history retroactively.
 
 - `if` steps in `run_steps` and `run_tabs` take `timeoutMs` (at most 30000, default 0): when no branch condition holds, the conditions are checked again every 100ms until one does, and `else` runs only once the time has passed ([#63](https://github.com/Hinaser/mcp-browser-dev-tools/issues/63)). A branch that depends on a toast or a redirect after the previous action no longer needs a separate `wait_for` with `anyOf` repeating its conditions. The result then reports `attempts` and `waitedMs`. A `run_tabs` tab that times out stops the checks
 
+### Fixed
+
+- `launch_browser`'s description named `unsafeArgs`, which is in its schema only with `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, so by default it named a parameter the model could not pass ([#64](https://github.com/Hinaser/mcp-browser-dev-tools/issues/64)). It now names it only when the parameter is exposed
+
+### Security
+
+- Logs no longer include text that can quote tool arguments or page content ([#65](https://github.com/Hinaser/mcp-browser-dev-tools/issues/65)). An incoming message that is not valid JSON is logged with its size and the position of the error instead of the `JSON.parse` message, which quoted part of it, and an uncaught exception or unhandled rejection is logged with the error's type, code, and stack frames, without its message. Both are logged at the default level. `docs/configuration.md` adds a "What gets logged" section, which names `MCP_BROWSER_DEBUG_STDIO=1` as the one setting that logs raw input
+
 ## [0.4.1] - 2026-10-22
 
 This release fixes a server that never exited after its MCP client went

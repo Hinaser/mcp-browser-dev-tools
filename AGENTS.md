@@ -34,6 +34,7 @@ Version-controlled ruleset definitions live in `.github/rulesets/`.
 - `evaluate_js` and `expression` conditions are on by default; keep `MCP_BROWSER_ENABLE_EVAL=0` working as the way to turn both off.
 - `upload_file` reads only from the server's working directory, the system temp directory, and `MCP_BROWSER_UPLOAD_DIRS`, comparing real paths so symlinks cannot reach outside them.
 - Keep inbound JSON-RPC/stdin message size bounded.
+- Logs (`stderr` and `MCP_BROWSER_LOG_FILE`) never contain tool arguments, typed text, page URLs, or page content; `MCP_BROWSER_DEBUG_STDIO=1` is the only opt-in exception.
 - Prefer trusted publishing over long-lived npm tokens.
 - Keep `package-lock.json` out of the repo; `pnpm-lock.yaml` is the canonical lockfile.
 
