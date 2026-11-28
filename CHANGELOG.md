@@ -8,6 +8,16 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-28
+
+This release cuts what a batch costs and what an agent has to write by
+hand: locators can name an element by what contains it, action results
+are about half the size, and a step that reads the page waits for the
+page to settle. `if` steps can wait for a condition, a session can choose
+how JavaScript dialogs are answered, and logs no longer quote tool
+arguments or page content (#65). The default tool list is 23 tools:
+`inspect_element` moves to the `state` group.
+
 ### Added
 
 - `if` steps in `run_steps` and `run_tabs` take `timeoutMs` (at most 30000, default 0): when no branch condition holds, the conditions are checked again every 100ms until one does, and `else` runs only once the time has passed ([#63](https://github.com/Hinaser/mcp-browser-dev-tools/issues/63)). A branch that depends on a toast or a redirect after the previous action no longer needs a separate `wait_for` with `anyOf` repeating its conditions. The result then reports `attempts` and `waitedMs`. A `run_tabs` tab that times out stops the checks
