@@ -17,6 +17,7 @@ release history retroactively.
 
 - `launch_browser`'s description named `unsafeArgs`, which is in its schema only with `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, so by default it named a parameter the model could not pass ([#64](https://github.com/Hinaser/mcp-browser-dev-tools/issues/64)). It now names it only when the parameter is exposed
 - On Firefox, `confirm` dialogs were dismissed, not accepted as documented, because Firefox's WebDriver BiDi session dismissed dialogs itself before the server answered them. The server now asks, when it starts the session, for alert, beforeunload, confirm, and prompt dialogs to be left to it (`unhandledPromptBehavior: ignore`), retrying without that if Firefox rejects it. Checked on Windows with Firefox
+- On Windows, `launch_browser` and `ensure_browser` no longer start a second Chrome, Edge, or Firefox on a profile that is already open ([#61](https://github.com/Hinaser/mcp-browser-dev-tools/issues/61)). Chrome and Edge handed such a launch to the running browser, which opened another window, and the result said `launched: true` even when the requested endpoint never answered because the running browser listened on another port; Firefox started a second process that kept running without the profile. The broker now checks whether the profile's lock file is held (`lockfile` for Chrome and Edge, `parent.lock` for Firefox) and, as on macOS and Linux, waits for the running browser's endpoint instead
 
 ### Security
 

@@ -1,5 +1,12 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  stat,
+} from "node:fs/promises";
 import os from "node:os";
 import process from "node:process";
 import path from "node:path";
@@ -129,17 +136,58 @@ function mentionsProfile(commandLine, needles) {
   });
 }
 
+// On Windows, a running browser keeps its profile's lock file open, so
+// opening it fails with EBUSY. Chrome and Edge share <profile>\lockfile for
+// reading, so only a write open shows it held, and delete it on exit. Firefox
+// shares <profile>\parent.lock with nobody and leaves it behind, unlocked.
+// The existence check takes no lock, so the brief open, which could get in
+// the way of a browser starting on the profile at that moment, happens only
+// when the file is there. Returns the held file, or null.
+async function findHeldProfileLock(family, userDataDir, { openFn, statFn }) {
+  const lockFile = path.join(
+    userDataDir,
+    family === "firefox" ? "parent.lock" : "lockfile",
+  );
+  try {
+    await statFn(lockFile);
+  } catch {
+    return null;
+  }
+  try {
+    const handle = await openFn(lockFile, family === "firefox" ? "r" : "r+");
+    await handle.close();
+    return null;
+  } catch (error) {
+    return error?.code === "EBUSY" ? lockFile : null;
+  }
+}
+
 // Starting a browser binary on a profile that is already open does not start
 // a second browser: the running instance just opens another window. Callers
-// use this to reuse that instance instead.
-async function findProfileProcesses(
+// use this to reuse that instance instead. Returns what shows the profile in
+// use: the browser command lines naming it, or on Windows its held lock file.
+export async function findProfileProcesses(
   family,
   userDataDir,
-  { env = process.env, execFileFn = execFileAsync, realpathFn = realpath } = {},
+  {
+    env = process.env,
+    execFileFn = execFileAsync,
+    realpathFn = realpath,
+    openFn = open,
+    statFn = stat,
+    platform = detectRuntimePlatform(env),
+  } = {},
 ) {
-  const platform = detectRuntimePlatform(env);
-  // Windows process listings do not include command lines, and WSL cannot see
-  // the command lines of the Windows browsers it launches.
+  // Windows can show browser command lines only through slow WMI queries,
+  // so the profile's lock file answers there.
+  if (platform === "win32") {
+    const lockFile = await findHeldProfileLock(family, userDataDir, {
+      openFn,
+      statFn,
+    });
+    return lockFile ? [lockFile] : [];
+  }
+  // WSL cannot see the command lines of the Windows browsers it launches.
   if (platform !== "darwin" && platform !== "linux") {
     return [];
   }
