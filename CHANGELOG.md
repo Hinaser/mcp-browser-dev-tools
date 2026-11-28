@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Fixed
+
+- `launch_browser`'s description named `unsafeArgs`, which is in its schema only with `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, so by default it named a parameter the model could not pass ([#64](https://github.com/Hinaser/mcp-browser-dev-tools/issues/64)). It now names it only when the parameter is exposed
+
 ## [0.4.1] - 2026-10-22
 
 This release fixes a server that never exited after its MCP client went
