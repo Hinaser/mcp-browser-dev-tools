@@ -5,9 +5,13 @@ import { checkPageCondition, normalizeWaitForOptions } from "./wait-for.mjs";
 import { asImageToolResult, moveScreenshotImage } from "./tool-results.mjs";
 import { conditionSchema } from "./tool-schemas.mjs";
 
-// Resolves after ms, or at once when signal aborts.
+// Resolves after ms, or at once when signal aborts or already has.
 function sleep(ms, signal) {
   return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
     const timer = setTimeout(resolve, ms);
     signal?.addEventListener(
       "abort",
@@ -29,6 +33,10 @@ export const MAX_REPEAT = 10;
 export const DEFAULT_REPEAT = 5;
 
 export const MAX_SLEEP_MS = 30_000;
+
+export const MAX_IF_TIMEOUT_MS = 30_000;
+
+export const IF_POLL_INTERVAL_MS = 100;
 
 export function sleepStepSchema() {
   return {
@@ -67,6 +75,12 @@ export function ifStepSchema(conditionOptions) {
         },
       },
       else: steps,
+      timeoutMs: {
+        type: "integer",
+        minimum: 0,
+        maximum: MAX_IF_TIMEOUT_MS,
+        description: `ms to keep checking before running else (default 0: check once; at most ${MAX_IF_TIMEOUT_MS}).`,
+      },
     },
     required: ["condition"],
     additionalProperties: false,
@@ -288,6 +302,7 @@ export class StepRunner {
         });
         return {
           tool: step.tool,
+          timeoutMs: stepArgs.timeoutMs ?? 0,
           branches: [
             { name: "then", ...prepareBranch(stepArgs, path) },
             ...(stepArgs.elseIf ?? []).map((branch, branchIndex) => ({
@@ -390,22 +405,60 @@ export class StepRunner {
   }
 
   // Checks the then and elseIf conditions in order and runs the first branch
-  // whose condition holds, or else when none does.
+  // whose condition holds, or else when none does. With timeoutMs, a round
+  // in which none holds is followed by another every IF_POLL_INTERVAL_MS, and
+  // else runs only once the time is up.
   async runIfStep(step, context) {
-    const checked = [];
+    const startedAt = Date.now();
+    let attempts = 0;
+    let checked = [];
     let selected = null;
-    for (const branch of step.branches) {
-      const { matched, observed } = await this.checkStepCondition(
-        branch.condition,
-        context,
-      );
-      checked.push({ branch: branch.name, matched, observed });
-      if (matched) {
-        selected = branch;
+    // run_tabs aborts the signal when the tab times out, possibly during a
+    // check; no branch is taken then.
+    const stopped = () => ({
+      ok: false,
+      error: "stopped: the tab timed out",
+      result: { matched: false, branch: null, checked, steps: [] },
+    });
+    while (true) {
+      attempts += 1;
+      checked = [];
+      for (const branch of step.branches) {
+        let check;
+        try {
+          check = await this.checkStepCondition(branch.condition, context);
+        } catch (error) {
+          if (context.signal?.aborted) {
+            return stopped();
+          }
+          throw error;
+        }
+        if (context.signal?.aborted) {
+          return stopped();
+        }
+        checked.push({
+          branch: branch.name,
+          matched: check.matched,
+          observed: check.observed,
+        });
+        if (check.matched) {
+          selected = branch;
+          break;
+        }
+      }
+
+      const remainingMs = startedAt + step.timeoutMs - Date.now();
+      if (selected || remainingMs <= 0) {
         break;
+      }
+      await sleep(Math.min(IF_POLL_INTERVAL_MS, remainingMs), context.signal);
+      if (context.signal?.aborted) {
+        return stopped();
       }
     }
 
+    const waited =
+      step.timeoutMs > 0 ? { attempts, waitedMs: Date.now() - startedAt } : {};
     const steps = await this.executeSteps(
       selected ? selected.steps : step.else,
       context,
@@ -415,6 +468,7 @@ export class StepRunner {
       result: {
         matched: selected !== null,
         branch: selected ? selected.name : "else",
+        ...waited,
         checked,
         steps,
       },
@@ -552,7 +606,7 @@ export function runStepsTool(runner) {
     {
       definition: {
         name: "run_steps",
-        description: `Run session tools in order in one call: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else}, which branches once on wait_for fields; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. Prefer wait_for to sleep.`,
+        description: `Run session tools in order in one call: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else, timeoutMs}, which branches on wait_for fields, checked once or until one holds within timeoutMs; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. Prefer wait_for to sleep.`,
         inputSchema: runStepsInputSchema(),
       },
       handler: async (args) => runner.runSteps(args),
