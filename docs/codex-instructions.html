@@ -137,9 +137,9 @@
       <p>
         When the Codex CLI's code mode lists an MCP server's tools for the
         model, every tool's description comes with the server's instructions.
-        Our server had 24 tools and 1,095 characters of instructions. In the
-        runs we inspected, the model listed the tools first thing, and the
-        listing carried our instructions once per tool: 23 copies, about 25,000
+        Our server had 24 tools and 1,095 characters of instructions. In our
+        scripted runs, the model listed all of them first thing, and the listing
+        carried our instructions once per tool: 23 copies, about 25,000
         characters, before Codex cut it short. Shortening the instructions to
         127 characters, moving the rest into tool descriptions, and returning
         compact JSON made GPT-6.1 Terra 31% cheaper and GPT-6.2 Sol 24% cheaper
@@ -200,6 +200,18 @@ declare const tools: { mcp__browser__click(args: { … </code></pre>
         tool. Playwright MCP 0.0.86 and Chrome DevTools MCP 1.14.0, the versions
         we compared with, send no instructions, so their listings had nothing to
         repeat.
+      </p>
+      <p>
+        We repeated this in Codex's interactive terminal UI with an everyday
+        setup: five MCP servers configured, GPT-6.2 Sol at medium effort, and
+        the task typed in as a user would. The UI shows each step as "Called
+        browser-devtools.new_tab", but underneath the model again wrote
+        <code>exec</code> code. This time it listed only the tools whose names
+        matched what it was after, two at a time, and each listed tool again
+        carried our instructions: four copies in that session, on top of the one
+        copy in the developer message, where Codex puts each server's
+        instructions once. So how much this costs depends on how many tools the
+        model lists at once; in our scripted runs it listed the whole server.
       </p>
       <p>
         In Codex's source, a regular MCP tool keeps its server's instructions as
@@ -307,8 +319,9 @@ already know, such as every field of a form, in one call.</code></pre>
       <h2>Checking your own server</h2>
       <ol>
         <li>
-          Run one task with <code>codex exec</code> without
-          <code>--ephemeral</code>, with only your server configured.
+          Run one task with your server configured: in Codex's interactive UI,
+          which saves the session by default, or with
+          <code>codex exec</code> without <code>--ephemeral</code>.
         </li>
         <li>
           Open the newest <code>rollout-*.jsonl</code> under
