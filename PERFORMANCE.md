@@ -1,6 +1,6 @@
 # Performance
 
-How fast an AI agent finishes browser tasks through this MCP server, and what it costs. Every number here is for the current server, build `f00bf00`, measured on 2026-10-04 with Chrome 154 headless, Node.js 24.20, and macOS 26.6 on Apple Silicon. Earlier builds' numbers are in this file's history; the previous run, on build `38d4ed2`, is the "before" in the comparisons below. Haiku 5.5, released after that run, was measured on 2026-10-11 on build `c4bbf40` (version 0.4.0) with Chrome 155; that build lists the same default tools as `f00bf00`, so its numbers compare with the others.
+How fast an AI agent finishes browser tasks through this MCP server, and what it costs. Except in [0.5.0 against 0.4.1](#050-against-041), which compares two later builds, every number here is for build `f00bf00`, measured on 2026-10-04 with Chrome 154 headless, Node.js 24.20, and macOS 26.6 on Apple Silicon. Earlier builds' numbers are in this file's history; the previous run, on build `38d4ed2`, is the "before" in the comparisons below. Haiku 5.5, released after that run, was measured on 2026-10-11 on build `c4bbf40` (version 0.4.0) with Chrome 155; that build lists the same default tools as `f00bf00`, so its numbers compare with the others.
 
 Seven models at medium effort ran the four [scenarios](#scenarios) 3 times each with the default tool set (`batch` mode), and Sonnet 5.5 ran them again with one action per call (`single` mode): 96 runs, all passed, $11.72 in total. Haiku 5.5 then ran the four scenarios 3 times in `batch` mode: 12 runs, 11 passed, $0.04. Haiku 4.5's `research` runs were repeated after a fixture fix (see [Method](#method)). Each chart bar is the median of 3 runs, or for a model's bar, the average over the scenarios of each scenario's median.
 
@@ -40,7 +40,7 @@ Per task: the average over the four scenarios of each scenario's median wall tim
 
 ## 0.5.0 against 0.4.1
 
-The sections above and below were measured on build `f00bf00`. This section compares two later builds: `0535a23`, which is 0.4.1 plus the `board-archive` and `compact-layout` scenarios, and `c96ea0d`, which adds the 0.5.0 changes to how the server answers (scoped locators, a one-line element in action results, the wait before a batch reads the page, the wait for transitions after an action, and `inspect_element` out of the default set). Six models at medium effort ran the six scenarios 3 times each on both builds at the same time on 2026-11-28, with Chrome 158 and nothing else running on the machine: 216 runs, $12.45 in total.
+This section compares two later builds: `0535a23`, which is 0.4.1 plus the `board-archive` and `compact-layout` scenarios, and `c96ea0d`, which adds the 0.5.0 changes to how the server answers (scoped locators, a one-line element in action results, the wait before a batch reads the page, the wait for transitions after an action, and `inspect_element` out of the default set). Six models at medium effort ran the six scenarios 3 times each on both builds at the same time on 2026-11-28, with Chrome 158 and nothing else running on the machine: 216 runs, $12.45 in total.
 
 Per task: the average over the six scenarios of each scenario's median, 0.4.1 → 0.5.0.
 
