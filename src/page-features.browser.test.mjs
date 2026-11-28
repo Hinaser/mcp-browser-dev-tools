@@ -107,6 +107,7 @@ const SLOW_PAGE = `<!doctype html><html><head><title>Slow</title><style>
 <button id="shrink">Shrink</button><div id="box"></div>
 <button id="noise">Noise</button><p id="ticks"></p>
 <button id="count">Count</button><p id="counted">0</p>
+<a id="go" href="/app">Open the app</a>
 <script>
   document.getElementById("load").onclick = () => {
     setTimeout(async () => {
@@ -500,6 +501,36 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       ]);
       assert.match(JSON.stringify(text.result), /App loaded/);
       assert.ok(text.settledMs >= 300, `settled in ${text.settledMs} ms`);
+
+      // A click that navigates: the page it opens is waited for, and the
+      // page it left holds no watch when it comes back from the
+      // back/forward cache. run_tabs is used since it takes no baseline
+      // for a report, which would stay with the page as before.
+      await call("navigate", { sessionId, url: `${pages.origin}/slow-page` });
+      const viaClick = await call("run_tabs", {
+        tabs: [
+          {
+            sessionId,
+            steps: [
+              { tool: "click", arguments: { selector: "#go" } },
+              { tool: "read_text", arguments: { selector: "#app" } },
+            ],
+          },
+        ],
+      });
+      assert.match(
+        JSON.stringify(viaClick.tabs[0].steps[1].result),
+        /App loaded/,
+      );
+      await call("evaluate_js", { sessionId, expression: "history.back()" });
+      await call("wait_for", { sessionId, selector: "#load" });
+      assert.equal(
+        await evaluate(
+          sessionId,
+          "(window.__mcpBrowserDevToolsChanges?.size ?? 0) + ':' + (window.__mcpBrowserDevToolsTimers?.users ?? 0)",
+        ),
+        "0:0",
+      );
 
       // An if step's condition waits the same way.
       await call("navigate", { sessionId, url: `${pages.origin}/slow-page` });

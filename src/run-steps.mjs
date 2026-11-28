@@ -252,6 +252,9 @@ const READING_TOOLS = new Set([
   "compare_selector",
 ]);
 
+// Most rounds of waiting for a frame and the top page in turn.
+const MAX_SETTLE_ROUNDS = 3;
+
 // Whether steps hold one that waits for the page: a reading step, or an if
 // or repeat, whose condition reads. A batch without any is never watched.
 function containsReadingStep(steps) {
@@ -430,16 +433,49 @@ export class StepRunner {
     }
     context.settling = null;
     const startedAt = Date.now();
-    let busy = false;
-    for (const watch of context.watches.values()) {
-      const { timedOut } = await this.changeTracker.waitUntilQuiet(watch, {
+    const wait = (watch, since) =>
+      this.changeTracker.waitUntilQuiet(watch, {
         endedAt: settling.endedAt,
-        since: settling.since,
+        since,
         animations: true,
+        signal: context.signal,
       });
-      busy ||= timedOut;
+    let busy = false;
+    // A frame and the top page can keep changing each other, so with more
+    // than one watch they are waited for in turn until a whole round finds
+    // every one of them quiet already. Still waiting after the last round
+    // means the page is busy.
+    for (let round = 0, waited = true; waited && !busy; round += 1) {
+      waited = false;
+      for (const [key, watch] of Array.from(context.watches)) {
+        let outcome = await wait(watch, settling.since);
+        if (outcome.lost && !context.signal?.aborted) {
+          // The page dropped the watch, as a document does when it is left;
+          // it may be back from the back/forward cache. Watch it afresh,
+          // counting requests from when the dropped watch began.
+          const fresh = await this.changeTracker.begin(context.sessionId, key, {
+            watchOnly: true,
+          });
+          await this.changeTracker.stop(watch);
+          if (fresh) {
+            context.watches.set(key, fresh);
+            outcome = await wait(fresh, settling.since ?? watch.startedAt);
+          } else {
+            context.watches.delete(key);
+          }
+        }
+        busy ||= outcome.timedOut;
+        waited ||= outcome.polls > 1 && context.watches.size > 1;
+      }
+      if (waited && round >= MAX_SETTLE_ROUNDS) {
+        busy = true;
+      }
     }
     await this.stopWatching(context);
+    // run_tabs aborts the signal when a tab times out; read nothing more.
+    if (context.signal?.aborted) {
+      throw new Error("stopped: the tab timed out");
+    }
     return {
       settledMs: Date.now() - startedAt,
       ...(busy ? { settled: false } : {}),
@@ -597,12 +633,21 @@ export class StepRunner {
       // run_tabs prepares steps before it opens their tab, so the session
       // comes from the context rather than the prepared arguments.
       // The batch reports its changes once, at the end.
-      result = await this.getTools()
-        .get(step.tool)
-        .handler(
-          { ...step.args, sessionId: context.sessionId },
-          { reportChanges: false },
-        );
+      try {
+        result = await this.getTools()
+          .get(step.tool)
+          .handler(
+            { ...step.args, sessionId: context.sessionId },
+            { reportChanges: false },
+          );
+      } catch (error) {
+        // A navigation that failed, say by timing out on the load, may
+        // still have left a new page loading for a later step.
+        if (navigates && settles) {
+          await this.settleAfterNavigation(context, since).catch(() => {});
+        }
+        throw error;
+      }
       if (navigates && settles) {
         await this.settleAfterNavigation(context, since);
       } else if (settles) {

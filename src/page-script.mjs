@@ -1008,6 +1008,14 @@ export function pageScript(payload) {
     return pending;
   }
 
+  // A state that holds no snapshot is of no use once its document is left:
+  // the new document gets its own. Ending it then keeps a document in the
+  // back/forward cache from holding an observer and a count on the timers.
+  function stopWhenLeft(state) {
+    state.onLeave = () => stopChangeTracking(state);
+    window.addEventListener("pagehide", state.onLeave, { once: true });
+  }
+
   function startChangeTracking(state) {
     watchTimers();
     if (typeof MutationObserver === "function") {
@@ -1026,6 +1034,10 @@ export function pageScript(payload) {
 
   function stopChangeTracking(state) {
     state.observer?.disconnect();
+    if (state.onLeave) {
+      window.removeEventListener("pagehide", state.onLeave);
+      state.onLeave = null;
+    }
     const states = window[CHANGE_KEY];
     if (states?.get(state.id) === state) {
       states.delete(state.id);
@@ -1106,6 +1118,7 @@ export function pageScript(payload) {
         lastMutationAt: Date.now(),
         observer: null,
       });
+      stopWhenLeft(changeStates().get(payload.changeId));
       timerWatch().ran = new WeakSet();
       return { documentId: documentId() };
     }
@@ -1174,6 +1187,7 @@ export function pageScript(payload) {
           observer: null,
         };
         startChangeTracking(watcher);
+        stopWhenLeft(watcher);
       }
       return {
         document: "new",

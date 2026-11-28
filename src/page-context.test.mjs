@@ -1365,11 +1365,23 @@ test("change_report returns a snapshot of the new document after a navigation", 
   const ids = { changeId: "c3", documentId };
 
   // A navigation brings a new window without the old document's id.
-  context.window = { innerWidth: 1280, innerHeight: 720 };
+  const listeners = new Map();
+  context.window = {
+    innerWidth: 1280,
+    innerHeight: 720,
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    removeEventListener: (type, listener) => {
+      if (listeners.get(type) === listener) {
+        listeners.delete(type);
+      }
+    },
+  };
   const status = runAction(context, { action: "change_status", ...ids });
   assert.equal(status.document, "new");
   assert.equal(status.readyState, "complete");
   assert.equal(typeof status.quietMs, "number");
+  // The watch on the new document ends if that document is left in turn.
+  assert.deepEqual([...listeners.keys()], ["pagehide"]);
 
   const report = runAction(context, {
     action: "change_report",
@@ -1383,6 +1395,8 @@ test("change_report returns a snapshot of the new document after a navigation", 
     'e41 textbox "Email" value="ada@example.com"',
   ]);
   assert.equal(report.more, 3);
+  // The report ended the watch, and its listener with it.
+  assert.equal(listeners.size, 0);
 });
 
 test("snapshot shows whether a password field is filled, never its value", () => {
@@ -1632,6 +1646,90 @@ test("html5_drag gives a link its URL and finds the drop target after dragstart"
     ["dragover", "https://example.com/doc", "link"],
     ["drop", "https://example.com/doc", "link"],
   ]);
+});
+
+test("a watch-only baseline takes no snapshot, counts a handler again, and ends when its page is left", () => {
+  const { context } = snapshotFixture();
+  installFakeMutationObserver(context);
+  const queue = new Map();
+  let nextId = 1;
+  context.window.setTimeout = (callback) => {
+    const id = nextId++;
+    queue.set(id, callback);
+    return id;
+  };
+  context.window.clearTimeout = (id) => queue.delete(id);
+  context.window.clearInterval = (id) => queue.delete(id);
+  const listeners = new Map();
+  context.window.addEventListener = (type, listener) =>
+    listeners.set(type, listener);
+  context.window.removeEventListener = (type) => listeners.delete(type);
+  const fire = (id) => {
+    const callback = queue.get(id);
+    queue.delete(id);
+    callback();
+  };
+
+  // An action's baseline is open, and a handler has run under it.
+  const report = runAction(context, {
+    action: "change_baseline",
+    changeId: "r1",
+    owner: "o1",
+    active: ["r1"],
+  });
+  const poll = () => {};
+  fire(context.window.setTimeout(poll, 300));
+
+  const watch = runAction(context, {
+    action: "change_baseline",
+    changeId: "w1",
+    owner: "o1",
+    active: ["r1", "w1"],
+    watchOnly: true,
+  });
+  assert.deepEqual(Object.keys(watch), ["documentId"]);
+  assert.equal(watch.documentId, report.documentId);
+  const status = (changeId) =>
+    runAction(context, {
+      action: "change_status",
+      changeId,
+      documentId: watch.documentId,
+    });
+
+  // The watch follows a new action, so the same handler counts again.
+  context.window.setTimeout(poll, 300);
+  assert.equal(status("w1").timers, 1);
+  assert.equal(typeof status("w1").animations, "number");
+
+  // Leaving the page ends the watch and leaves the action's baseline.
+  assert.deepEqual([...listeners.keys()], ["pagehide"]);
+  listeners.get("pagehide")();
+  assert.deepEqual(status("w1"), { document: "same", lost: true });
+  assert.equal(status("r1").lost, undefined);
+
+  // A watch that is stopped takes its listener with it.
+  runAction(context, {
+    action: "change_baseline",
+    changeId: "w2",
+    owner: "o1",
+    active: ["r1", "w2"],
+    watchOnly: true,
+  });
+  listeners.clear();
+  runAction(context, {
+    action: "change_baseline",
+    changeId: "w3",
+    owner: "o1",
+    active: ["r1", "w3"],
+    watchOnly: true,
+  });
+  assert.equal(listeners.size, 1);
+  runAction(context, {
+    action: "change_stop",
+    changeId: "w3",
+    documentId: watch.documentId,
+  });
+  assert.equal(listeners.size, 0);
 });
 
 test("a tracked action counts the short timers it sets, but not timer loops", () => {

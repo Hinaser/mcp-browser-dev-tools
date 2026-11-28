@@ -1235,6 +1235,10 @@ test("run_steps watches the frame an action names along with the top page", asyn
     "watch",
     "watch:f2",
     "click",
+    // The top page had to be waited for, so both are checked once more:
+    // the wait ends with a round that finds each of them quiet already.
+    "status",
+    "status:f2",
     "status",
     "status:f2",
     "stop",
@@ -1243,6 +1247,124 @@ test("run_steps watches the frame an action names along with the top page", asyn
     "status:f2",
     "report:f2",
   ]);
+});
+
+test("run_steps reports a frame and top page that never go quiet together", async () => {
+  const { server } = createWatchedServer();
+  const trackChanges = server.browserAdapter.trackChanges;
+  // Each is busy at the first look of every wait, as when a frame and its
+  // parent keep changing each other.
+  const looks = new Map();
+  server.browserAdapter.trackChanges = async (sessionId, phase, options) => {
+    const result = await trackChanges(sessionId, phase, options);
+    if (phase !== "status") {
+      looks.delete(options.changeId);
+      return result;
+    }
+    const seen = (looks.get(options.changeId) ?? 0) + 1;
+    looks.set(options.changeId, seen % 2);
+    return seen % 2 === 1 ? { document: "same", quietMs: 0 } : result;
+  };
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [{ tool: "click", arguments: { selector: "ref=f2e5" } }, READ],
+  });
+  const [, read] = response.result.structuredContent.steps;
+  assert.equal(read.settled, false);
+});
+
+test("run_steps watches a page afresh when it dropped the watch", async () => {
+  const { server, phases } = createWatchedServer();
+  const trackChanges = server.browserAdapter.trackChanges;
+  // The first watch is gone from the page, as after leaving and coming
+  // back to a document.
+  let dropped = null;
+  server.browserAdapter.trackChanges = async (sessionId, phase, options) => {
+    const result = await trackChanges(sessionId, phase, options);
+    if (options.watchOnly && dropped === null) {
+      dropped = options.changeId;
+    }
+    return phase === "status" && options.changeId === dropped
+      ? { document: "same", lost: true }
+      : result;
+  };
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [CLICK, READ],
+  });
+  assert.deepEqual(phases(), [
+    "baseline",
+    "watch",
+    "click",
+    "status",
+    "watch",
+    "stop",
+    "status",
+    "stop",
+    "evaluate_js",
+    "status",
+    "report",
+  ]);
+  const [, read] = response.result.structuredContent.steps;
+  assert.equal("settledMs" in read, true);
+  assert.equal("settled" in read, false);
+});
+
+test("run_steps waits for the page a failed navigation left loading", async () => {
+  const { server, phases } = createWatchedServer();
+  server.browserAdapter.navigate = async () => {
+    throw new Error("Timed out waiting for Page.loadEventFired");
+  };
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    continueOnError: true,
+    steps: [
+      { tool: "navigate", arguments: { url: "https://example.com/slow" } },
+      READ,
+    ],
+  });
+  assert.deepEqual(phases(), ["watch", "status", "stop", "evaluate_js"]);
+  const { steps } = response.result.structuredContent;
+  assert.equal(steps[0].ok, false);
+  assert.equal("settledMs" in steps[1], true);
+});
+
+test("a wait that is aborted reads nothing and ends its watch", async () => {
+  const { server, log } = createWatchedServer();
+  const controller = new AbortController();
+  const trackChanges = server.browserAdapter.trackChanges;
+  // The page never goes quiet, and the tab times out during the wait.
+  server.browserAdapter.trackChanges = async (sessionId, phase, options) => {
+    const result = await trackChanges(sessionId, phase, options);
+    if (phase === "status") {
+      controller.abort();
+      return { document: "same", quietMs: 0 };
+    }
+    return result;
+  };
+  const context = {
+    sessionId: "session-1",
+    images: [],
+    count: 0,
+    signal: controller.signal,
+  };
+  const steps = server.stepRunner.prepareSteps(
+    [CLICK, READ, READ],
+    context,
+    "steps",
+    0,
+  );
+  context.settles = server.stepRunner.readsPage(steps);
+  const results = await server.stepRunner.executeSteps(steps, context);
+
+  assert.deepEqual(log, ["watch", "click", "status", "stop"]);
+  assert.deepEqual(
+    results.map((result) => [result.tool, result.ok, result.error]),
+    [
+      ["click", true, undefined],
+      ["evaluate_js", false, "stopped: the tab timed out"],
+    ],
+  );
 });
 
 test("run_steps waits before the conditions of if and repeat and says so", async () => {
