@@ -8,6 +8,11 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The server instructions are one sentence, 127 characters instead of 1,095: start with `attach_tab`, and prefer `run_steps`. The rest of what they said is now in the descriptions of the tools it concerns: `attach_tab` (start here, by URL; later calls act on this tab), `run_steps` (batch what you already know), `wait_for` (actions already report what changed), and `click` (the locator rules). The Codex CLI appends a server's instructions to the description of every tool when the model lists them, so GPT models read 24 copies per task; in the benchmark this cut GPT-6.1 Terra's cost per task by 30%.
+- Tool results are compact JSON instead of indented. Clients that show the model the text, as the Codex CLI does, no longer pay for the indentation.
+
 ## [0.5.2] - 2026-11-29
 
 Agents write less into each call: `sessionId` can be left out, and

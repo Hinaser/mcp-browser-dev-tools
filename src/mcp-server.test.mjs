@@ -37,6 +37,7 @@ test("initialize returns MCP server metadata", async () => {
   assert.equal(response.result.serverInfo.name, "mcp-browser-dev-tools");
   assert.equal(response.result.serverInfo.version, PACKAGE_VERSION);
   assert.deepEqual(response.result.capabilities, { tools: {} });
+  // One sentence; the rest is in the tool descriptions (see the handler).
   assert.match(response.result.instructions, /prefer run_steps/);
 });
 
@@ -1472,36 +1473,26 @@ test("tool calls append timing entries when MCP_BROWSER_TIMING_LOG is set", asyn
   assert.equal(entries[2].stepsOk, true);
 });
 
-test("the run_steps example in the server instructions is a valid call", async () => {
+test("the run_steps example in its description is a valid call", async () => {
   const server = new McpBrowserDevToolsServer({
     config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
     browserAdapter: createFakeManager(),
   });
-  const { instructions } = (
-    await server.handleRequest({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "initialize",
-      params: {},
-    })
+  const { tools } = (
+    await server.handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" })
   ).result;
-  const example = JSON.parse(
-    instructions.slice(
-      instructions.indexOf("{"),
-      instructions.lastIndexOf("}") + 1,
-    ),
+  const { description } = tools.find((tool) => tool.name === "run_steps");
+  const steps = JSON.parse(
+    description.slice(description.indexOf("[{"), description.indexOf("}]") + 2),
   );
 
   const response = await callRunSteps(server, {
-    ...example,
+    steps,
     sessionId: "session-1",
   });
 
   assert.equal(response.error, undefined);
-  assert.equal(
-    response.result.structuredContent.ranSteps,
-    example.steps.length,
-  );
+  assert.equal(response.result.structuredContent.ranSteps, steps.length);
 });
 
 test("a failed run_steps batch reports the page and its controls", async () => {
@@ -1573,7 +1564,10 @@ test("the default core tool set stays within its size budget", async () => {
     [...TOOL_GROUPS.core, "more_tools"].sort(),
   );
   assert.ok(
-    JSON.stringify(tools).length <= 17_200,
+    // Raised from 17,200 when most of the server instructions (1,095
+    // characters, now 127) moved into the descriptions of attach_tab,
+    // run_steps, wait_for, and click.
+    JSON.stringify(tools).length <= 17_400,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1603,6 +1597,7 @@ test("the tool definitions and instructions stay within their size budget", asyn
     JSON.stringify(tools).length <= 27_850,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
-  assert.ok(instructions.length <= 1_100);
+  // The Codex CLI appends the instructions to every tool it lists.
+  assert.ok(instructions.length <= 150);
   assert.doesNotMatch(JSON.stringify(tools), /"additionalProperties":false/);
 });
