@@ -4,6 +4,7 @@ import {
   InFlightRequests,
   summarizeNetworkRequests,
 } from "./session-events.mjs";
+import { newSessionId } from "./session-ids.mjs";
 import { DEFAULT_FIREFOX_BIDI_WS_URL } from "./config.mjs";
 import {
   answerDialog,
@@ -440,7 +441,7 @@ function joinUrlPath(baseUrl, pathname) {
 
 class FirefoxBidiTabSession {
   constructor(target, options = {}) {
-    this.id = crypto.randomUUID();
+    this.id = newSessionId();
     this.target = target;
     this.eventBufferSize = options.eventBufferSize ?? 200;
     this.connectedAt = new Date().toISOString();

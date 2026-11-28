@@ -42,6 +42,7 @@
     "src/package-info.mjs",
     "src/serve-bootstrap.mjs",
     "src/session-events.mjs",
+    "src/session-ids.mjs",
     "src/server.mjs",
     "src/tcp-relay.mjs",
     "src/top-level-await.mjs",

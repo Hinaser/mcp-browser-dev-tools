@@ -1,4 +1,5 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { newSessionId } from "./session-ids.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -480,7 +481,7 @@ function videoGapWarnings(state) {
 
 export class CdpSession {
   constructor(target, options = {}) {
-    this.id = crypto.randomUUID();
+    this.id = newSessionId();
     this.config = options.config ?? { browserFamily: "chromium" };
     this.target = target;
     this.eventBufferSize = options.eventBufferSize ?? 200;

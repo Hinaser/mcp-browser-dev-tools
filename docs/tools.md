@@ -1,6 +1,6 @@
 # Tools
 
-The server has 46 tools and lists the 24 of the core set by default, plus `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first, by the tab's `url` or a `targetId`, and reuse the returned session.
+The server has 46 tools and lists the 24 of the core set by default, plus `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first, by the tab's `url` or a `targetId`. Without a `sessionId`, a tool works on the tab attached last while it is still attached, else on the only attached tab; with none, or several and the last one gone, the call fails and says so. Session ids are short, such as `s4k2x9qa`.
 
 ## Tool Sets
 

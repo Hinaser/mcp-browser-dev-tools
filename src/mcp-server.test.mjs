@@ -215,6 +215,118 @@ test("attach_tab finds a tab by url, exactly or by containment", async () => {
   assert.deepEqual(attached, ["home", "cart"]);
 });
 
+// A manager whose sessions are the tabs attached through it.
+function createSessionManager() {
+  const manager = createFakeManager();
+  const sessions = [];
+  const seen = [];
+  manager.listSessions = () => sessions.map((sessionId) => ({ sessionId }));
+  manager.attachToTarget = async (targetId) => {
+    const sessionId = `session-${targetId}`;
+    sessions.push(sessionId);
+    return { sessionId, targetId };
+  };
+  manager.detachSession = async (sessionId) => {
+    sessions.splice(sessions.indexOf(sessionId), 1);
+    return { detached: true, sessionId };
+  };
+  manager.getPageState = async (sessionId) => {
+    seen.push(sessionId);
+    return { sessionId };
+  };
+  return { manager, seen };
+}
+
+test("tools do not list sessionId as required", async () => {
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: createFakeManager(),
+  });
+  const { tools } = (
+    await server.handleRequest({ jsonrpc: "2.0", id: 1, method: "tools/list" })
+  ).result;
+
+  const requiring = tools.filter((tool) =>
+    tool.inputSchema.required?.includes("sessionId"),
+  );
+  assert.deepEqual(
+    requiring.map((tool) => tool.name),
+    [],
+  );
+  const runSteps = tools.find((tool) => tool.name === "run_steps");
+  assert.ok(runSteps.inputSchema.properties.sessionId);
+});
+
+test("a call without sessionId uses the tab attached last", async () => {
+  const { manager, seen } = createSessionManager();
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+
+  const none = await callTool(server, "get_page_state", {});
+  await callTool(server, "attach_tab", { targetId: "a" });
+  await callTool(server, "attach_tab", { targetId: "b" });
+  await callTool(server, "get_page_state", {});
+  await callTool(server, "get_page_state", { sessionId: "session-a" });
+  // With the tab attached last gone, the only one left is the default.
+  await callTool(server, "detach_tab", { sessionId: "session-b" });
+  await callTool(server, "get_page_state", {});
+
+  assert.match(none.error.message, /No tab is attached: call attach_tab first/);
+  assert.deepEqual(seen, ["session-b", "session-a", "session-a"]);
+});
+
+test("more_tools calls a tool without sessionId on the tab attached last", async () => {
+  const { manager, seen } = createSessionManager();
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  await callTool(server, "attach_tab", { targetId: "a" });
+  const response = await callTool(server, "more_tools", {
+    name: "get_page_state",
+    arguments: {},
+  });
+
+  assert.equal(response.error, undefined);
+  assert.deepEqual(seen, ["session-a"]);
+});
+
+test("arguments that are not an object are rejected, not given a session", async () => {
+  const { manager } = createSessionManager();
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+
+  await callTool(server, "attach_tab", { targetId: "a" });
+  const { error } = await callTool(server, "detach_tab", []);
+
+  assert.ok(error);
+  assert.deepEqual(manager.listSessions(), [{ sessionId: "session-a" }]);
+});
+
+test("a call without sessionId fails when the default is unclear", async () => {
+  const { manager } = createSessionManager();
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+
+  await callTool(server, "attach_tab", { targetId: "a" });
+  await callTool(server, "attach_tab", { targetId: "b" });
+  await callTool(server, "attach_tab", { targetId: "c" });
+  await callTool(server, "detach_tab", { sessionId: "session-c" });
+  const { error } = await callTool(server, "get_page_state", {});
+
+  assert.match(
+    error.message,
+    /2 tabs are attached and the one attached last is gone; pass the sessionId of one: session-a, session-b/,
+  );
+});
+
 test("attach_tab counts the snapshot lines it leaves out", async () => {
   const manager = createFakeManager();
   manager.snapshotPage = async () => ({
@@ -1491,6 +1603,6 @@ test("the tool definitions and instructions stay within their size budget", asyn
     JSON.stringify(tools).length <= 27_850,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
-  assert.ok(instructions.length <= 1_400);
+  assert.ok(instructions.length <= 1_100);
   assert.doesNotMatch(JSON.stringify(tools), /"additionalProperties":false/);
 });
