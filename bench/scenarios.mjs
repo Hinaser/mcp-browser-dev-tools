@@ -170,12 +170,14 @@ export const SCENARIOS = [
   },
 ];
 
-export function scenarioPrompt(scenario, { url, targetId, hint }) {
+// The prompt names only the tab's URL, in words that fit every server under
+// test: each finds the tab its own way (list_tabs, list_pages, browser_tabs).
+export function scenarioPrompt(scenario, { url, hint }) {
   return [
-    `A Chrome tab is already open at ${url} (target id ${targetId}).`,
+    `A Chrome tab is already open at ${url}.`,
     scenario.tabs
-      ? "Use the browser tools to attach to that tab and start there. You may open other tabs."
-      : "Use the browser tools to attach to that tab and complete the task there. Do not open other tabs.",
+      ? "Use the browser tools to start in that tab. You may open other tabs."
+      : "Use the browser tools to complete the task in that tab. Do not open other tabs.",
     ...(hint ? [hint] : []),
     ...(hint && scenario.tabs
       ? [
