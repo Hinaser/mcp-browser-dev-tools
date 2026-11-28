@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Hinaser/mcp-browser-dev-tools",
+  "title": "mcp-browser-dev-tools",
+  "description": "Browser MCP server: batch clicks, typing, waits, and checks in one call on Chrome, Edge, or Firefox",
+  "websiteUrl": "https://hinaser.github.io/mcp-browser-dev-tools/",
+  "repository": {
+    "url": "https://github.com/Hinaser/mcp-browser-dev-tools",
+    "source": "github"
+  },
+  "version": "0.5.3",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "mcp-browser-dev-tools",
+      "version": "0.5.3",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
