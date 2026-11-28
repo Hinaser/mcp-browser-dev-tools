@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- The package can be listed in the [Official MCP Registry](https://github.com/modelcontextprotocol/registry) as `io.github.Hinaser/mcp-browser-dev-tools`: `package.json` has the matching `mcpName`, and `server.json` describes the npm package. A test keeps the two in step.
+
 ## [0.5.3] - 2026-11-29
 
 GPT models through the Codex CLI read much less per task: the server
