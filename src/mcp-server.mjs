@@ -75,6 +75,9 @@ const STATUS_PROBE_ATTEMPTS = 3;
 
 const LAUNCH_GRACE_MS = 30_000;
 
+const INSTRUCTIONS =
+  "Start with attach_tab. To act, prefer run_steps: send the actions you already know, such as every field of a form, in one call.";
+
 // The definition clients see: additionalProperties: false tells a model
 // nothing it acts on, so it is left out of what every turn pays for, and
 // sessionId is not required, since a call without it uses the default
@@ -404,7 +407,12 @@ export class McpBrowserDevToolsServer {
               name: SERVER_NAME,
               version: SERVER_VERSION,
             },
-            instructions: `Start with attach_tab, by the tab's url or a targetId from list_tabs or new_tab: it returns the page's snapshot, one line per visible heading and control with a ref such as e12 (f1e3 inside an iframe, which only refs reach). Tools then act on the tab attached last unless given another sessionId. To act, prefer run_steps: send the actions you already know, such as every field of a form, in one call: {"steps":[{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"ref=e4"}}]}. Actions return what changed once the page settles, which is usually the check; add wait_for only for something later. Read several pages at once with run_tabs. Locators, case-sensitive: ref=e12 until the page navigates; CSS; text=Foo and name=Foo, the first visible element whose text or accessible name equals, else contains, Foo (a label finds its control); role=button[name="Save"]; a >> b for b inside a, and has-text=Foo to filter: tr >> has-text=Ada >> text=Delete. more_tools lists and calls the other tools (drag, cookies, request mocking, HAR, performance).`,
+            // One sentence: the rest of the guidance is in the tool
+            // descriptions. The Codex CLI appends a server's instructions to
+            // every one of its tools when the model lists them, so GPT
+            // models pay for 24 copies; Claude Code gives them more weight
+            // than a description, and without this one agents batched less.
+            instructions: INSTRUCTIONS,
           });
         case "notifications/initialized":
           return null;

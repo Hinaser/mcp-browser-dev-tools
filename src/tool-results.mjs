@@ -3,7 +3,7 @@ export function asToolResult(value) {
     content: [
       {
         type: "text",
-        text: JSON.stringify(value, null, 2),
+        text: JSON.stringify(value),
       },
     ],
     structuredContent: value,
@@ -15,7 +15,7 @@ export function asImageToolResult({ value, images }) {
     content: [
       {
         type: "text",
-        text: JSON.stringify(value, null, 2),
+        text: JSON.stringify(value),
       },
       ...images,
     ],

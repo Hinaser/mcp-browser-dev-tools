@@ -31,5 +31,5 @@ test("get_snapshot returns its nodes as plain lines and keeps the structured res
 test("get_snapshot reports a missing selector as JSON like other tools", () => {
   const result = { found: false, selector: "#nope" };
   const formatted = formatSnapshotResult(result);
-  assert.equal(formatted.content[0].text, JSON.stringify(result, null, 2));
+  assert.equal(formatted.content[0].text, JSON.stringify(result));
 });

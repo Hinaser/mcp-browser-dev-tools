@@ -51,7 +51,8 @@ async function startChrome(executable, port, profile) {
   chrome.once("exit", (code, signal) => {
     exited = `exit ${signal ?? code}`;
   });
-  for (let attempt = 0; attempt < 100 && !exited; attempt += 1) {
+  // A loaded CI runner has taken more than 10 s to start Chrome.
+  for (let attempt = 0; attempt < 300 && !exited; attempt += 1) {
     const answers = await fetch(`http://127.0.0.1:${port}/json/version`).then(
       (response) => response.ok,
       () => false,

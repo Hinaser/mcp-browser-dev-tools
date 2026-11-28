@@ -180,7 +180,7 @@ export function browserTools(server) {
         definition: {
           name: "attach_tab",
           description:
-            "Attach to a tab: returns the sessionId other tools take and the page's snapshot, as get_snapshot lists it, and buffers its console and network events from now on.",
+            "Start here: attach to a tab by its url, or a targetId from list_tabs or new_tab. Returns the page's snapshot, one line per visible heading and control with a ref such as e12 (f1e3 inside an iframe), and buffers the tab's console and network events from now on. Later calls without sessionId act on the tab attached last.",
           inputSchema: {
             type: "object",
             properties: {
