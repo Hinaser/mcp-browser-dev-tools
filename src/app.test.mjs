@@ -5,6 +5,8 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { describeFatalError } from "./app.mjs";
+
 function runScript(code) {
   return new Promise((resolve) => {
     const child = execFile(
@@ -27,11 +29,12 @@ test("uncaught exception is logged to stderr before exit", async () => {
       output: new (await import("node:stream")).PassThrough(),
     });
     app.installSignalHandlers();
-    setTimeout(() => { throw new Error("boom"); }, 10);
+    setTimeout(() => { throw new Error("boom hunter2"); }, 10);
   `);
 
   assert.equal(code, 1);
-  assert.match(stderr, /uncaught exception:.*boom/);
+  assert.match(stderr, /uncaught exception: Error\n\s+at /);
+  assert.doesNotMatch(stderr, /hunter2/);
   assert.match(stderr, /process exiting with code 1/);
 });
 
@@ -43,11 +46,12 @@ test("unhandled rejection is logged to stderr before exit", async () => {
       output: new (await import("node:stream")).PassThrough(),
     });
     app.installSignalHandlers();
-    setTimeout(() => { Promise.reject(new Error("async boom")); }, 10);
+    setTimeout(() => { Promise.reject(new Error("async boom hunter2")); }, 10);
   `);
 
   assert.equal(code, 1);
-  assert.match(stderr, /unhandled rejection:.*async boom/);
+  assert.match(stderr, /unhandled rejection: Error\n\s+at /);
+  assert.doesNotMatch(stderr, /hunter2/);
   assert.match(stderr, /process exiting with code 1/);
 });
 
@@ -122,4 +126,51 @@ test("a closed stderr pipe shuts the server down instead of looping", async () =
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("describeFatalError keeps the type, code, and frames but not the message", () => {
+  const error = new Error("typed hunter2 into https://example.test/?token=1");
+  error.code = "ERR_TEST";
+
+  const text = describeFatalError(error);
+
+  assert.match(text, /^Error \[ERR_TEST\]\n\s+at /);
+  assert.doesNotMatch(text, /hunter2|example\.test/);
+  assert.equal(describeFatalError("hunter2"), "non-Error value (string)");
+});
+
+test("describeFatalError drops message lines that look like frames", () => {
+  class PageError extends Error {
+    constructor(message) {
+      super(message);
+      this.name = "PageError";
+    }
+  }
+  const error = new PageError(
+    "page said\n    at https://example.test/?token=hunter2",
+  );
+
+  const text = describeFatalError(error);
+
+  assert.match(text, /^PageError\n\s+at /);
+  assert.doesNotMatch(text, /hunter2|example\.test/);
+});
+
+test("a stream error without a code is logged without its message", async () => {
+  const { code, stderr } = await runScript(`
+    import { PassThrough } from "node:stream";
+    import { createBrowserDevToolsApp } from "./src/app.mjs";
+    const output = new PassThrough();
+    const app = createBrowserDevToolsApp({
+      env: { MCP_BROWSER_LOG_LEVEL: "info" },
+      input: new PassThrough(),
+      output,
+    });
+    app.installSignalHandlers();
+    output.emit("error", new Error("typed hunter2"));
+  `);
+
+  assert.equal(code, 0);
+  assert.match(stderr, /info: stdout failed: Error\n/);
+  assert.doesNotMatch(stderr, /hunter2/);
 });

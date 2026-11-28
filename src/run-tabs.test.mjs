@@ -366,6 +366,84 @@ test("a timed-out tab starts no more steps and reports the ones that ran", async
   assert.deepEqual(clicks, []);
 });
 
+test("a timed-out tab stops an if that is still checking", async () => {
+  const { manager } = createTabManager();
+  let inspections = 0;
+  manager.inspectElement = async (sessionId, selector) => {
+    inspections += 1;
+    return { selector, found: false };
+  };
+  const server = createServer(manager);
+  const startedAt = Date.now();
+
+  const response = await callTool(server, "run_tabs", {
+    timeoutMs: 150,
+    tabs: [
+      {
+        sessionId: "session-1",
+        steps: [
+          {
+            tool: "if",
+            arguments: {
+              condition: { selector: "text=Saved" },
+              timeoutMs: 10_000,
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const tab = response.result.structuredContent.tabs[0];
+
+  assert.ok(Date.now() - startedAt < 5000, "the if stopped checking");
+  assert.equal(tab.ok, false);
+  assert.equal(tab.steps[0].ok, false);
+  assert.equal(tab.steps[0].error, "stopped: the tab timed out");
+  const seen = inspections;
+  await delay(250);
+  assert.equal(inspections, seen);
+});
+
+test("a tab that times out during an if check takes no branch", async () => {
+  const { manager } = createTabManager();
+  const clicks = [];
+  manager.inspectElement = async (sessionId, selector) => {
+    await delay(150);
+    return { selector, found: true, node: { visible: true } };
+  };
+  manager.click = async (sessionId, selector) => {
+    clicks.push(selector);
+    return { selector, found: true };
+  };
+  const server = createServer(manager);
+
+  const response = await callTool(server, "run_tabs", {
+    timeoutMs: 50,
+    tabs: [
+      {
+        sessionId: "session-1",
+        steps: [
+          {
+            tool: "if",
+            arguments: {
+              condition: { selector: "text=Saved" },
+              then: [{ tool: "click", arguments: { selector: "#next" } }],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  const tab = response.result.structuredContent.tabs[0];
+
+  assert.equal(tab.ok, false);
+  assert.equal(tab.steps[0].ok, false);
+  assert.equal(tab.steps[0].error, "stopped: the tab timed out");
+  assert.equal(tab.steps[0].result.branch, null);
+  await delay(50);
+  assert.deepEqual(clicks, []);
+});
+
 test("a tab that cannot be closed says so", async () => {
   const { manager } = createTabManager();
   manager.closeTarget = async () => {
