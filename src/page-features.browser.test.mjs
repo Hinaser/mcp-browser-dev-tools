@@ -141,9 +141,26 @@ const APP_PAGE = `<!doctype html><html><head><title>App</title></head><body>
   });
 </script></body></html>`;
 
+// Keeps adding rows for 400 ms after it loads, then its button.
+const LATE_PAGE = `<!doctype html><html><head><title>Late</title></head><body>
+<h1>Board</h1><ul id="rows"></ul>
+<script>
+  let rows = 0;
+  const timer = setInterval(() => {
+    document.getElementById("rows").append(document.createElement("li"));
+    if (++rows === 8) {
+      clearInterval(timer);
+      const button = document.createElement("button");
+      button.textContent = "Archive";
+      document.body.append(button);
+    }
+  }, 50);
+</script></body></html>`;
+
 function startPages() {
   const pages = {
     "/team": TEAM_PAGE,
+    "/late": LATE_PAGE,
     "/slow-page": SLOW_PAGE,
     "/app": APP_PAGE,
   };
@@ -220,6 +237,29 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   };
   const evaluate = async (sessionId, expression) =>
     (await call("evaluate_js", { sessionId, expression })).result;
+
+  await t.test(
+    "attach_tab finds a tab by url and returns its snapshot",
+    async () => {
+      await call("new_tab", { url: `${pages.origin}/team?by=url` });
+      const session = await call("attach_tab", { url: "/team?by=url" });
+      assert.ok(
+        session.nodes.some((line) => /^e\d+ button "Delete"/.test(line)),
+        session.nodes.join("\n"),
+      );
+      await call("detach_tab", { sessionId: session.sessionId });
+    },
+  );
+
+  await t.test("attach_tab lists a page once it stops rendering", async () => {
+    await call("new_tab", { url: `${pages.origin}/late` });
+    const session = await call("attach_tab", { url: "/late" });
+    assert.ok(
+      session.nodes.some((line) => /^e\d+ button "Archive"/.test(line)),
+      session.nodes.join("\n"),
+    );
+    await call("detach_tab", { sessionId: session.sessionId });
+  });
 
   await t.test("a >> b looks for b inside a", async () => {
     const sessionId = await open("/team");

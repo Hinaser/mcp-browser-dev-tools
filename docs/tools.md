@@ -1,6 +1,6 @@
 # Tools
 
-The server has 46 tools and lists the 24 of the core set by default, plus `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first and reuse the returned session.
+The server has 46 tools and lists the 24 of the core set by default, plus `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first, by the tab's `url` or a `targetId`, and reuse the returned session.
 
 ## Tool Sets
 
@@ -30,7 +30,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 |                     | `ensure_browser`                                             | Reuses a running browser or launches one, and can open a URL, in one call.                                                            |
 |                     | `launch_browser`                                             | Launches a debug-enabled browser and can return a doctor report.                                                                      |
 |                     | `list_tabs`, `new_tab`, `close_tab`                          | List, open, and close tabs.                                                                                                           |
-|                     | `attach_tab`, `detach_tab`, `list_sessions`                  | Attach to a tab (buffering console and network events from then on), detach, and list sessions.                                       |
+|                     | `attach_tab`, `detach_tab`, `list_sessions`                  | Attach by target id or URL, returning the snapshot and buffering console and network events; detach; list sessions.                   |
 | Act                 | `navigate`, `reload`                                         | Load a URL or reload, waiting for interactive or complete load.                                                                       |
 |                     | `click`, `hover`                                             | Real mouse input at the element's center or at `x`, `y`; any button, double clicks; waits for a covered element.                      |
 |                     | `drag`                                                       | Press, move in steps, and release, between elements or points; handles HTML5 drag and drop.                                           |
@@ -84,6 +84,8 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 - `list_sessions`
   In `auto` mode each `sessionId` is namespaced the same way
 - `attach_tab`
+  Takes `targetId` (from `list_tabs` or `new_tab`) or `url`: the tab whose URL is exactly `url`, else the one whose URL contains it, so an agent told which page to use needs no `list_tabs` call. When several tabs match, or none, the call fails and lists them with their target ids (up to 10).
+  The result has the session and the page's snapshot as `nodes`, the lines `get_snapshot` returns with its defaults (`nodesMore` counts the rest), so the agent can act right away. The snapshot waits for the page to settle as a batch does before a step that reads it, for at most 2 s (10 s while the page navigates), so a page that is still loading or rendering is listed once its DOM is quiet; `settled: false` says the wait ran out. Work the page started before the attach, such as a timer or a request already in flight, is not waited for. If the snapshot fails, the session stays attached and `snapshotError` says why.
 - `detach_tab`
 
 `evaluate_js` runs code in the page's main world and returns the value of its last expression statement, as a browser console does. Top-level `await` works on both Chromium and Firefox, and a returned promise is awaited unless `awaitPromise` is false. On Firefox, code that uses top-level `await` runs inside an async function, so its declarations stay local to that call; on Chromium they remain for later calls, as in a console. Store a value on `window` to keep it across calls on both.

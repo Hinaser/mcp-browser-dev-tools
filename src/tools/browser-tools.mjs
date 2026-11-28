@@ -9,6 +9,7 @@ import {
   launchBrowserInputSchema,
   newTabInputSchema,
 } from "../tool-schemas.mjs";
+import { DEFAULT_SNAPSHOT_NODES } from "./inspection-tools.mjs";
 
 const SERVER_NAME = PACKAGE_NAME;
 const SERVER_VERSION = PACKAGE_VERSION;
@@ -179,7 +180,7 @@ export function browserTools(server) {
         definition: {
           name: "attach_tab",
           description:
-            "Attach to a tab: returns the sessionId other tools take, and buffers its console and network events from now on.",
+            "Attach to a tab: returns the sessionId other tools take and the page's snapshot, as get_snapshot lists it, and buffers its console and network events from now on.",
           inputSchema: {
             type: "object",
             properties: {
@@ -187,13 +188,16 @@ export function browserTools(server) {
                 type: "string",
                 description: "From list_tabs or new_tab.",
               },
+              url: {
+                type: "string",
+                description:
+                  "Instead of targetId: the tab whose URL is this, else the one whose URL contains it.",
+              },
             },
-            required: ["targetId"],
             additionalProperties: false,
           },
         },
-        handler: async (args) =>
-          server.browserAdapter.attachToTarget(args.targetId),
+        handler: async (args) => attachTab(server, args),
       },
     ],
     [
@@ -216,4 +220,81 @@ export function browserTools(server) {
       },
     ],
   ];
+}
+
+// Attaches by targetId, or by url: the tab whose URL equals it, else the one
+// whose URL contains it. Several matches, or none, fail with the tabs to
+// choose from, so the agent needs no list_tabs call to try again. The result
+// carries the page's snapshot, so the agent can act without another call; a
+// snapshot that fails leaves the attach in place and says why.
+async function attachTab(server, { targetId, url }) {
+  if ((targetId === undefined) === (url === undefined)) {
+    throw new Error("attach_tab takes either targetId or url");
+  }
+  const session = await server.browserAdapter.attachToTarget(
+    targetId ?? (await tabForUrl(server, url)),
+  );
+  const settled = await settleAfterAttach(server, session.sessionId);
+  try {
+    const snapshot = await server.browserAdapter.snapshotPage(
+      session.sessionId,
+      { limit: DEFAULT_SNAPSHOT_NODES, headings: true },
+    );
+    return {
+      ...session,
+      nodes: snapshot.nodes,
+      ...(snapshot.more > 0 ? { nodesMore: snapshot.more } : {}),
+      ...(settled?.settled === false ? { settled: false } : {}),
+    };
+  } catch (error) {
+    return { ...session, snapshotError: error.message };
+  }
+}
+
+// Waits for the page to settle before the snapshot, as a batch does before a
+// step that reads the page: a page still loading or rendering is listed once
+// its DOM has been quiet for a moment, for at most 2 s (10 s while it
+// navigates). Work the page set going before the attach, such as a timer or
+// a request already in flight, is not seen. Returns null when the page could
+// not be watched.
+async function settleAfterAttach(server, sessionId) {
+  const runner = server.stepRunner;
+  if (!runner?.changeTracker) {
+    return null;
+  }
+  const context = { sessionId, settles: true };
+  try {
+    await runner.watchPage(context);
+    const now = Date.now();
+    context.settling = { endedAt: now, since: now };
+    return await runner.settlePage(context);
+  } catch {
+    await runner.stopWatching(context).catch(() => {});
+    return null;
+  }
+}
+
+const MAX_LISTED_TABS = 10;
+
+async function tabForUrl(server, url) {
+  const tabs = (await server.browserAdapter.listTargets()).filter(
+    (tab) =>
+      (tab.type === undefined || tab.type === "page") &&
+      typeof tab.url === "string",
+  );
+  const exact = tabs.filter((tab) => tab.url === url);
+  const matches =
+    exact.length > 0 ? exact : tabs.filter((tab) => tab.url.includes(url));
+  if (matches.length === 1) {
+    return matches[0].targetId;
+  }
+  const listed = (matches.length > 1 ? matches : tabs)
+    .slice(0, MAX_LISTED_TABS)
+    .map((tab) => `${tab.targetId} ${tab.url}`)
+    .join("; ");
+  throw new Error(
+    matches.length > 1
+      ? `${matches.length} tabs match ${url}; pass the targetId of one: ${listed}`
+      : `No tab's URL contains ${url}. Open tabs: ${listed || "none"}`,
+  );
 }
