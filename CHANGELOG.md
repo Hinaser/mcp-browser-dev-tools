@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.5.4] - 2026-11-29
+
+The package carries the metadata for the Official MCP Registry, where it
+is listed as `io.github.Hinaser/mcp-browser-dev-tools`. No change to the
+server.
+
 ### Added
 
 - The package can be listed in the [Official MCP Registry](https://github.com/modelcontextprotocol/registry) as `io.github.Hinaser/mcp-browser-dev-tools`: `package.json` has the matching `mcpName`, and `server.json` describes the npm package. A test keeps the two in step.
