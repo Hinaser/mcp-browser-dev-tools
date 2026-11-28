@@ -18,7 +18,11 @@ import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { StepRunner, runStepsTool, stepSchema } from "./run-steps.mjs";
 import { TOOL_GROUPS } from "./tool-sets.mjs";
 import { TabRunner, runTabsTool } from "./run-tabs.mjs";
-import { asToolResult } from "./tool-results.mjs";
+import {
+  asToolResult,
+  summarizeElement,
+  summarizeWaitedElement,
+} from "./tool-results.mjs";
 
 const SERVER_NAME = PACKAGE_NAME;
 
@@ -250,13 +254,26 @@ export class McpBrowserDevToolsServer {
     // stay reachable through more_tools and as run_steps and run_tabs
     // steps, which can use every session tool.
     const enabled = this.config.tools;
+    // Tools that act on an element or wait for one describe it in one
+    // line; inspect_element returns the full description.
     const all = [
       ...browserTools(this),
       ...stateTools(this),
       ...actionTools(this),
       ...inspectionTools(this),
       ...performanceTools(this),
-    ];
+    ].map(([name, tool]) => [
+      name,
+      name === "inspect_element"
+        ? tool
+        : {
+            ...tool,
+            handler: async (...args) =>
+              (name === "wait_for" ? summarizeWaitedElement : summarizeElement)(
+                await tool.handler(...args),
+              ),
+          },
+    ]);
     const tools = all.filter(([name]) => !enabled || enabled.has(name));
     const hidden = new Map(
       all.filter(([name]) => enabled && !enabled.has(name)),
@@ -372,7 +389,7 @@ export class McpBrowserDevToolsServer {
               name: SERVER_NAME,
               version: SERVER_VERSION,
             },
-            instructions: `Browser tools for Chromium (CDP) and Firefox (BiDi). Call attach_tab first; tools that take sessionId use the one it returns. To see a page, call get_snapshot: one line per visible heading and control (iframes too), each with a ref such as e12 or f1e3, far cheaper than a screenshot. To act, prefer run_steps: send the actions you already know, such as every field of a form, in one call: {"sessionId":"<id>","steps":[{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"ref=e4"}}]}. Actions return changes once the page settles: controls added, removed, or updated, new text such as an error or a toast, URL and title, console errors, and after a navigation the new page's snapshot. That is usually the check; add wait_for only for something later. Read several pages at once with run_tabs and read_text. Locators: ref=e12 is a get_snapshot element, until the page navigates; plain CSS (or css=) takes the first match; text=Foo the first visible element whose text equals, else contains, Foo; role=button[name="Save"] matches role and accessible name; name=Foo the first visible element whose accessible name equals or contains Foo (a label resolves to its control). Matching is case-sensitive; only refs reach into iframes. x and y are viewport CSS pixels; a screenshot's cssRect and scale convert image pixels. more_tools lists the tools not listed here (drag, cookies, request mocking, HAR, performance) and calls them; they also work as run_steps steps.`,
+            instructions: `Browser tools for Chromium (CDP) and Firefox (BiDi). Call attach_tab first; tools that take sessionId use the one it returns. To see a page, call get_snapshot: one line per visible heading and control (iframes too), each with a ref such as e12 or f1e3, far cheaper than a screenshot. To act, prefer run_steps: send the actions you already know, such as every field of a form, in one call: {"sessionId":"<id>","steps":[{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"ref=e4"}}]}. Actions return changes once the page settles: controls added, removed, or updated, new text such as an error or a toast, URL and title, console errors, and after a navigation the new page's snapshot. That is usually the check; add wait_for only for something later. Read several pages at once with run_tabs and read_text. Locators: ref=e12 is a get_snapshot element, until the page navigates; plain CSS (or css=) takes the first match; text=Foo the first visible element whose text equals, else contains, Foo; role=button[name="Save"] matches role and accessible name; name=Foo the first visible element whose accessible name equals or contains Foo (a label resolves to its control). a >> b is b inside a, and has-text=Foo filters by text: tr >> has-text=Ada >> text=Delete. Matching is case-sensitive; only refs reach into iframes. x and y are viewport CSS pixels; a screenshot's cssRect and scale convert image pixels. more_tools lists the tools not listed here (drag, cookies, request mocking, HAR, performance) and calls them; they also work as run_steps steps.`,
           });
         case "notifications/initialized":
           return null;

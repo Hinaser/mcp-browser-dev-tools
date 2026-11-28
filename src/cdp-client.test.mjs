@@ -601,7 +601,7 @@ test("CdpSession installs the input recorder for new documents and the current o
   await session.installInputRecorder();
 });
 
-test("CdpSession click arms an input probe and reports the element after the click", async () => {
+test("CdpSession click arms an input probe and reports the element it aimed at", async () => {
   const probe = inputProbe({ node: { tagName: "INPUT", checked: false } });
   let armed = null;
   const { session, sentCommands, runActions } = createInputSession({
@@ -620,7 +620,8 @@ test("CdpSession click arms an input probe and reports the element after the cli
   assert.equal(sentCommands.length, 3);
   assert.equal(result.clicked, true);
   assert.equal(result.resent, undefined);
-  assert.equal(result.node.checked, false);
+  // As it was before the click; what it turned into is in the changes.
+  assert.equal(result.node.checked, true);
 });
 
 test("CdpSession click brings the tab to the front and resends a click the page never received", async () => {

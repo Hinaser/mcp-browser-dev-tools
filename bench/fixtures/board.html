@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Release board</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 40px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 720px;
+      }
+      th,
+      td {
+        border-bottom: 1px solid #ddd;
+        padding: 8px 10px;
+        text-align: left;
+      }
+      .badge {
+        background: #eef;
+        border-radius: 10px;
+        padding: 2px 8px;
+      }
+      .backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.4);
+        opacity: 0;
+        transition: opacity 200ms;
+      }
+      .backdrop.open {
+        opacity: 1;
+      }
+      .dialog {
+        position: fixed;
+        top: 30%;
+        left: 50%;
+        width: 360px;
+        margin-left: -180px;
+        background: #fff;
+        padding: 20px;
+        border-radius: 8px;
+      }
+      #toast {
+        position: fixed;
+        bottom: 24px;
+        right: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Release board</h1>
+    <p id="count">Loading tasks…</p>
+    <table hidden>
+      <thead>
+        <tr>
+          <th>Task</th>
+          <th>Status</th>
+          <th>Code</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+    <p id="toast" role="status"></p>
+    <script>
+      const run = new URLSearchParams(location.search).get("run");
+      const rows = document.getElementById("rows");
+      const count = document.getElementById("count");
+      const toast = document.getElementById("toast");
+
+      function cell(text, className) {
+        const td = document.createElement("td");
+        if (className) {
+          const span = document.createElement("span");
+          span.className = className;
+          span.textContent = text;
+          td.append(span);
+        } else {
+          td.textContent = text;
+        }
+        return td;
+      }
+
+      function button(label, onClick) {
+        const element = document.createElement("button");
+        element.type = "button";
+        element.textContent = label;
+        element.onclick = onClick;
+        return element;
+      }
+
+      function render(tasks) {
+        rows.replaceChildren(
+          ...tasks.map((task) => {
+            const tr = document.createElement("tr");
+            const actions = document.createElement("td");
+            actions.append(
+              button("Edit", () => {
+                toast.textContent = "Editing is turned off on this board.";
+              }),
+              " ",
+              button("Archive", () => confirmArchive(task)),
+            );
+            tr.append(
+              cell(task.title),
+              cell(task.status, "badge"),
+              cell(task.code),
+              actions,
+            );
+            return tr;
+          }),
+        );
+        document.querySelector("table").hidden = false;
+        count.textContent = `${tasks.length} tasks`;
+      }
+
+      // The dialog is appended to the end of the body, as modal libraries
+      // do, and opens a moment after the click.
+      function confirmArchive(task) {
+        setTimeout(() => {
+          const backdrop = document.createElement("div");
+          backdrop.className = "backdrop";
+          const dialog = document.createElement("div");
+          dialog.className = "dialog";
+          dialog.setAttribute("role", "dialog");
+          dialog.setAttribute("aria-modal", "true");
+          dialog.setAttribute("aria-label", "Archive task");
+          const text = document.createElement("p");
+          text.textContent = `Archive "${task.title}"? It leaves the board.`;
+          const confirm = button("Archive", async () => {
+            confirm.disabled = true;
+            confirm.textContent = "Archiving…";
+            const response = await fetch(`/api/board/archive?run=${run}`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ id: task.id }),
+            });
+            const result = await response.json();
+            backdrop.remove();
+            render(result.tasks);
+            toast.textContent = `Archived "${task.title}".`;
+          });
+          dialog.append(
+            text,
+            button("Cancel", () => backdrop.remove()),
+            " ",
+            confirm,
+          );
+          backdrop.append(dialog);
+          document.body.append(backdrop);
+          requestAnimationFrame(() => backdrop.classList.add("open"));
+        }, 200);
+      }
+
+      fetch(`/api/board?run=${run}`)
+        .then((response) => response.json())
+        .then((result) => render(result.tasks));
+    </script>
+  </body>
+</html>

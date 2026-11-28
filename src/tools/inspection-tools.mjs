@@ -9,6 +9,7 @@ import {
 import {
   asImageToolResult,
   asToolResult,
+  elementLine,
   moveScreenshotImage,
 } from "../tool-results.mjs";
 import { selectorProperty, sessionWithLimitSchema } from "../tool-schemas.mjs";
@@ -34,6 +35,28 @@ export function formatSnapshotResult(result) {
   return {
     content: [{ type: "text", text: lines.join("\n") }],
     structuredContent: result,
+  };
+}
+const DEFAULT_QUERY_ELEMENTS = 20;
+const MAX_QUERY_ELEMENTS = 100;
+const MAX_QUERY_NAMES = 20;
+
+// Each matched element as its ref and line, then what was asked for; more
+// counts the matches past the limit.
+export function formatQueryResult(result) {
+  if (!Array.isArray(result?.elements)) {
+    return result;
+  }
+  const { elements, count, ...rest } = result;
+  return {
+    ...rest,
+    count,
+    elements: elements.map(({ ref, node, ...asked }) => ({
+      ref,
+      element: elementLine(node),
+      ...asked,
+    })),
+    ...(count > elements.length ? { more: count - elements.length } : {}),
   };
 }
 const MAX_READ_CHARS = 100_000;
@@ -197,6 +220,57 @@ export function inspectionTools(server) {
             links: args.links === true,
             maxLinks: args.maxLinks ?? DEFAULT_READ_LINKS,
           }),
+      },
+    ],
+    [
+      "query_elements",
+      {
+        definition: {
+          name: "query_elements",
+          description:
+            "List every element a locator matches, each with a ref and a line as in get_snapshot, and when asked its box, attributes, or computed styles. Reads lists, layout, and styles without evaluate_js.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              sessionId: { type: "string" },
+              selector: selectorProperty(),
+              box: {
+                type: "boolean",
+                description: "Add x, y, width, height in viewport CSS px.",
+              },
+              attributes: {
+                type: "array",
+                maxItems: MAX_QUERY_NAMES,
+                items: { type: "string" },
+                description: "Attribute names to read.",
+              },
+              styles: {
+                type: "array",
+                maxItems: MAX_QUERY_NAMES,
+                items: { type: "string" },
+                description: "Computed CSS properties, e.g. font-size.",
+              },
+              limit: {
+                type: "integer",
+                minimum: 1,
+                maximum: MAX_QUERY_ELEMENTS,
+                description: `Default ${DEFAULT_QUERY_ELEMENTS}.`,
+              },
+            },
+            required: ["sessionId", "selector"],
+            additionalProperties: false,
+          },
+        },
+        handler: async (args) =>
+          formatQueryResult(
+            await server.browserAdapter.queryElements(args.sessionId, {
+              selector: args.selector,
+              box: args.box === true,
+              attributes: args.attributes ?? [],
+              styles: args.styles ?? [],
+              limit: args.limit ?? DEFAULT_QUERY_ELEMENTS,
+            }),
+          ),
       },
     ],
     [

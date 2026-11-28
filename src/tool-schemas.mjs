@@ -28,7 +28,7 @@ export function sessionWithLimitSchema(description) {
 }
 
 export const LOCATOR_DESCRIPTION =
-  'Locator: ref=e3, CSS, text=\u2026, role=button[name="\u2026"], or name=\u2026';
+  'Locator: ref=e3, CSS, text=\u2026, role=button[name="\u2026"], name=\u2026, or a >> b';
 
 // A copy of schema without descriptions, for a schema repeated inside another
 // whose fields are already described once; validation is unchanged.
