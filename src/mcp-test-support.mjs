@@ -32,6 +32,16 @@ export function createFakeManager() {
     async attachToTarget(targetId) {
       return { sessionId: "session-2", targetId };
     },
+    async snapshotPage(sessionId, options) {
+      return {
+        sessionId,
+        url: "https://example.com",
+        title: "Example",
+        nodes: ['e1 heading "Example"', 'e2 link "More information"'],
+        more: 0,
+        options,
+      };
+    },
     async detachSession(sessionId) {
       return { detached: true, sessionId };
     },

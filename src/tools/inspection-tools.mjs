@@ -15,7 +15,7 @@ import {
 import { selectorProperty, sessionWithLimitSchema } from "../tool-schemas.mjs";
 
 const DEFAULT_READ_CHARS = 8000;
-const DEFAULT_SNAPSHOT_NODES = 100;
+export const DEFAULT_SNAPSHOT_NODES = 100;
 const MAX_SNAPSHOT_NODES = 500;
 
 // The snapshot's nodes are lines already; send them as plain text rather than

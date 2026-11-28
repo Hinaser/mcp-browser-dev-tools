@@ -156,6 +156,133 @@ test("tools/call executes a tool and returns structured content", async () => {
   assert.match(response.result.content[0].text, /session-2/);
 });
 
+test("attach_tab returns the page's snapshot with the session", async () => {
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: createFakeManager(),
+  });
+
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(result.sessionId, "session-2");
+  assert.deepEqual(result.nodes, [
+    'e1 heading "Example"',
+    'e2 link "More information"',
+  ]);
+  assert.equal("nodesMore" in result, false);
+});
+
+test("attach_tab keeps the attach when the snapshot fails", async () => {
+  const manager = createFakeManager();
+  manager.snapshotPage = async () => {
+    throw new Error("Execution context was destroyed");
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(result.sessionId, "session-2");
+  assert.equal(result.snapshotError, "Execution context was destroyed");
+});
+
+test("attach_tab finds a tab by url, exactly or by containment", async () => {
+  const attached = [];
+  const manager = createFakeManager();
+  manager.listTargets = async () => [
+    { targetId: "sw", type: "service_worker", url: "https://shop.test/sw.js" },
+    { targetId: "home", type: "page", url: "https://shop.test/" },
+    { targetId: "cart", type: "page", url: "https://shop.test/cart?x=1" },
+  ];
+  manager.attachToTarget = async (targetId) => {
+    attached.push(targetId);
+    return { sessionId: `session-${targetId}`, targetId };
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  await callTool(server, "attach_tab", { url: "https://shop.test/" });
+  await callTool(server, "attach_tab", { url: "/cart" });
+
+  // The exact URL wins although it is also part of the cart's URL, and the
+  // service worker is never a candidate.
+  assert.deepEqual(attached, ["home", "cart"]);
+});
+
+test("attach_tab counts the snapshot lines it leaves out", async () => {
+  const manager = createFakeManager();
+  manager.snapshotPage = async () => ({
+    nodes: ['e1 heading "Long"'],
+    more: 140,
+  });
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.deepEqual(result.nodes, ['e1 heading "Long"']);
+  assert.equal(result.nodesMore, 140);
+});
+
+test("attach_tab by url does not guess between tabs with the same url", async () => {
+  const manager = createFakeManager();
+  manager.listTargets = async () => [
+    { targetId: "a", type: "page", url: "https://shop.test/" },
+    { targetId: "b", type: "page", url: "https://shop.test/" },
+  ];
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const { error } = await callTool(server, "attach_tab", {
+    url: "https://shop.test/",
+  });
+
+  assert.match(error.message, /^2 tabs match https:\/\/shop\.test\/; /);
+});
+
+test("attach_tab by url fails with the tabs to choose from", async () => {
+  const manager = createFakeManager();
+  manager.listTargets = async () => [
+    { targetId: "a", type: "page", url: "https://shop.test/item/1" },
+    { targetId: "b", type: "page", url: "https://shop.test/item/2" },
+  ];
+  manager.attachToTarget = async () => {
+    throw new Error("must not attach");
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const several = (await callTool(server, "attach_tab", { url: "/item/" }))
+    .error;
+  const none = (await callTool(server, "attach_tab", { url: "/cart" })).error;
+  const both = (
+    await callTool(server, "attach_tab", { targetId: "a", url: "/item/1" })
+  ).error;
+
+  assert.match(
+    several.message,
+    /2 tabs match \/item\/; pass the targetId of one: a https:\/\/shop\.test\/item\/1; b https:\/\/shop\.test\/item\/2/,
+  );
+  assert.match(
+    none.message,
+    /No tab's URL contains \/cart\. Open tabs: a https:\/\/shop\.test\/item\/1; b /,
+  );
+  assert.match(both.message, /either targetId or url/);
+});
+
 test("browser_status includes broker version metadata", async () => {
   const server = new McpBrowserDevToolsServer({
     config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
@@ -1361,9 +1488,9 @@ test("the tool definitions and instructions stay within their size budget", asyn
   ).result;
 
   assert.ok(
-    JSON.stringify(tools).length <= 27_700,
+    JSON.stringify(tools).length <= 27_850,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
-  assert.ok(instructions.length <= 1_600);
+  assert.ok(instructions.length <= 1_400);
   assert.doesNotMatch(JSON.stringify(tools), /"additionalProperties":false/);
 });

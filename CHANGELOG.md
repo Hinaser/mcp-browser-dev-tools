@@ -8,6 +8,11 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- `attach_tab` takes `url` as well as `targetId`: the tab whose URL is exactly `url`, else the one whose URL contains it. When several tabs match, or none, it fails and lists them with their target ids. It also returns the page's snapshot as `nodes`, the lines `get_snapshot` returns, taken once the page has settled as a batch waits before it reads, so starting on a page that is already open takes one call instead of three (`list_tabs`, `attach_tab`, `get_snapshot`). In the comparison benchmark these calls made the short tasks slower than with Playwright MCP and Chrome DevTools MCP, which act on the open tab at once.
+- The server instructions are 1,373 characters instead of 1,600: they start from `attach_tab` by URL and drop what the tool definitions already say.
+
 ## [0.5.0] - 2026-11-28
 
 This release cuts what a batch costs and what an agent has to write by
