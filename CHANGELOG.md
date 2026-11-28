@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The install commands in the README and docs use `mcp-browser-dev-tools@latest`. Without a version, `npx -y mcp-browser-dev-tools` uses an already installed copy, such as a global one, so an old `npm install -g` kept clients on that version.
+
 ## [0.5.4] - 2026-11-29
 
 The package carries the metadata for the Official MCP Registry, where it

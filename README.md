@@ -11,10 +11,10 @@ You need Node.js 24 or later. Register the server with your MCP client:
 
 ```bash
 # Claude Code
-claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools serve
+claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools@latest serve
 
 # Codex
-codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools serve
+codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools@latest serve
 ```
 
 Cursor and other clients that use an `mcpServers` config:
@@ -24,11 +24,13 @@ Cursor and other clients that use an `mcpServers` config:
   "mcpServers": {
     "browser-devtools": {
       "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools", "serve"]
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"]
     }
   }
 }
 ```
+
+`@latest` makes npx check for the current release when the client starts the server, reusing its cached copy when nothing changed; the check takes a moment and needs the npm registry or a cached answer. Without a version, npx uses an already installed copy, such as one from `npm install -g`, however old.
 
 Then ask the agent for browser work, for example "open example.com and check the console for errors" or "attach to my open tab and find out why the form won't submit". The agent starts with `ensure_browser`, which reuses a browser that is already running with a debugging port, or launches one. To make launches use a particular profile, set `MCP_BROWSER_USER_DATA_DIR`; see [Configuration](docs/configuration.md) for this, native Windows, WSL, and Firefox.
 
