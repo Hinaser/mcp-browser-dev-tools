@@ -73,7 +73,7 @@ Both `ensure_browser` and `launch_browser` try to keep one browser running inste
 - a browser that is already reachable is reused, whatever profile it runs on; `launch_browser` returns `reused: true` instead of launching when `port`, `address`, `userDataDir`, and `unsafeArgs` are all omitted, and opens `url` in a new tab of that browser
 - before reusing or launching, the browser status is checked three times, so one slow answer does not trigger a launch
 - after launching, the broker will not launch the same browser again for 30 seconds while it waits for the endpoint, and launches are handled one at a time, so parallel tool calls do not start one browser each
-- on macOS and Linux, the broker never launches a second browser on a profile that is already open (or, for Firefox without `userDataDir`, while any Firefox is running), because that only opens another window in the running browser; it waits for that browser's endpoint instead, and fails with an explanation if the endpoint stays down. On Windows and WSL the broker cannot read browser command lines, so it cannot detect which profile a running Chrome or Edge uses; the Firefox check and the automatic temporary Chrome/Edge profile still apply there
+- the broker never launches a second browser on a profile that is already open (or, for Firefox without `userDataDir`, while any Firefox is running), because that only opens another window in the running browser; it waits for that browser's endpoint instead, and fails with an explanation if the endpoint stays down. On macOS and Linux it finds the browser processes whose command line names the profile; on Windows it checks whether the profile's lock file is held (`lockfile` for Chrome and Edge, `parent.lock` for Firefox), since a running browser keeps it open. From WSL it cannot tell which profile a running Windows browser uses; the Firefox check and the automatic temporary Chrome/Edge profile still apply there
 
 To make every launch use the same profile, set `MCP_BROWSER_USER_DATA_DIR` in the MCP server environment instead of passing `userDataDir` on every call. It applies only when a browser actually has to be launched; a browser that is already reachable is reused as is.
 
@@ -173,7 +173,7 @@ If you use WSL with a Windows Chrome or Edge browser, prefer `serve --bootstrap-
 - `MCP_BROWSER_EVENT_BUFFER_SIZE` sets the per-session buffered event limit
 - `MCP_BROWSER_LOG_LEVEL` controls diagnostic logging to `stderr`: `error`, `warn`, `info`, or `debug`
 - `MCP_BROWSER_LOG_FILE` names a file that also receives every diagnostic line logged at that level. When it would grow past 10 MB, it is renamed to `<file>.1`, replacing any older one, and a new file is started
-- `MCP_BROWSER_DEBUG_STDIO=1` emits raw MCP stdio transport diagnostics to `stderr`
+- `MCP_BROWSER_DEBUG_STDIO=1` emits raw MCP stdio transport diagnostics to `stderr`, including tool arguments; see [What gets logged](#what-gets-logged)
 - `MCP_BROWSER_FFMPEG` names the ffmpeg executable `record_video` encodes with; without it, the first `ffmpeg` on `PATH` is used, and without that, `record_video stop` keeps the frames and returns the command that encodes them
 - `MCP_BROWSER_TIMING_LOG` names a file that gets one JSON line per tool call with the tool name, duration, success, and response size (text characters and image count); the benchmark in [PERFORMANCE.md](../PERFORMANCE.md) uses it
 - `MCP_BROWSER_TOOLS` chooses the tools the server lists. By default it lists the core set, the 23 tools page work needs, since every model turn pays for the definitions of every tool listed; the others stay reachable through `more_tools` and as `run_steps` steps. Set it to `all`, or to a comma-separated list of groups (`input`, `network`, `state`, `compare`, `browser`, `performance`) and tool names to add to the core set, for example `network,drag`; the groups are listed in [Tools](tools.md#tool-sets). An unknown name stops the server at startup
@@ -185,6 +185,17 @@ If you use WSL with a Windows Chrome or Edge browser, prefer `serve --bootstrap-
 - `MCP_PROTOCOL_VERSION` overrides the advertised MCP protocol version
 
 Unsafe browser launch flags are disabled by default. If you enable `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, pass only full flag strings such as `--remote-allow-origins=http://localhost:9222`. It still does not let callers replace broker-managed launch flags like `--remote-debugging-port` or `--user-data-dir`.
+
+## What gets logged
+
+MCP clients often save a server's `stderr` to their own log files, so the server treats everything it writes to `stderr` or `MCP_BROWSER_LOG_FILE` as stored. At every `MCP_BROWSER_LOG_LEVEL`, its log lines report events such as startup, shutdown, and failures, and never include tool arguments, typed text, page URLs, or page content:
+
+- An incoming message that is not valid JSON is logged with its size and the position of the error, not its text.
+- An uncaught exception or unhandled rejection is logged with the error's type, code, and stack frames, not its message, since a message can quote a selector, a URL, or typed text.
+
+`MCP_BROWSER_DEBUG_STDIO=1` is the one exception: it logs the first 160 bytes of every chunk the server reads from `stdin`, which includes tool arguments such as the text passed to `type`. Turn it on only to debug the transport, and delete the log afterwards.
+
+`MCP_BROWSER_TIMING_LOG` records tool names, durations, and response sizes, never arguments or results.
 
 ## Browser Notes
 

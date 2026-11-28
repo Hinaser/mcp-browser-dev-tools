@@ -316,6 +316,10 @@ export class MultiBrowserAdapter {
     return this.delegateSession(sessionId, "setViewport", [options]);
   }
 
+  setDialogAnswers(sessionId, options) {
+    return this.delegateSession(sessionId, "setDialogAnswers", [options]);
+  }
+
   evaluate(sessionId, expression, options) {
     return this.delegateSession(sessionId, "evaluate", [expression, options]);
   }

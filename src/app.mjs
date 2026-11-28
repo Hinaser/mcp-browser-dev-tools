@@ -4,6 +4,36 @@ import { createLogger } from "./logger.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { PACKAGE_NAME } from "./package-info.mjs";
 
+// A fatal error is logged at every level, and an error message can quote a
+// selector, URL, typed text, or page content, so only the error's type, code,
+// and stack frames are kept.
+export function describeFatalError(value) {
+  if (!(value instanceof Error)) {
+    return `non-Error value (${typeof value})`;
+  }
+
+  const code = value.code === undefined ? "" : ` [${value.code}]`;
+  return [`${value.name}${code}`, ...stackFrames(value)].join("\n");
+}
+
+// The stack starts with "name: message", and the message can span lines that
+// look like frames, so the frames are what follows that header. A stack that
+// does not start with it gives none.
+function stackFrames(error) {
+  const stack = typeof error.stack === "string" ? error.stack : "";
+  const message = String(error.message ?? "");
+  const header =
+    message === "" ? String(error.name) : `${error.name}: ${message}`;
+  if (!stack.startsWith(`${header}\n`)) {
+    return [];
+  }
+
+  return stack
+    .slice(header.length + 1)
+    .split("\n")
+    .filter((line) => /^\s+at /.test(line));
+}
+
 export function createBrowserDevToolsApp({
   env = process.env,
   input = process.stdin,
@@ -93,7 +123,9 @@ export function createBrowserDevToolsApp({
     if (stream === errorOutput) {
       logger.disableOutput();
     }
-    logger.info(`${name} failed: ${error?.code ?? error?.message ?? error}`);
+    logger.info(
+      `${name} failed: ${error?.code ?? (error instanceof Error ? error.name : typeof error)}`,
+    );
     // EPIPE means the client closed its end, and without stdout the server
     // cannot answer it anyway.
     if (stream === output || error?.code === "EPIPE") {
@@ -120,14 +152,14 @@ export function createBrowserDevToolsApp({
     process.on("uncaughtException", (error) => {
       handleFatal(
         "uncaughtException",
-        `uncaught exception: ${error?.stack ?? error}`,
+        `uncaught exception: ${describeFatalError(error)}`,
       );
     });
 
     process.on("unhandledRejection", (reason) => {
       handleFatal(
         "unhandledRejection",
-        `unhandled rejection: ${reason instanceof Error ? (reason.stack ?? reason.message) : reason}`,
+        `unhandled rejection: ${describeFatalError(reason)}`,
       );
     });
 

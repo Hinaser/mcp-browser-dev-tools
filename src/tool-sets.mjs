@@ -27,7 +27,7 @@ export const TOOL_GROUPS = {
     "get_console_messages",
     "get_network_requests",
   ],
-  input: ["drag", "set_viewport"],
+  input: ["drag", "set_viewport", "set_dialog_answers"],
   network: ["set_network", "get_har", "get_events"],
   state: [
     "get_cookies",

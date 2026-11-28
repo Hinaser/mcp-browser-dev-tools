@@ -323,6 +323,108 @@ test("run_steps if runs else when no condition holds", async () => {
   assert.equal(result.matched, false);
   assert.equal(result.branch, "else");
   assert.equal(result.checked.length, 2);
+  assert.equal(result.attempts, undefined);
+  assert.equal(result.waitedMs, undefined);
+});
+
+test("run_steps if with timeoutMs waits for a branch condition to hold", async () => {
+  const elements = {};
+  const { manager, calls } = createBranchingManager(elements);
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+  setTimeout(() => {
+    elements["text=Saved"] = { innerText: "Saved" };
+  }, 150);
+
+  const result = (
+    await callRunSteps(server, {
+      sessionId: "session-1",
+      steps: [
+        {
+          tool: "if",
+          arguments: {
+            condition: { selector: "#error" },
+            elseIf: [{ condition: { selector: "text=Saved" }, then: [] }],
+            else: [{ tool: "click", arguments: { selector: "#fallback" } }],
+            timeoutMs: 5000,
+          },
+        },
+      ],
+    })
+  ).result.structuredContent.steps[0].result;
+
+  assert.deepEqual(calls, []);
+  assert.equal(result.branch, "elseIf[0]");
+  assert.ok(result.attempts > 1);
+  assert.ok(result.waitedMs >= 100);
+  assert.deepEqual(
+    result.checked.map((check) => [check.branch, check.matched]),
+    [
+      ["then", false],
+      ["elseIf[0]", true],
+    ],
+  );
+});
+
+test("run_steps if with timeoutMs runs else once the time is up", async () => {
+  const { manager, calls } = createBranchingManager({});
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+
+  const result = (
+    await callRunSteps(server, {
+      sessionId: "session-1",
+      steps: [
+        {
+          tool: "if",
+          arguments: {
+            condition: { selector: "text=Saved" },
+            else: [{ tool: "click", arguments: { selector: "#fallback" } }],
+            timeoutMs: 250,
+          },
+        },
+      ],
+    })
+  ).result.structuredContent.steps[0].result;
+
+  assert.deepEqual(calls, ["click #fallback"]);
+  assert.equal(result.branch, "else");
+  assert.ok(result.attempts >= 2);
+  assert.ok(result.waitedMs >= 250);
+  assert.equal(result.checked.length, 1);
+});
+
+test("run_steps if timeoutMs must be between 0 and 30000", async () => {
+  const { manager, calls } = createBranchingManager({});
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+
+  for (const timeoutMs of [-1, 30_001, 1.5]) {
+    const response = await callRunSteps(server, {
+      sessionId: "session-1",
+      steps: [
+        {
+          tool: "if",
+          arguments: {
+            condition: { selector: "#a" },
+            then: [{ tool: "click", arguments: { selector: "#a" } }],
+            timeoutMs,
+          },
+        },
+      ],
+    });
+    assert.match(
+      response.error.message,
+      /arguments\.steps\[0\]\.arguments\.timeoutMs/,
+    );
+  }
+  assert.deepEqual(calls, []);
 });
 
 test("run_steps if with no matching branch runs nothing and succeeds", async () => {
@@ -1399,6 +1501,29 @@ test("run_steps waits before the conditions of if and repeat and says so", async
     "report",
   ]);
   const [, branch, loop] = response.result.structuredContent.steps;
-  assert.equal("settledMs" in branch.result.checked[0], true);
+  assert.equal("settledMs" in branch.result, true);
+  assert.equal("settledMs" in branch.result.checked[0], false);
   assert.equal("settledMs" in loop.result.runs[0].until, true);
+});
+
+test("run_steps checks set_dialog_answers arguments before running", async () => {
+  const { manager, calls } = createBranchingManager({});
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const response = await callRunSteps(server, {
+    sessionId: "session-1",
+    steps: [
+      { tool: "click", arguments: { selector: "#a" } },
+      {
+        tool: "set_dialog_answers",
+        arguments: { prompt: "dismiss", promptText: "Ada" },
+      },
+    ],
+  });
+
+  assert.match(response.error.message, /promptText requires prompt/);
+  assert.deepEqual(calls, []);
 });

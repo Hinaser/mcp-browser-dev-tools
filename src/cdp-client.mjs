@@ -9,6 +9,12 @@ import {
   summarizeNetworkRequests,
 } from "./session-events.mjs";
 import { DEFAULT_CDP_BASE_URL } from "./config.mjs";
+import {
+  answerDialog,
+  createDialogAnswers,
+  reserveDialogAnswers,
+  setDialogAnswers,
+} from "./dialog-answers.mjs";
 import { waitForPageCondition } from "./wait-for.mjs";
 import {
   assertEnabled,
@@ -490,6 +496,8 @@ export class CdpSession {
     this.lastNavigationAt = null;
     this.lastReloadAt = null;
     this.viewportOverride = null;
+    // Shared by every session on the tab; see attachToTarget.
+    this.dialogAnswers = options.dialogAnswers ?? createDialogAnswers();
     this.video = null;
     // Frames: child sessions of cross-site iframes (attached in flatten
     // mode, by session id), the default execution context of each frame,
@@ -881,7 +889,7 @@ export class CdpSession {
     }
 
     if (method === "Page.javascriptDialogOpening") {
-      this.autoDismissDialog(params);
+      this.answerDialog(params);
     }
 
     if (method === "Fetch.requestPaused") {
@@ -972,9 +980,23 @@ export class CdpSession {
     }
   }
 
-  autoDismissDialog(params) {
-    const accept = params.type !== "prompt";
-    this.send("Page.handleJavaScriptDialog", { accept }).catch(() => {});
+  answerDialog(params) {
+    const { accept, text } = answerDialog(
+      this.dialogAnswers,
+      params.type,
+      params.defaultPrompt,
+    );
+    this.send("Page.handleJavaScriptDialog", {
+      accept,
+      ...(text === undefined ? {} : { promptText: text }),
+    }).catch(() => {});
+  }
+
+  setDialogAnswers(options) {
+    return {
+      sessionId: this.id,
+      ...setDialogAnswers(this.dialogAnswers, options),
+    };
   }
 
   pushEvent(event) {
@@ -2392,6 +2414,7 @@ export class CdpSessionManager {
   constructor(config) {
     this.config = config;
     this.sessions = new Map();
+    this.attachingDialogAnswers = new Map();
     // Sessions that ended while recording a video, kept by id so that stop
     // still encodes their frames, which are on disk.
     this.orphanedVideos = new Map();
@@ -2681,17 +2704,29 @@ export class CdpSessionManager {
       throw new Error(`No page target found for ${targetId}`);
     }
 
-    const session = new CdpSession(target, {
-      config: this.config,
-      eventBufferSize: this.config.eventBufferSize,
-      onClosed: (closedSession) => {
-        this.sessions.delete(closedSession.id);
-        this.orphanVideo(closedSession);
-      },
-    });
-    await session.connect();
-    this.sessions.set(session.id, session);
-    return session.getSummary();
+    // The tab's sessions share its dialog answers, so whichever session
+    // answers a dialog first answers it as set.
+    const reservation = reserveDialogAnswers(
+      this.sessions,
+      this.attachingDialogAnswers,
+      targetId,
+    );
+    try {
+      const session = new CdpSession(target, {
+        config: this.config,
+        eventBufferSize: this.config.eventBufferSize,
+        dialogAnswers: reservation.answers,
+        onClosed: (closedSession) => {
+          this.sessions.delete(closedSession.id);
+          this.orphanVideo(closedSession);
+        },
+      });
+      await session.connect();
+      this.sessions.set(session.id, session);
+      return session.getSummary();
+    } finally {
+      reservation.release();
+    }
   }
 
   getSession(sessionId) {
@@ -2865,6 +2900,10 @@ export class CdpSessionManager {
 
   async setViewport(sessionId, options) {
     return this.getSession(sessionId).setViewport(options);
+  }
+
+  async setDialogAnswers(sessionId, options) {
+    return this.getSession(sessionId).setDialogAnswers(options);
   }
 
   async takeScreenshot(sessionId, format, options = {}) {

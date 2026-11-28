@@ -26,6 +26,7 @@
     "src/browser-launcher.mjs",
     "src/browser-launch-service.mjs",
     "src/cdp-client.mjs",
+    "src/dialog-answers.mjs",
     "src/cli.mjs",
     "src/config.mjs",
     "src/doctor.mjs",

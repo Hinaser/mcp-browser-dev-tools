@@ -49,8 +49,13 @@ export function browserTools(server) {
       {
         definition: {
           name: "launch_browser",
-          description:
-            "Launch a debug-enabled browser, or reuse a reachable one unless port, address, userDataDir, or unsafeArgs is given; on macOS and Linux, never a second browser on a profile in use. Prefer ensure_browser.",
+          // unsafeArgs is only in the schema when enabled, so only name it
+          // then.
+          description: `Launch a debug-enabled browser, or reuse a reachable one unless ${
+            server.config.enableUnsafeLaunchArgs
+              ? "port, address, userDataDir, or unsafeArgs"
+              : "port, address, or userDataDir"
+          } is given; never a second browser on a profile in use (except from WSL). Prefer ensure_browser.`,
           inputSchema: launchBrowserInputSchema(
             server.config.browserFamily,
             server.config.enableUnsafeLaunchArgs,
@@ -109,7 +114,7 @@ export function browserTools(server) {
         definition: {
           name: "ensure_browser",
           description:
-            "Reuse a reachable browser or launch one (with the MCP_BROWSER_USER_DATA_DIR profile when set), optionally opening url in a new tab. On macOS and Linux it never launches twice on one profile.",
+            "Reuse a reachable browser or launch one (with the MCP_BROWSER_USER_DATA_DIR profile when set), optionally opening url in a new tab. It never launches twice on one profile (except from WSL).",
           inputSchema: ensureBrowserInputSchema(
             server.config.browserFamily,
             server.config.enableUnsafeLaunchArgs,

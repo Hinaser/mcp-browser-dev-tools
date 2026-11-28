@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
@@ -65,6 +66,33 @@ test("start resumes the input stream so spawned stdio servers stay alive", () =>
   server.start();
 
   assert.equal(resumed, true);
+});
+
+test("an unparseable message is logged without its contents", async () => {
+  const input = new PassThrough();
+  let stderr = "";
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: createFakeManager(),
+    input,
+    output: new PassThrough(),
+    errorOutput: {
+      write(chunk) {
+        stderr += chunk;
+        return true;
+      },
+    },
+  });
+
+  server.start();
+  input.write('{"text":"hunter2" x}');
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.match(
+    stderr,
+    /error: failed to parse incoming message: Invalid JSON message \(20 bytes/,
+  );
+  assert.doesNotMatch(stderr, /hunter2/);
 });
 
 test("tools/list exposes the broker tools", async () => {
@@ -856,6 +884,7 @@ test("auto mode requires browserFamily when launching a browser", async () => {
     Object.hasOwn(launchBrowserTool.inputSchema.properties, "unsafeArgs"),
     false,
   );
+  assert.doesNotMatch(launchBrowserTool.description, /unsafeArgs/);
 });
 
 test("auto mode requires browserFamily when ensuring a browser", async () => {
@@ -920,6 +949,7 @@ test("unsafe launch args are only exposed when explicitly enabled", async () => 
     });
     assert.match(description, /Extra browser flags/);
   }
+  assert.match(launchBrowserTool.description, /unsafeArgs/);
 });
 
 test("launch_browser reuses a reachable browser instead of launching another", async () => {
@@ -1331,7 +1361,7 @@ test("the tool definitions and instructions stay within their size budget", asyn
   ).result;
 
   assert.ok(
-    JSON.stringify(tools).length <= 27_100,
+    JSON.stringify(tools).length <= 27_700,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   assert.ok(instructions.length <= 1_600);

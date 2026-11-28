@@ -80,6 +80,7 @@ The broker exposes stable, task-oriented MCP tools instead of raw protocol metho
 - `press_key`
 - `scroll`
 - `set_viewport`
+- `set_dialog_answers`
 - `get_console_messages`
 - `get_network_requests`
 - `get_snapshot`

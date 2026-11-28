@@ -76,3 +76,22 @@ test("MessageBuffer rejects oversized messages", () => {
 
   assert.throws(() => buffer.push(frame), /maximum size/);
 });
+
+test("MessageBuffer reports invalid JSON without quoting it", () => {
+  const buffer = new MessageBuffer();
+  const body = '{"text":"hunter2" x}';
+
+  for (const chunk of [`Content-Length: ${body.length}\r\n\r\n${body}`, body]) {
+    assert.throws(
+      () => buffer.push(chunk),
+      (error) =>
+        /^Invalid JSON message \(20 bytes, error at character 18\)$/.test(
+          error.message,
+        ),
+    );
+  }
+  assert.deepEqual(
+    buffer.push(encodeMessage({ jsonrpc: "2.0", id: 4, method: "ping" })),
+    [{ jsonrpc: "2.0", id: 4, method: "ping" }],
+  );
+});

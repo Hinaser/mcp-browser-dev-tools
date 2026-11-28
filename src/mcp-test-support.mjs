@@ -187,6 +187,9 @@ export function createFakeManager() {
     async setViewport(sessionId, options) {
       return { sessionId, applied: true, viewport: options };
     },
+    async setDialogAnswers(sessionId, options) {
+      return { sessionId, ...options };
+    },
     async evaluate(sessionId, expression) {
       return { sessionId, result: expression };
     },

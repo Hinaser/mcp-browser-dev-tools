@@ -238,6 +238,105 @@ test("CdpSession auto-dismisses prompt dialogs with accept=false", () => {
   assert.equal(sentCommands[0].params.accept, false);
 });
 
+test("CdpSession answers dialogs as set_dialog_answers says", () => {
+  const session = new CdpSession(
+    {
+      targetId: "target-1",
+      title: "Example",
+      url: "https://example.com",
+      webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+    },
+    { config: { browserFamily: "chromium" } },
+  );
+  const sentCommands = [];
+  session.send = async (method, params) => {
+    sentCommands.push({ method, params });
+    return {};
+  };
+
+  const set = session.setDialogAnswers({ confirm: "dismiss" });
+  session.setDialogAnswers({
+    prompt: "accept",
+    promptText: "Ada",
+    once: true,
+  });
+  for (const type of ["confirm", "prompt", "prompt"]) {
+    session.bufferEvent("Page.javascriptDialogOpening", {
+      type,
+      message: "?",
+      defaultPrompt: "default",
+    });
+  }
+
+  assert.equal(set.sessionId, session.id);
+  assert.equal(set.confirm, "dismiss");
+  assert.deepEqual(
+    sentCommands.map((command) => command.params),
+    [{ accept: false }, { accept: true, promptText: "Ada" }, { accept: false }],
+  );
+});
+
+test("CdpSessionManager gives a tab's sessions one set of dialog answers", async () => {
+  const manager = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9222",
+    eventBufferSize: 200,
+  });
+  const target = {
+    targetId: "target-1",
+    title: "Example",
+    url: "https://example.com",
+    webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+  };
+  manager.listTargets = async () => [target];
+  const connect = CdpSession.prototype.connect;
+  CdpSession.prototype.connect = async () => {};
+  try {
+    const { sessionId } = await manager.attachToTarget("target-1");
+    await manager.setDialogAnswers(sessionId, { confirm: "dismiss" });
+    await manager.attachToTarget("target-1");
+  } finally {
+    CdpSession.prototype.connect = connect;
+  }
+  const [first, second] = [...manager.sessions.values()];
+
+  assert.equal(second.dialogAnswers.confirm.accept, false);
+  await manager.setDialogAnswers(second.id, { prompt: "accept", once: true });
+  assert.equal(first.dialogAnswers, second.dialogAnswers);
+  assert.equal(first.dialogAnswers.once.prompt.accept, true);
+});
+
+test("CdpSessionManager shares dialog answers between attaches to one tab in flight", async () => {
+  const manager = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9222",
+    eventBufferSize: 200,
+  });
+  manager.listTargets = async () => [
+    {
+      targetId: "target-1",
+      title: "Example",
+      url: "https://example.com",
+      webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+    },
+  ];
+  const connect = CdpSession.prototype.connect;
+  CdpSession.prototype.connect = () =>
+    new Promise((resolve) => setTimeout(resolve, 10));
+  try {
+    await Promise.all([
+      manager.attachToTarget("target-1"),
+      manager.attachToTarget("target-1"),
+    ]);
+  } finally {
+    CdpSession.prototype.connect = connect;
+  }
+  const [first, second] = [...manager.sessions.values()];
+
+  assert.equal(first.dialogAnswers, second.dialogAnswers);
+  assert.equal(manager.attachingDialogAnswers.size, 0);
+});
+
 test("CdpSessionManager auto-discovers a loopback CDP endpoint when using the default port", async () => {
   const manager = new CdpSessionManager({
     browserFamily: "edge",

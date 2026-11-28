@@ -5,6 +5,12 @@ import {
   summarizeNetworkRequests,
 } from "./session-events.mjs";
 import { DEFAULT_FIREFOX_BIDI_WS_URL } from "./config.mjs";
+import {
+  answerDialog,
+  createDialogAnswers,
+  reserveDialogAnswers,
+  setDialogAnswers,
+} from "./dialog-answers.mjs";
 import { wrapTopLevelAwait } from "./top-level-await.mjs";
 import { waitForPageCondition } from "./wait-for.mjs";
 import {
@@ -130,6 +136,15 @@ export function normalizeFirefoxContext(context) {
     clientWindow: context.clientWindow ?? null,
   };
 }
+
+// Firefox would otherwise dismiss dialogs itself before the server answers
+// them as set_dialog_answers says. File pickers keep Firefox's handling.
+const LEAVE_DIALOGS = {
+  alert: "ignore",
+  beforeUnload: "ignore",
+  confirm: "ignore",
+  prompt: "ignore",
+};
 
 export function resolveBidiEventContext(method, params = {}) {
   return (
@@ -436,6 +451,7 @@ class FirefoxBidiTabSession {
     this.lastNavigationAt = null;
     this.lastReloadAt = null;
     this.viewportOverride = null;
+    this.dialogAnswers = createDialogAnswers();
   }
 
   bufferEvent(method, params) {
@@ -498,6 +514,7 @@ export class FirefoxBidiSessionManager {
   constructor(config, options = {}) {
     this.config = config;
     this.sessions = new Map();
+    this.attachingDialogAnswers = new Map();
     this.websocketFactory =
       options.websocketFactory ?? ((url) => new WebSocket(url));
     this.connectionTimeoutMs = options.connectionTimeoutMs ?? 2_000;
@@ -636,11 +653,20 @@ export class FirefoxBidiSessionManager {
     });
 
     if (endpoint.requiresSessionNew) {
-      const result = await this.send("session.new", {
-        capabilities: {
-          alwaysMatch: {},
-        },
-      });
+      let result;
+      try {
+        result = await this.send("session.new", {
+          capabilities: {
+            alwaysMatch: { unhandledPromptBehavior: LEAVE_DIALOGS },
+          },
+        });
+      } catch {
+        // A Firefox without per-type prompt handlers rejects the capability
+        // and then answers dialogs itself.
+        result = await this.send("session.new", {
+          capabilities: { alwaysMatch: {} },
+        });
+      }
 
       this.browserSessionId = result.sessionId;
       this.capabilities = result.capabilities ?? {};
@@ -796,11 +822,7 @@ export class FirefoxBidiSessionManager {
     }
 
     if (message.method === "browsingContext.userPromptOpened") {
-      const accept = message.params?.type !== "prompt";
-      this.send("browsingContext.handleUserPrompt", {
-        context: contextId,
-        accept,
-      }).catch(() => {});
+      void this.answerUserPrompt(contextId, message.params ?? {});
     }
 
     for (const session of this.sessions.values()) {
@@ -913,23 +935,34 @@ export class FirefoxBidiSessionManager {
     const session = new FirefoxBidiTabSession(target, {
       eventBufferSize: this.config.eventBufferSize,
     });
+    // The tab's sessions share its dialog answers.
+    const reservation = reserveDialogAnswers(
+      this.sessions,
+      this.attachingDialogAnswers,
+      targetId,
+    );
+    session.dialogAnswers = reservation.answers;
 
-    const subscription = await this.send("session.subscribe", {
-      events: [
-        "log.entryAdded",
-        "network.beforeRequestSent",
-        "network.responseCompleted",
-        "network.fetchError",
-        "browsingContext.load",
-        "browsingContext.contextDestroyed",
-        "browsingContext.userPromptOpened",
-        "browsingContext.userPromptClosed",
-      ],
-      contexts: [targetId],
-    });
-
-    session.subscription = subscription.subscription ?? null;
-    this.sessions.set(session.id, session);
+    let subscription;
+    try {
+      subscription = await this.send("session.subscribe", {
+        events: [
+          "log.entryAdded",
+          "network.beforeRequestSent",
+          "network.responseCompleted",
+          "network.fetchError",
+          "browsingContext.load",
+          "browsingContext.contextDestroyed",
+          "browsingContext.userPromptOpened",
+          "browsingContext.userPromptClosed",
+        ],
+        contexts: [targetId],
+      });
+      session.subscription = subscription.subscription ?? null;
+      this.sessions.set(session.id, session);
+    } finally {
+      reservation.release();
+    }
     await this.installInputRecorder(session);
     await this.seedBufferedState(session);
     return session.getSummary();
@@ -1787,6 +1820,56 @@ export class FirefoxBidiSessionManager {
       },
       { userActivation: true },
     );
+  }
+
+  async setDialogAnswers(sessionId, options) {
+    const session = this.getSession(sessionId);
+    return {
+      sessionId: session.id,
+      ...setDialogAnswers(session.dialogAnswers, options),
+    };
+  }
+
+  tabSessions(contextId) {
+    return [...this.sessions.values()].filter(
+      (session) => session.target.targetId === contextId,
+    );
+  }
+
+  // The top-level context a prompt's context belongs to: itself, or for an
+  // iframe, the tab around it. Only an unknown context costs a lookup.
+  async promptTab(contextId) {
+    if (this.tabSessions(contextId).length > 0) {
+      return contextId;
+    }
+    try {
+      const { contexts = [] } = await this.send("browsingContext.getTree", {});
+      const contains = (node) =>
+        node.context === contextId || (node.children ?? []).some(contains);
+      return contexts.find(contains)?.context ?? contextId;
+    } catch {
+      return contextId;
+    }
+  }
+
+  // Answers a prompt as its tab's sessions say, or with the defaults when no
+  // session is attached. A prompt Firefox handles itself (handler other than
+  // ignore) is left to it, so no once answer is used up.
+  async answerUserPrompt(contextId, params) {
+    if (params.handler !== undefined && params.handler !== "ignore") {
+      return;
+    }
+    const [session] = this.tabSessions(await this.promptTab(contextId));
+    const { accept, text } = answerDialog(
+      session?.dialogAnswers ?? createDialogAnswers(),
+      params.type,
+      params.defaultValue,
+    );
+    this.send("browsingContext.handleUserPrompt", {
+      context: contextId,
+      accept,
+      ...(text === undefined ? {} : { userText: text }),
+    }).catch(() => {});
   }
 
   async setViewport(sessionId, options) {
