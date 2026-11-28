@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Plans</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 40px;
+      }
+      #cards {
+        display: flex;
+        gap: 16px;
+        align-items: flex-start;
+        margin-top: 16px;
+      }
+      .card {
+        box-sizing: border-box;
+        width: 300px;
+        border: 1px solid #ccc;
+        border-radius: 8px;
+        padding: 16px;
+        transition: width 400ms;
+      }
+      .card h2 {
+        margin: 0 0 8px;
+        font-size: 22px;
+        transition: font-size 400ms;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Plans</h1>
+    <button id="compact" type="button" aria-pressed="false">
+      Compact view
+    </button>
+    <div id="cards"><p>Loading plans…</p></div>
+    <script>
+      const run = new URLSearchParams(location.search).get("run");
+      const cards = document.getElementById("cards");
+      const compact = document.getElementById("compact");
+
+      compact.onclick = () => {
+        const on = cards.classList.toggle("compact");
+        compact.setAttribute("aria-pressed", String(on));
+        fetch(`/api/plans/view?run=${run}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ compact: on }),
+        });
+      };
+
+      fetch(`/api/plans?run=${run}`)
+        .then((response) => response.json())
+        .then((result) => {
+          // The compact sizes arrive as style rules, one per card, so they
+          // show only in the rendered layout.
+          const rules = document.createElement("style");
+          rules.textContent = result.plans
+            .map(
+              (plan, index) =>
+                `.compact .card:nth-child(${index + 1}) { width: ${plan.width}px; } ` +
+                `.compact .card:nth-child(${index + 1}) h2 { font-size: ${plan.title}px; }`,
+            )
+            .join("\n");
+          document.head.append(rules);
+          cards.replaceChildren(
+            ...result.plans.map((plan) => {
+              const card = document.createElement("section");
+              card.className = "card";
+              const heading = document.createElement("h2");
+              heading.textContent = plan.name;
+              const price = document.createElement("p");
+              price.textContent = plan.price;
+              card.append(heading, price);
+              return card;
+            }),
+          );
+        });
+    </script>
+  </body>
+</html>

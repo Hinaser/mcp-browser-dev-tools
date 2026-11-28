@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomInt } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 
@@ -7,6 +7,8 @@ const PAGES = {
   "/payment": "payment.html",
   "/login": "login.html",
   "/app/settings": "settings.html",
+  "/board": "board.html",
+  "/plans": "plans.html",
 };
 
 function sleep(ms) {
@@ -21,6 +23,65 @@ function code(prefix) {
 
 const RESEARCH_TOPICS = ["Harbor", "Lattice", "Meridian", "Quarry", "Tundra"];
 const RESEARCH_ARTICLE_DELAY_MS = 1500;
+
+const BOARD_TITLES = [
+  "Update onboarding copy",
+  "Quarterly report",
+  "Fix export timeout",
+  "Rotate API keys",
+  "Review pricing page",
+  "Plan team offsite",
+];
+const BOARD_STATUSES = ["Todo", "In progress", "In review", "Done"];
+const PLAN_NAMES = ["Starter", "Team", "Business", "Enterprise"];
+
+function shuffled(values) {
+  const list = [...values];
+  for (let i = list.length - 1; i > 0; i -= 1) {
+    const j = randomInt(i + 1);
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+// Tasks in a random order. Three are in review, so the answer is never
+// empty whichever task is archived.
+function newBoard() {
+  const statuses = shuffled([
+    "In review",
+    "In review",
+    "In review",
+    ...Array.from(
+      { length: BOARD_TITLES.length - 3 },
+      () => BOARD_STATUSES[randomInt(BOARD_STATUSES.length)],
+    ),
+  ]);
+  return {
+    tasks: shuffled(BOARD_TITLES).map((title, index) => ({
+      id: index + 1,
+      title,
+      status: statuses[index],
+      code: code("T"),
+    })),
+    archived: [],
+  };
+}
+
+// Each card's compact width and title size differ per run, so they can
+// only be read from the page.
+function newPlans() {
+  const widths = shuffled([164, 178, 192, 206, 221, 235, 249, 263]);
+  const titles = shuffled([13, 14, 15, 16, 17, 18]);
+  return {
+    plans: PLAN_NAMES.map((name, index) => ({
+      name,
+      price: `$${(index + 1) * 12} per seat`,
+      width: widths[index],
+      title: titles[index],
+    })),
+    compact: false,
+  };
+}
 
 function escapeHtml(value) {
   return String(value).replace(
@@ -71,6 +132,8 @@ function newRunState() {
     loginAttempts: 0,
     settings: { email: true, digest: false, language: "en" },
     revision: 0,
+    board: newBoard(),
+    plans: newPlans(),
   };
 }
 
@@ -209,6 +272,37 @@ export async function startFixtureServer({ fixturesDir }) {
           };
           state.revision += 1;
           send(response, 200, { revision: state.revision });
+          return;
+        }
+        case "GET /api/board":
+          await sleep(700);
+          send(response, 200, {
+            tasks: state.board.tasks.filter(
+              (task) => !state.board.archived.includes(task.id),
+            ),
+          });
+          return;
+        case "POST /api/board/archive": {
+          const body = await readJson(request);
+          await sleep(800);
+          if (!state.board.archived.includes(body.id)) {
+            state.board.archived.push(body.id);
+          }
+          send(response, 200, {
+            tasks: state.board.tasks.filter(
+              (task) => !state.board.archived.includes(task.id),
+            ),
+          });
+          return;
+        }
+        case "GET /api/plans":
+          await sleep(500);
+          send(response, 200, { plans: state.plans.plans });
+          return;
+        case "POST /api/plans/view": {
+          const body = await readJson(request);
+          state.plans.compact = body.compact === true;
+          send(response, 200, { ok: true });
           return;
         }
         default:

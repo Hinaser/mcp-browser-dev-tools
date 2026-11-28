@@ -108,6 +108,66 @@ export const SCENARIOS = [
       return { ok: true, detail: `articles opened=${opened.length}` };
     },
   },
+  {
+    id: "board-archive",
+    title: "Archive one task among rows with the same buttons",
+    path: "/board",
+    summary:
+      'A board loads six tasks after 700 ms; every row has the same Edit and Archive buttons. Archive opens a confirmation dialog 200 ms later, appended after the table, whose confirm button is also named Archive; confirming takes 800 ms and redraws the list. The agent has to archive only "Quarterly report", whose row differs per run, and report the codes of the remaining tasks that are in review.',
+    task: 'Archive the task titled "Quarterly report", and only that one. Then reply with only the codes of the remaining tasks whose status is "In review", separated by commas.',
+    check({ state, reply }) {
+      const { tasks, archived } = state.board;
+      const target = tasks.find((task) => task.title === "Quarterly report");
+      if (archived.length !== 1 || archived[0] !== target.id) {
+        const titles = archived.map(
+          (id) => tasks.find((task) => task.id === id)?.title ?? id,
+        );
+        return { ok: false, detail: `archived ${JSON.stringify(titles)}` };
+      }
+      const remaining = tasks.filter((task) => task.id !== target.id);
+      const expected = remaining.filter((task) => task.status === "In review");
+      const missing = expected.filter((task) => !reply.includes(task.code));
+      const extra = tasks.filter(
+        (task) => !expected.includes(task) && reply.includes(task.code),
+      );
+      if (missing.length > 0 || extra.length > 0) {
+        return {
+          ok: false,
+          detail: `reply misses ${missing.length} codes and has ${extra.length} wrong ones`,
+        };
+      }
+      return { ok: true, detail: `in review=${expected.length}` };
+    },
+  },
+  {
+    id: "compact-layout",
+    title: "Measure a layout after switching its view",
+    path: "/plans",
+    summary:
+      "Four plan cards load after 500 ms. A Compact view button changes each card's width and title size over a 400 ms transition; the values differ per card and per run. The agent has to switch the view and report each card's final width and title font size.",
+    task: "Switch the page to compact view. Then reply with only, for each plan card in the order shown: the plan name, the card's width in pixels, and the font size of its title in pixels.",
+    check({ state, reply }) {
+      const { plans, compact } = state.plans;
+      if (!compact) {
+        return { ok: false, detail: "the page is not in compact view" };
+      }
+      // The first two numbers after a plan's name must be its width and
+      // title size, whatever separates them.
+      const wrong = plans.filter(
+        (plan) =>
+          !new RegExp(
+            `${plan.name}\\D+${plan.width}(?:\\.0+)?(?!\\d|\\.\\d)\\D+${plan.title}(?:\\.0+)?(?!\\d|\\.\\d)`,
+          ).test(reply),
+      );
+      if (wrong.length > 0) {
+        return {
+          ok: false,
+          detail: `wrong or missing: ${wrong.map((plan) => `${plan.name} ${plan.width}/${plan.title}`).join(", ")}`,
+        };
+      }
+      return { ok: true, detail: "4 cards" };
+    },
+  },
 ];
 
 export function scenarioPrompt(scenario, { url, targetId, hint }) {
