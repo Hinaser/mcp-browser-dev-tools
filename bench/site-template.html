@@ -493,6 +493,208 @@
         Costs for GPT and Gemini models are estimated from list prices.
       </p>
 
+      <h2 id="setup">How each run works</h2>
+      <p>
+        Each run is one agent doing one task on a local test page, with one MCP
+        server as its only tools. Everything else is the same for the three
+        servers.
+      </p>
+      <div class="diagram-wrap">
+        <figure class="diagram">
+          <svg
+            viewBox="0 0 880 414"
+            role="img"
+            aria-label="One run. The runner opens a test page in a headless Chrome and gives the agent CLI one prompt. The agent calls the MCP server under test, which drives Chrome over CDP; the test pages record what was submitted. The check compares that record with the agent's final reply and writes one JSON line."
+          >
+            <defs>
+              <marker
+                id="arrow"
+                viewBox="0 0 10 10"
+                refX="9"
+                refY="5"
+                markerWidth="7"
+                markerHeight="7"
+                orient="auto-start-reverse"
+              >
+                <path class="arrowhead" d="M0 0 L10 5 L0 10 z" />
+              </marker>
+            </defs>
+            <g class="box">
+              <rect x="10" y="10" width="220" height="84" rx="10" />
+              <text class="title" x="26" y="40">Runner</text>
+              <text class="sub mono" x="26" y="62">bench/run.mjs</text>
+              <text class="sub" x="26" y="80">one run at a time</text>
+            </g>
+            <g class="box">
+              <rect x="330" y="10" width="220" height="84" rx="10" />
+              <text class="title" x="346" y="40">Headless Chrome</text>
+              <text class="sub" x="346" y="62">
+                throwaway profile, own port
+              </text>
+              <text class="sub" x="346" y="80">a new tab for each run</text>
+            </g>
+            <g class="box">
+              <rect x="650" y="10" width="220" height="84" rx="10" />
+              <text class="title" x="666" y="40">Test pages</text>
+              <text class="sub mono" x="666" y="62">fixture-server.mjs</text>
+              <text class="sub" x="666" y="80">records what the agent did</text>
+            </g>
+            <g class="box">
+              <rect x="10" y="170" width="220" height="84" rx="10" />
+              <text class="title" x="26" y="200">Agent CLI</text>
+              <text class="sub" x="26" y="222">Claude Code, Codex CLI,</text>
+              <text class="sub" x="26" y="240">or Antigravity CLI</text>
+            </g>
+            <g class="box key">
+              <rect x="330" y="170" width="220" height="84" rx="10" />
+              <text class="title" x="346" y="200">MCP server under test</text>
+              <text class="sub" x="346" y="222">the agent's only tools</text>
+              <text class="sub" x="346" y="240">
+                the only part that changes
+              </text>
+            </g>
+            <g class="box">
+              <rect x="650" y="320" width="220" height="84" rx="10" />
+              <text class="title" x="666" y="350">Check</text>
+              <text class="sub" x="666" y="372">
+                record and reply must match
+              </text>
+              <text class="sub" x="666" y="390">
+                then one JSON line per run
+              </text>
+            </g>
+
+            <line class="flow" x1="230" y1="52" x2="326" y2="52" />
+            <text class="label" x="278" y="44" text-anchor="middle">
+              ① open page
+            </text>
+            <line class="flow both" x1="554" y1="52" x2="646" y2="52" />
+            <text class="label" x="600" y="44" text-anchor="middle">HTTP</text>
+            <line class="flow" x1="120" y1="94" x2="120" y2="166" />
+            <text class="label" x="130" y="135">② prompt</text>
+            <line class="flow" x1="230" y1="204" x2="326" y2="204" />
+            <text class="label" x="278" y="196" text-anchor="middle">
+              ③ tool calls
+            </text>
+            <line class="flow" x1="330" y1="222" x2="234" y2="222" />
+            <text
+              class="label muted-label"
+              x="282"
+              y="240"
+              text-anchor="middle"
+            >
+              results
+            </text>
+            <line class="flow both" x1="440" y1="166" x2="440" y2="98" />
+            <text class="label" x="450" y="136">CDP</text>
+            <path class="flow" d="M120 254 V362 H646" />
+            <text class="label" x="383" y="354" text-anchor="middle">
+              ④ final reply, such as the confirmation code
+            </text>
+            <line class="flow" x1="760" y1="94" x2="760" y2="316" />
+            <text class="label" x="770" y="196">⑤ what the</text>
+            <text class="label" x="770" y="212">page recorded</text>
+          </svg>
+        </figure>
+      </div>
+      <details>
+        <summary>Each step, with its script</summary>
+        <ol class="steps">
+          <li>
+            <strong>Open the page.</strong> The runner,
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/run.mjs"
+              ><code>bench/run.mjs</code></a
+            >, starts a throwaway headless Chrome ({{chrome}}) and opens the
+            scenario's test page in a new tab. The pages, in
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/bench/fixtures"
+              ><code>bench/fixtures/</code></a
+            >, hold what trips agents up: a cookie banner that covers the form
+            late, a payment that fails twice, a login redirect, five slow
+            articles, rows with identical buttons, a layout mid-transition. They
+            are served by
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/fixture-server.mjs"
+              ><code>bench/fixture-server.mjs</code></a
+            >, which picks new codes and values for each run and records what
+            the agent did on the page.
+          </li>
+          <li>
+            <strong>Prompt the agent.</strong> The agent CLI gets one prompt,
+            the same for every server: the tab's URL and the task, from
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/scenarios.mjs"
+              ><code>bench/scenarios.mjs</code></a
+            >. The prompt for <code>{{example-scenario}}</code>:
+            <pre><code>{{example-prompt}}</code></pre>
+          </li>
+          <li>
+            <strong>Work only through the server.</strong> The agent has no
+            tools but the server under test: no user settings or instructions,
+            and no shell, file, web, or browser tools of its own. The
+            Antigravity CLI cannot hide its built-in tools, so a hook,
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/agy-hook.mjs"
+              ><code>bench/agy-hook.mjs</code></a
+            >, denies every call except the server's. Playwright MCP and Chrome
+            DevTools MCP are pinned npm releases with their default settings,
+            attached to the runner's Chrome (<a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/servers.mjs"
+              ><code>bench/servers.mjs</code></a
+            >);
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/mcp-proxy.mjs"
+              ><code>bench/mcp-proxy.mjs</code></a
+            >
+            logs their calls the way this server logs its own.
+          </li>
+          <li>
+            <strong>Reply.</strong> The agent ends with a short answer, such as
+            the confirmation code the page showed after signing up.
+          </li>
+          <li>
+            <strong>Judge by the page.</strong> A run passes only if the page's
+            record shows the right action and the reply has the values the page
+            showed: each scenario's <code>check</code> in
+            <code>bench/scenarios.mjs</code>. The runner then writes one JSON
+            line with the time, turns, tokens, cost, and every tool call. All
+            {{runs}} runs are in
+            <a href="data/{{data-file}}"><code>{{data-file}}</code></a
+            >, and
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/site.mjs"
+              ><code>bench/site.mjs</code></a
+            >
+            builds this page from them.
+          </li>
+        </ol>
+      </details>
+      <details>
+        <summary>
+          Three servers at the same time, and how to repeat the runs
+        </summary>
+        <p>
+          For each model the three servers ran at the same time, each with its
+          own Chrome on its own port, on one Mac with nothing else running.
+          Chrome has dropped input to a tab when other browsers were busy on the
+          same machine, and side by side such a slowdown hits all three at once
+          instead of whichever ran at the time. Each model ran each scenario
+          {{repeats}} times with each server. One model's runs, from a checkout
+          of this repository:
+        </p>
+        <pre><code>node bench/run.mjs --model claude-sonnet-5-5 --modes batch --cdp-port 9333
+node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server playwright-mcp --cdp-port 9334
+node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devtools-mcp --cdp-port 9335</code></pre>
+        <p class="note">
+          This needs Chrome, a logged-in <code>claude</code> CLI (<code
+            >codex</code
+          >
+          for GPT models, <code>agy</code> for Gemini models), and
+          <code>pnpm</code> to install the other two servers.
+        </p>
+      </details>
+
       <h2 id="findings">What the runs show</h2>
       <p>
         Every server passed every run. They differ in time, turns, and cost.
@@ -614,200 +816,6 @@
           models are estimated from list prices.
         </p>
       </details>
-
-      <h2 id="setup">How each run works</h2>
-      <p>
-        Each run is one agent doing one task on a local test page, with one MCP
-        server as its only tools. Everything else is the same for the three
-        servers.
-      </p>
-      <div class="diagram-wrap">
-        <figure class="diagram">
-          <svg
-            viewBox="0 0 880 414"
-            role="img"
-            aria-label="One run. The runner opens a test page in a headless Chrome and gives the agent CLI one prompt. The agent calls the MCP server under test, which drives Chrome over CDP; the test pages record what was submitted. The check compares that record with the agent's final reply and writes one JSON line."
-          >
-            <defs>
-              <marker
-                id="arrow"
-                viewBox="0 0 10 10"
-                refX="9"
-                refY="5"
-                markerWidth="7"
-                markerHeight="7"
-                orient="auto-start-reverse"
-              >
-                <path class="arrowhead" d="M0 0 L10 5 L0 10 z" />
-              </marker>
-            </defs>
-            <g class="box">
-              <rect x="10" y="10" width="220" height="84" rx="10" />
-              <text class="title" x="26" y="40">Runner</text>
-              <text class="sub mono" x="26" y="62">bench/run.mjs</text>
-              <text class="sub" x="26" y="80">one run at a time</text>
-            </g>
-            <g class="box">
-              <rect x="330" y="10" width="220" height="84" rx="10" />
-              <text class="title" x="346" y="40">Headless Chrome</text>
-              <text class="sub" x="346" y="62">
-                throwaway profile, own port
-              </text>
-              <text class="sub" x="346" y="80">a new tab for each run</text>
-            </g>
-            <g class="box">
-              <rect x="650" y="10" width="220" height="84" rx="10" />
-              <text class="title" x="666" y="40">Test pages</text>
-              <text class="sub mono" x="666" y="62">fixture-server.mjs</text>
-              <text class="sub" x="666" y="80">records what the agent did</text>
-            </g>
-            <g class="box">
-              <rect x="10" y="170" width="220" height="84" rx="10" />
-              <text class="title" x="26" y="200">Agent CLI</text>
-              <text class="sub" x="26" y="222">Claude Code, Codex CLI,</text>
-              <text class="sub" x="26" y="240">or Antigravity CLI</text>
-            </g>
-            <g class="box key">
-              <rect x="330" y="170" width="220" height="84" rx="10" />
-              <text class="title" x="346" y="200">MCP server under test</text>
-              <text class="sub" x="346" y="222">the agent's only tools</text>
-              <text class="sub" x="346" y="240">
-                the only part that changes
-              </text>
-            </g>
-            <g class="box">
-              <rect x="650" y="320" width="220" height="84" rx="10" />
-              <text class="title" x="666" y="350">Check</text>
-              <text class="sub" x="666" y="372">
-                record and reply must match
-              </text>
-              <text class="sub" x="666" y="390">
-                then one JSON line per run
-              </text>
-            </g>
-
-            <line class="flow" x1="230" y1="52" x2="326" y2="52" />
-            <text class="label" x="278" y="44" text-anchor="middle">
-              ① open page
-            </text>
-            <line class="flow both" x1="554" y1="52" x2="646" y2="52" />
-            <text class="label" x="600" y="44" text-anchor="middle">HTTP</text>
-            <line class="flow" x1="120" y1="94" x2="120" y2="166" />
-            <text class="label" x="130" y="135">② prompt</text>
-            <line class="flow" x1="230" y1="204" x2="326" y2="204" />
-            <text class="label" x="278" y="196" text-anchor="middle">
-              ③ tool calls
-            </text>
-            <line class="flow" x1="330" y1="222" x2="234" y2="222" />
-            <text
-              class="label muted-label"
-              x="282"
-              y="240"
-              text-anchor="middle"
-            >
-              results
-            </text>
-            <line class="flow both" x1="440" y1="166" x2="440" y2="98" />
-            <text class="label" x="450" y="136">CDP</text>
-            <path class="flow" d="M120 254 V362 H646" />
-            <text class="label" x="383" y="354" text-anchor="middle">
-              ④ final reply, such as the confirmation code
-            </text>
-            <line class="flow" x1="760" y1="94" x2="760" y2="316" />
-            <text class="label" x="770" y="196">⑤ what the</text>
-            <text class="label" x="770" y="212">page recorded</text>
-          </svg>
-        </figure>
-      </div>
-      <ol class="steps">
-        <li>
-          <strong>Open the page.</strong> The runner,
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/run.mjs"
-            ><code>bench/run.mjs</code></a
-          >, starts a throwaway headless Chrome ({{chrome}}) and opens the
-          scenario's test page in a new tab. The pages, in
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/bench/fixtures"
-            ><code>bench/fixtures/</code></a
-          >, hold what trips agents up: a cookie banner that covers the form
-          late, a payment that fails twice, a login redirect, five slow
-          articles, rows with identical buttons, a layout mid-transition. They
-          are served by
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/fixture-server.mjs"
-            ><code>bench/fixture-server.mjs</code></a
-          >, which picks new codes and values for each run and records what the
-          agent did on the page.
-        </li>
-        <li>
-          <strong>Prompt the agent.</strong> The agent CLI gets one prompt, the
-          same for every server: the tab's URL and the task, from
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/scenarios.mjs"
-            ><code>bench/scenarios.mjs</code></a
-          >. The prompt for <code>{{example-scenario}}</code>:
-          <pre><code>{{example-prompt}}</code></pre>
-        </li>
-        <li>
-          <strong>Work only through the server.</strong> The agent has no tools
-          but the server under test: no user settings or instructions, and no
-          shell, file, web, or browser tools of its own. The Antigravity CLI
-          cannot hide its built-in tools, so a hook,
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/agy-hook.mjs"
-            ><code>bench/agy-hook.mjs</code></a
-          >, denies every call except the server's. Playwright MCP and Chrome
-          DevTools MCP are pinned npm releases with their default settings,
-          attached to the runner's Chrome (<a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/servers.mjs"
-            ><code>bench/servers.mjs</code></a
-          >);
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/mcp-proxy.mjs"
-            ><code>bench/mcp-proxy.mjs</code></a
-          >
-          logs their calls the way this server logs its own.
-        </li>
-        <li>
-          <strong>Reply.</strong> The agent ends with a short answer, such as
-          the confirmation code the page showed after signing up.
-        </li>
-        <li>
-          <strong>Judge by the page.</strong> A run passes only if the page's
-          record shows the right action and the reply has the values the page
-          showed: each scenario's <code>check</code> in
-          <code>bench/scenarios.mjs</code>. The runner then writes one JSON line
-          with the time, turns, tokens, cost, and every tool call. All {{runs}}
-          runs are in <a href="data/{{data-file}}"><code>{{data-file}}</code></a
-          >, and
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/bench/site.mjs"
-            ><code>bench/site.mjs</code></a
-          >
-          builds this page from them.
-        </li>
-      </ol>
-      <h3>Three servers at the same time</h3>
-      <p>
-        For each model the three servers ran at the same time, each with its own
-        Chrome on its own port, on one Mac with nothing else running. Chrome has
-        dropped input to a tab when other browsers were busy on the same
-        machine, and side by side such a slowdown hits all three at once instead
-        of whichever ran at the time. Each model ran each scenario {{repeats}}
-        times with each server. One model's runs, from a checkout of this
-        repository:
-      </p>
-      <pre><code>node bench/run.mjs --model claude-sonnet-5-5 --modes batch --cdp-port 9333
-node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server playwright-mcp --cdp-port 9334
-node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devtools-mcp --cdp-port 9335</code></pre>
-      <p class="note">
-        This needs Chrome, a logged-in <code>claude</code> CLI (<code
-          >codex</code
-        >
-        for GPT models, <code>agy</code> for Gemini models), and
-        <code>pnpm</code> to install the other two servers.
-      </p>
 
       <h2 id="by-model">By model</h2>
       <p>
