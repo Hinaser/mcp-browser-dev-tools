@@ -11,7 +11,7 @@ release history retroactively.
 ### Security
 
 - Launching a browser at an `http` or `https` URL no longer requests that URL from the server process as well. The startup check fetched it from Node, outside the browser, once per retry until the browser answered, so a link with side effects could be hit several times. The check now covers only the browser's debugging endpoint.
-- `navigate`, `new_tab`, `run_tabs`, `ensure_browser`, and `launch_browser` refuse `file://` URLs (and `view-source:file://`) unless `MCP_BROWSER_ALLOW_FILE_URLS=1`. A local page shows any file the browser can read, which went around the folders `upload_file` is limited to. Playwright MCP blocks `file://` navigation by default too. Set the variable to keep opening local files.
+- `navigate`, `new_tab`, `run_tabs`, `ensure_browser`, and `launch_browser` refuse `file://` URLs, also inside `view-source:` and Firefox's `jar:`, unless `MCP_BROWSER_ALLOW_FILE_URLS=1`. A local page shows any file the browser can read, which went around the folders `upload_file` is limited to. Playwright MCP blocks `file://` navigation by default too. Set the variable to keep opening local files.
 - `doctor --url` makes one request that stops after 5 seconds and reports a redirect instead of following it.
 
 ## [0.5.5] - 2026-11-29

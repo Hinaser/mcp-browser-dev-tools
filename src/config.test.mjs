@@ -60,6 +60,8 @@ test("assertPageUrlAllowed refuses file URLs unless they are allowed", () => {
     "fi\tle:///etc/passwd",
     "view-source:file:///etc/passwd",
     "view-source:view-source:file:///etc/passwd",
+    "jar:file:///tmp/example.jar!/index.html",
+    "view-source:jar:file:///tmp/example.jar!/index.html",
   ]) {
     assert.throws(
       () => assertPageUrlAllowed(url, loadConfig({})),

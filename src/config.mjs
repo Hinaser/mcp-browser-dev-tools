@@ -16,9 +16,12 @@ export function isLoopbackHost(value) {
 
 // A file:// page shows any local file the browser can read, which would get
 // around upload_file's folder limit, so pages are not opened from file://
-// (or view-source:file://) unless MCP_BROWSER_ALLOW_FILE_URLS=1. Like
+// unless MCP_BROWSER_ALLOW_FILE_URLS=1, including inside view-source: and
+// Firefox's jar: (files in a local archive). Like
 // Playwright MCP's default, this keeps an agent from wandering off; it is
 // not a sandbox.
+const WRAPPING_PROTOCOLS = new Set(["view-source:", "jar:"]);
+
 export function assertPageUrlAllowed(url, config) {
   if (config?.allowFileUrls || typeof url !== "string") {
     return;
@@ -31,8 +34,8 @@ export function assertPageUrlAllowed(url, config) {
     } catch {
       return;
     }
-    if (parsed.protocol === "view-source:") {
-      current = parsed.href.slice("view-source:".length);
+    if (WRAPPING_PROTOCOLS.has(parsed.protocol)) {
+      current = parsed.href.slice(parsed.protocol.length);
       continue;
     }
     if (parsed.protocol === "file:") {
