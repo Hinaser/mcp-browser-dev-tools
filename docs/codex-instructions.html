@@ -1326,12 +1326,14 @@
 
       <h2>How I noticed</h2>
       <p>
-        I <a href="./">benchmark</a> the server against Playwright MCP and
-        Chrome DevTools MCP on six browser tasks, with Claude models in Claude
-        Code and GPT models in the Codex CLI. With GPT models, my server's runs
-        cost more than Playwright MCP's (40% more with GPT-6.1 Terra, 53% more
-        with GPT-6.2 Sol) even though they took fewer turns. The Claude runs
-        didn't show anything like it.
+        I <a href="comparison.html">benchmark</a> the server against Playwright
+        MCP and Chrome DevTools MCP on six browser tasks, with Claude models in
+        Claude Code and GPT models in the Codex CLI. With GPT models, my
+        server's runs cost more than Playwright MCP's (40% more with GPT-6.1
+        Terra, 53% more with GPT-6.2 Sol) even though they took fewer turns. The
+        Claude runs didn't show anything like it. Claude Code 2.1.332's session
+        log shows why: it puts a server's instructions once in the system
+        prompt, and the tool definitions carry only their own descriptions.
       </p>
       <p>
         They also had more full-price input: 18,900 tokens per task against
@@ -1686,7 +1688,8 @@ already know, such as every field of a form, in one call.</code></pre>
       <footer>
         <p>
           The full benchmark, its method, and every run's record are at
-          <a href="./">Browser MCP servers, measured</a>. The server is at
+          <a href="comparison.html">Browser MCP servers, measured</a>. The
+          server is at
           <a href="https://github.com/Hinaser/mcp-browser-dev-tools"
             >github.com/Hinaser/mcp-browser-dev-tools</a
           >.

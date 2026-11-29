@@ -3,38 +3,27 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Browser MCP servers, measured · mcp-browser-dev-tools</title>
+    <title>mcp-browser-dev-tools</title>
     <meta
       name="description"
-      content="The same browser tasks, run by six AI models through three MCP servers for browser use: mcp-browser-dev-tools, Playwright MCP, and Chrome DevTools MCP, with every run judged by what happened on the page."
+      content="An MCP server for browser use: an AI agent sends a whole sequence of clicks, typing, waits, and checks in one tool call, in your Chrome, Edge, or Firefox. Benchmarks and write-ups."
     />
     <style>
       :root {
         color-scheme: light dark;
         --bg: #ffffff;
-        --surface: #f6f8fa;
         --text: #1f2328;
         --muted: #59636e;
         --line: #d1d9e0;
         --link: #0969da;
-        --warn: #9a6700;
-        --s0: #0969da;
-        --s1: #1a7f37;
-        --s2: #bf8700;
-        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       @media (prefers-color-scheme: dark) {
         :root {
           --bg: #0d1117;
-          --surface: #151b23;
           --text: #f0f6fc;
           --muted: #9198a1;
           --line: #3d444d;
           --link: #4493f8;
-          --warn: #d29922;
-          --s0: #4493f8;
-          --s1: #3fb950;
-          --s2: #d29922;
         }
       }
       * {
@@ -45,7 +34,7 @@
         background: var(--bg);
         color: var(--text);
         font:
-          16px/1.6 ui-sans-serif,
+          17px/1.65 ui-sans-serif,
           -apple-system,
           "Segoe UI",
           Helvetica,
@@ -53,227 +42,47 @@
           sans-serif;
       }
       main {
-        max-width: 960px;
+        max-width: 720px;
         margin: 0 auto;
         padding: 48px 24px 96px;
       }
       a {
         color: var(--link);
       }
-      code {
-        font-family: var(--mono);
-        font-size: 0.88em;
-      }
       h1 {
-        font-size: 2.25rem;
-        line-height: 1.2;
-        margin: 8px 0 16px;
-        letter-spacing: -0.01em;
+        font-size: 2rem;
+        line-height: 1.25;
+        margin: 0 0 12px;
       }
       h2 {
-        font-size: 1.5rem;
-        margin: 64px 0 12px;
-        padding-top: 24px;
-        border-top: 1px solid var(--line);
+        font-size: 1.3rem;
+        margin: 44px 0 4px;
       }
-      h3 {
-        font-size: 1.1rem;
-        margin: 32px 0 8px;
-      }
-      .eyebrow {
+      .links {
         color: var(--muted);
-        font-size: 0.9rem;
         margin: 0;
       }
-      .lede {
-        font-size: 1.15rem;
-        max-width: 46em;
+      code {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.88em;
       }
-      .muted,
-      .note {
-        color: var(--muted);
-      }
-      .note {
-        font-size: 0.9rem;
-      }
-      .dot {
-        display: inline-block;
-        width: 10px;
-        height: 10px;
-        border-radius: 50%;
-        margin-right: 8px;
-        vertical-align: baseline;
-      }
-      .dot.s0,
-      .bar.s0 {
-        background: var(--s0);
-        fill: var(--s0);
-      }
-      .dot.s1,
-      .bar.s1 {
-        background: var(--s1);
-        fill: var(--s1);
-      }
-      .dot.s2,
-      .bar.s2 {
-        background: var(--s2);
-        fill: var(--s2);
-      }
-      .cards {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-        gap: 16px;
-        margin: 32px 0 16px;
-      }
-      .card {
-        background: var(--surface);
-        border: 1px solid var(--line);
-        border-radius: 12px;
-        padding: 16px 20px;
-      }
-      .card h3 {
-        margin: 0 0 12px;
-        font-size: 1rem;
-      }
-      .card .version {
-        color: var(--muted);
-        font-weight: 400;
-        font-family: var(--mono);
-        font-size: 0.85em;
-      }
-      .card dl {
-        margin: 0;
-      }
-      .card dl div {
-        display: flex;
-        justify-content: space-between;
-        gap: 12px;
-        padding: 4px 0;
-        border-top: 1px solid var(--line);
-      }
-      .card dt {
-        color: var(--muted);
-        font-size: 0.9rem;
-      }
-      .card dd {
-        margin: 0;
-        font-variant-numeric: tabular-nums;
-        font-weight: 600;
-      }
-      .findings {
-        padding-left: 1.25em;
-      }
-      .findings li {
-        margin: 8px 0;
-      }
-      .legend {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px 24px;
+      .pages {
         list-style: none;
         padding: 0;
-        margin: 16px 0;
-        font-size: 0.9rem;
+        margin: 0;
       }
-      .chart {
-        margin: 24px 0;
-      }
-      .chart figcaption {
-        font-weight: 600;
-        margin-bottom: 4px;
-      }
-      .chart .unit {
-        color: var(--muted);
-        font-weight: 400;
-      }
-      .chart svg {
-        width: 100%;
-        height: auto;
-        display: block;
-      }
-      .chart .grid {
-        stroke: var(--line);
-      }
-      .chart text {
-        fill: var(--muted);
-        font-size: 11px;
-        font-family: inherit;
-      }
-      .chart .value {
-        fill: var(--text);
-      }
-      .chart .group {
-        fill: var(--text);
-        font-size: 13px;
-      }
-      .table-wrap {
-        overflow-x: auto;
-      }
-      table {
-        border-collapse: collapse;
-        width: 100%;
-        font-size: 0.9rem;
-      }
-      th,
-      td {
-        text-align: left;
-        padding: 8px 10px;
+      .pages li {
+        padding: 18px 0;
         border-bottom: 1px solid var(--line);
-        vertical-align: top;
       }
-      thead th {
-        color: var(--muted);
+      .pages a {
         font-weight: 600;
-        border-bottom: 1px solid var(--muted);
+        font-size: 1.08rem;
       }
-      .num {
-        text-align: right;
-        font-variant-numeric: tabular-nums;
-        white-space: nowrap;
+      .pages p {
+        margin: 4px 0 0;
       }
-      .data tr.group-start > * {
-        border-top: 1px solid var(--muted);
-      }
-      .data th[scope="rowgroup"] {
-        font-weight: 600;
-      }
-      .data .via {
-        display: block;
-        color: var(--muted);
-        font-weight: 400;
-        font-size: 0.85em;
-      }
-      .best {
-        font-weight: 700;
-      }
-      .warn {
-        color: var(--warn);
-        font-weight: 600;
-      }
-      .features thead th {
-        white-space: nowrap;
-      }
-      .features th[scope="row"] {
-        font-weight: 600;
-        width: 18%;
-      }
-      .features td {
-        width: 20.5%;
-      }
-      .yes,
-      .no {
-        font-weight: 600;
-      }
-      .no {
-        color: var(--muted);
-      }
-      .scenario p {
-        color: var(--muted);
-        margin: 0 0 8px;
-        font-size: 0.95rem;
-      }
-      footer {
-        margin-top: 64px;
+      .pages .meta {
         color: var(--muted);
         font-size: 0.9rem;
       }
@@ -281,671 +90,42 @@
   </head>
   <body>
     <main>
-      <p class="eyebrow">
-        <a href="https://github.com/Hinaser/mcp-browser-dev-tools"
-          >mcp-browser-dev-tools</a
-        >
-        · benchmark of 2026-11-28
-      </p>
-      <h1>Browser MCP servers, measured</h1>
-      <p class="lede">
-        The same 6 browser tasks, run by 6 models
-        through three MCP servers for browser use: mcp-browser-dev-tools, Microsoft's Playwright
-        MCP, and Google's Chrome DevTools MCP. Every run is judged by what
-        actually happened on the page, not by what the agent said. 324
-        runs, 324 passed.
-      </p>
-
-      <div class="cards"><article class="card">
-  <h3><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools <span class="version">0.5.3</span></h3>
-  <dl>
-    <div><dt>Passed</dt><dd>108 of 108</dd></div>
-    <div><dt>Wall time per task</dt><dd>16.9 s</dd></div>
-    <div><dt>Model turns per task</dt><dd>5.2</dd></div>
-    <div><dt>Cost per task</dt><dd>$0.040</dd></div>
-    <div><dt>Tools listed</dt><dd>24</dd></div>
-    <div><dt>Tool definitions</dt><dd>17.1k chars</dd></div>
-  </dl>
-</article>
-<article class="card">
-  <h3><span class="dot s1" aria-hidden="true"></span>Playwright MCP <span class="version">0.0.86</span></h3>
-  <dl>
-    <div><dt>Passed</dt><dd>108 of 108</dd></div>
-    <div><dt>Wall time per task</dt><dd>23.4 s</dd></div>
-    <div><dt>Model turns per task</dt><dd>7.6</dd></div>
-    <div><dt>Cost per task</dt><dd>$0.048</dd></div>
-    <div><dt>Tools listed</dt><dd>25</dd></div>
-    <div><dt>Tool definitions</dt><dd>21.2k chars</dd></div>
-  </dl>
-</article>
-<article class="card">
-  <h3><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP <span class="version">1.14.0</span></h3>
-  <dl>
-    <div><dt>Passed</dt><dd>108 of 108</dd></div>
-    <div><dt>Wall time per task</dt><dd>22.0 s</dd></div>
-    <div><dt>Model turns per task</dt><dd>7.6</dd></div>
-    <div><dt>Cost per task</dt><dd>$0.051</dd></div>
-    <div><dt>Tools listed</dt><dd>33</dd></div>
-    <div><dt>Tool definitions</dt><dd>33.2k chars</dd></div>
-  </dl>
-</article></div>
-      <p class="note">
-        Per task: the average over the 6 scenarios of each
-        scenario's median, then the average over the 6 models.
-        Costs for GPT and Gemini models are estimated from list prices.
-      </p>
-
-      <h2 id="findings">What the runs show</h2>
-      <ol class="findings">
-        <li>
-          <strong>Every server passed every run.</strong> They differ in time,
-          turns, and cost.
-        </li>
-        <li>
-          <strong
-            >mcp-browser-dev-tools took the fewest turns and the least time with
-            every model.</strong
-          >
-          Averaged over the models, 5.2 turns and 16.9 s per task, against 7.6
-          turns and 23.4 s with Playwright MCP and 7.6 turns and 22.0 s with
-          Chrome DevTools MCP. The gap is widest for the slowest model: Gemini 4
-          Neon took 34.9 s against 52.7 s and 45.1 s. It is narrowest for Opus
-          5.5: 13.5 s against 14.2 s and 16.7 s.
-        </li>
-        <li>
-          <strong>The lead comes from multi-step flows.</strong>
-          <code>research</code> took 4.0 turns and 15.0 s, against 9.3 turns and
-          33.8 s with Playwright MCP and 9.2 turns and 27.2 s with Chrome
-          DevTools MCP: agents opened the five articles together with
-          <code>run_tabs</code> in 17 of 18 runs. <code>signup</code> took 3.8
-          turns against 6.5 and 7.7, <code>payment-retry</code> 6.7 against 9.2
-          and 9.0, and <code>settings-login</code> 5.8 against 10.7 and 9.2.
-          Agents batched with <code>run_steps</code> in 55 of 108 runs without
-          being asked to.
-        </li>
-        <li>
-          <strong>On the shortest tasks the three are level.</strong>
-          <code>board-archive</code> took 6.3 turns and 17.2 s here, against 5.8
-          turns and 18.4 s and 5.7 turns and 17.1 s;
-          <code>compact-layout</code> 4.3 turns and 14.3 s against 4.3 and 15.4
-          s and 4.8 and 16.5 s. They take four or five calls whatever the
-          server, which leaves little to batch.
-        </li>
-        <li>
-          <strong
-            >It is the cheapest on average and with four of the six
-            models.</strong
-          >
-          Averaged over the models a task cost $0.040 here, $0.048 with
-          Playwright MCP, and $0.051 with Chrome DevTools MCP. Gemini 4 Neon
-          cost 27% less here ($0.098 against $0.135); the GPT models about the
-          same as with Playwright MCP (GPT-6.2 Sol $0.037 against $0.039,
-          GPT-6.1 Terra $0.015 against $0.016). Playwright MCP cost a little
-          less with Opus 5.5 ($0.058 against $0.061) and Haiku 5.5 ($0.0022
-          against $0.0023).
-        </li>
-        <li>
-          <strong
-            >Sonnet 5.5's lead in this run comes from two long runs.</strong
-          >
-          With Playwright MCP, Sonnet took 8.7 turns and $0.036 per task,
-          against 6.7 to 7.2 turns and $0.028 in earlier runs of the same
-          benchmark, because two of its <code>settings-login</code> runs took 20
-          and 29 turns: its clicks on the settings form had no effect, and it
-          ended up setting the values with JavaScript. In the same hour, this
-          server reported in two Opus 5.5 runs that Chrome had delivered no
-          input after the login redirect. That Chrome behavior could explain
-          both, but it is only a guess: Playwright MCP does not check whether
-          input arrives, so its records cannot show why the clicks did nothing.
-        </li>
-        <li>
-          <strong>Starting on the open page took one call.</strong> In every run
-          the agent attached with the tab's URL without listing the tabs, and
-          the reply held the page's snapshot, so its next call could act. With
-          Playwright MCP the first call was a snapshot in 105 of 108 runs; with
-          Chrome DevTools MCP, agents listed the pages first in 75 of 108 runs
-          and then took a snapshot.
-        </li>
-        <li>
-          <strong>Agents rarely wrote Playwright code.</strong> They filled
-          forms in one call with Playwright MCP's
-          <code>browser_fill_form</code> and Chrome DevTools MCP's
-          <code>fill_form</code> in 36 of 108 runs each, but used Playwright
-          MCP's <code>browser_run_code_unsafe</code> in only 4.
-        </li>
-      </ol>
-
-      <h2 id="by-model">By model</h2>
+      <h1>mcp-browser-dev-tools</h1>
       <p>
-        Each model ran each scenario 3 times with each server, in the
-        CLI built for it: Claude models in Claude Code, GPT models in the Codex
-        CLI, and Gemini 4 Neon in the Antigravity CLI. Compare servers within a
-        model: turns are counted differently by each CLI (see
-        <a href="#method">Method</a>).
+        An MCP server for browser use. An AI agent sends a whole sequence of
+        clicks, typing, waits, and checks in one tool call and gets every result
+        back together, in your Chrome, Edge, or Firefox.
       </p>
-      <ul class="legend"><li><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</li><li><span class="dot s1" aria-hidden="true"></span>Playwright MCP</li><li><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</li></ul> <figure class="chart">
-<figcaption>Wall time per task <span class="unit">(seconds)</span></figcaption>
-<svg viewBox="0 0 880 288" role="img" aria-label="Wall time per task. Opus 5.5: mcp-browser-dev-tools 13.5, Playwright MCP 14.2, Chrome DevTools MCP 16.7. Sonnet 5.5: mcp-browser-dev-tools 10.2, Playwright MCP 18.5, Chrome DevTools MCP 13.3. Haiku 5.5: mcp-browser-dev-tools 8.8, Playwright MCP 12.0, Chrome DevTools MCP 10.5. GPT-6.2 Sol: mcp-browser-dev-tools 17.8, Playwright MCP 20.5, Chrome DevTools MCP 22.2. GPT-6.1 Terra: mcp-browser-dev-tools 16.1, Playwright MCP 22.8, Chrome DevTools MCP 23.8. Gemini 4 Neon: mcp-browser-dev-tools 34.9, Playwright MCP 52.7, Chrome DevTools MCP 45.1">
-<line class="grid" x1="48" x2="864" y1="244" y2="244" />
-<text class="tick" x="40" y="248" text-anchor="end">0</text>
-<line class="grid" x1="48" x2="864" y1="189" y2="189" />
-<text class="tick" x="40" y="193" text-anchor="end">15</text>
-<line class="grid" x1="48" x2="864" y1="134" y2="134" />
-<text class="tick" x="40" y="138" text-anchor="end">30</text>
-<line class="grid" x1="48" x2="864" y1="79" y2="79" />
-<text class="tick" x="40" y="83" text-anchor="end">45</text>
-<line class="grid" x1="48" x2="864" y1="24" y2="24" />
-<text class="tick" x="40" y="28" text-anchor="end">60</text>
-<rect class="bar s0" x="65.0" y="194.4" width="31.4" height="49.6" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 13.5</title></rect>
-<text class="value" x="80.6" y="189.4" text-anchor="middle">13.5</text>
-<rect class="bar s1" x="100.3" y="191.9" width="31.4" height="52.1" rx="3"><title>Opus 5.5, Playwright MCP: 14.2</title></rect>
-<text class="value" x="116.0" y="186.9" text-anchor="middle">14.2</text>
-<rect class="bar s2" x="135.7" y="182.6" width="31.4" height="61.4" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 16.7</title></rect>
-<text class="value" x="151.4" y="177.6" text-anchor="middle">16.7</text>
-<text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
-<rect class="bar s0" x="201.0" y="206.5" width="31.4" height="37.5" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 10.2</title></rect>
-<text class="value" x="216.6" y="201.5" text-anchor="middle">10.2</text>
-<rect class="bar s1" x="236.3" y="176.3" width="31.4" height="67.7" rx="3"><title>Sonnet 5.5, Playwright MCP: 18.5</title></rect>
-<text class="value" x="252.0" y="171.3" text-anchor="middle">18.5</text>
-<rect class="bar s2" x="271.7" y="195.2" width="31.4" height="48.8" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 13.3</title></rect>
-<text class="value" x="287.4" y="190.2" text-anchor="middle">13.3</text>
-<text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
-<rect class="bar s0" x="337.0" y="211.8" width="31.4" height="32.2" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 8.8</title></rect>
-<text class="value" x="352.6" y="206.8" text-anchor="middle">8.8</text>
-<rect class="bar s1" x="372.3" y="199.8" width="31.4" height="44.2" rx="3"><title>Haiku 5.5, Playwright MCP: 12.0</title></rect>
-<text class="value" x="388.0" y="194.8" text-anchor="middle">12.0</text>
-<rect class="bar s2" x="407.7" y="205.3" width="31.4" height="38.7" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 10.5</title></rect>
-<text class="value" x="423.4" y="200.3" text-anchor="middle">10.5</text>
-<text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
-<rect class="bar s0" x="473.0" y="178.9" width="31.4" height="65.1" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 17.8</title></rect>
-<text class="value" x="488.6" y="173.9" text-anchor="middle">17.8</text>
-<rect class="bar s1" x="508.3" y="169.0" width="31.4" height="75.0" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 20.5</title></rect>
-<text class="value" x="524.0" y="164.0" text-anchor="middle">20.5</text>
-<rect class="bar s2" x="543.7" y="162.4" width="31.4" height="81.6" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 22.2</title></rect>
-<text class="value" x="559.4" y="157.4" text-anchor="middle">22.2</text>
-<text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
-<rect class="bar s0" x="609.0" y="185.1" width="31.4" height="58.9" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 16.1</title></rect>
-<text class="value" x="624.6" y="180.1" text-anchor="middle">16.1</text>
-<rect class="bar s1" x="644.3" y="160.4" width="31.4" height="83.6" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 22.8</title></rect>
-<text class="value" x="660.0" y="155.4" text-anchor="middle">22.8</text>
-<rect class="bar s2" x="679.7" y="156.6" width="31.4" height="87.4" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 23.8</title></rect>
-<text class="value" x="695.4" y="151.6" text-anchor="middle">23.8</text>
-<text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
-<rect class="bar s0" x="745.0" y="116.0" width="31.4" height="128.0" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 34.9</title></rect>
-<text class="value" x="760.6" y="111.0" text-anchor="middle">34.9</text>
-<rect class="bar s1" x="780.3" y="50.7" width="31.4" height="193.3" rx="3"><title>Gemini 4 Neon, Playwright MCP: 52.7</title></rect>
-<text class="value" x="796.0" y="45.7" text-anchor="middle">52.7</text>
-<rect class="bar s2" x="815.7" y="78.5" width="31.4" height="165.5" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 45.1</title></rect>
-<text class="value" x="831.4" y="73.5" text-anchor="middle">45.1</text>
-<text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
-</svg>
-</figure> <figure class="chart">
-<figcaption>Model turns per task</figcaption>
-<svg viewBox="0 0 880 288" role="img" aria-label="Model turns per task. Opus 5.5: mcp-browser-dev-tools 5.3, Playwright MCP 6.3, Chrome DevTools MCP 6.0. Sonnet 5.5: mcp-browser-dev-tools 4.8, Playwright MCP 8.7, Chrome DevTools MCP 6.7. Haiku 5.5: mcp-browser-dev-tools 7.8, Playwright MCP 8.2, Chrome DevTools MCP 9.2. GPT-6.2 Sol: mcp-browser-dev-tools 4.2, Playwright MCP 7.3, Chrome DevTools MCP 8.2. GPT-6.1 Terra: mcp-browser-dev-tools 4.2, Playwright MCP 7.2, Chrome DevTools MCP 8.5. Gemini 4 Neon: mcp-browser-dev-tools 4.7, Playwright MCP 8.2, Chrome DevTools MCP 7.0">
-<line class="grid" x1="48" x2="864" y1="244" y2="244" />
-<text class="tick" x="40" y="248" text-anchor="end">0</text>
-<line class="grid" x1="48" x2="864" y1="189" y2="189" />
-<text class="tick" x="40" y="193" text-anchor="end">2.5</text>
-<line class="grid" x1="48" x2="864" y1="134" y2="134" />
-<text class="tick" x="40" y="138" text-anchor="end">5</text>
-<line class="grid" x1="48" x2="864" y1="79" y2="79" />
-<text class="tick" x="40" y="83" text-anchor="end">7.5</text>
-<line class="grid" x1="48" x2="864" y1="24" y2="24" />
-<text class="tick" x="40" y="28" text-anchor="end">10</text>
-<rect class="bar s0" x="65.0" y="126.7" width="31.4" height="117.3" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 5.3</title></rect>
-<text class="value" x="80.6" y="121.7" text-anchor="middle">5.3</text>
-<rect class="bar s1" x="100.3" y="104.7" width="31.4" height="139.3" rx="3"><title>Opus 5.5, Playwright MCP: 6.3</title></rect>
-<text class="value" x="116.0" y="99.7" text-anchor="middle">6.3</text>
-<rect class="bar s2" x="135.7" y="112.0" width="31.4" height="132.0" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 6.0</title></rect>
-<text class="value" x="151.4" y="107.0" text-anchor="middle">6.0</text>
-<text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
-<rect class="bar s0" x="201.0" y="137.7" width="31.4" height="106.3" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 4.8</title></rect>
-<text class="value" x="216.6" y="132.7" text-anchor="middle">4.8</text>
-<rect class="bar s1" x="236.3" y="53.3" width="31.4" height="190.7" rx="3"><title>Sonnet 5.5, Playwright MCP: 8.7</title></rect>
-<text class="value" x="252.0" y="48.3" text-anchor="middle">8.7</text>
-<rect class="bar s2" x="271.7" y="97.3" width="31.4" height="146.7" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 6.7</title></rect>
-<text class="value" x="287.4" y="92.3" text-anchor="middle">6.7</text>
-<text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
-<rect class="bar s0" x="337.0" y="71.7" width="31.4" height="172.3" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 7.8</title></rect>
-<text class="value" x="352.6" y="66.7" text-anchor="middle">7.8</text>
-<rect class="bar s1" x="372.3" y="64.3" width="31.4" height="179.7" rx="3"><title>Haiku 5.5, Playwright MCP: 8.2</title></rect>
-<text class="value" x="388.0" y="59.3" text-anchor="middle">8.2</text>
-<rect class="bar s2" x="407.7" y="42.3" width="31.4" height="201.7" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 9.2</title></rect>
-<text class="value" x="423.4" y="37.3" text-anchor="middle">9.2</text>
-<text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
-<rect class="bar s0" x="473.0" y="152.3" width="31.4" height="91.7" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 4.2</title></rect>
-<text class="value" x="488.6" y="147.3" text-anchor="middle">4.2</text>
-<rect class="bar s1" x="508.3" y="82.7" width="31.4" height="161.3" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 7.3</title></rect>
-<text class="value" x="524.0" y="77.7" text-anchor="middle">7.3</text>
-<rect class="bar s2" x="543.7" y="64.3" width="31.4" height="179.7" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 8.2</title></rect>
-<text class="value" x="559.4" y="59.3" text-anchor="middle">8.2</text>
-<text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
-<rect class="bar s0" x="609.0" y="152.3" width="31.4" height="91.7" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 4.2</title></rect>
-<text class="value" x="624.6" y="147.3" text-anchor="middle">4.2</text>
-<rect class="bar s1" x="644.3" y="86.3" width="31.4" height="157.7" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 7.2</title></rect>
-<text class="value" x="660.0" y="81.3" text-anchor="middle">7.2</text>
-<rect class="bar s2" x="679.7" y="57.0" width="31.4" height="187.0" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 8.5</title></rect>
-<text class="value" x="695.4" y="52.0" text-anchor="middle">8.5</text>
-<text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
-<rect class="bar s0" x="745.0" y="141.3" width="31.4" height="102.7" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 4.7</title></rect>
-<text class="value" x="760.6" y="136.3" text-anchor="middle">4.7</text>
-<rect class="bar s1" x="780.3" y="64.3" width="31.4" height="179.7" rx="3"><title>Gemini 4 Neon, Playwright MCP: 8.2</title></rect>
-<text class="value" x="796.0" y="59.3" text-anchor="middle">8.2</text>
-<rect class="bar s2" x="815.7" y="90.0" width="31.4" height="154.0" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 7.0</title></rect>
-<text class="value" x="831.4" y="85.0" text-anchor="middle">7.0</text>
-<text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
-</svg>
-</figure> <figure class="chart">
-<figcaption>Cost per task <span class="unit">(US cents)</span></figcaption>
-<svg viewBox="0 0 880 288" role="img" aria-label="Cost per task. Opus 5.5: mcp-browser-dev-tools 6.1, Playwright MCP 5.8, Chrome DevTools MCP 6.9. Sonnet 5.5: mcp-browser-dev-tools 2.7, Playwright MCP 3.6, Chrome DevTools MCP 3.2. Haiku 5.5: mcp-browser-dev-tools 0.23, Playwright MCP 0.22, Chrome DevTools MCP 0.29. GPT-6.2 Sol: mcp-browser-dev-tools 3.7, Playwright MCP 3.9, Chrome DevTools MCP 5.0. GPT-6.1 Terra: mcp-browser-dev-tools 1.5, Playwright MCP 1.6, Chrome DevTools MCP 2.1. Gemini 4 Neon: mcp-browser-dev-tools 9.8, Playwright MCP 13.5, Chrome DevTools MCP 13.3">
-<line class="grid" x1="48" x2="864" y1="244" y2="244" />
-<text class="tick" x="40" y="248" text-anchor="end">0</text>
-<line class="grid" x1="48" x2="864" y1="189" y2="189" />
-<text class="tick" x="40" y="193" text-anchor="end">4</text>
-<line class="grid" x1="48" x2="864" y1="134" y2="134" />
-<text class="tick" x="40" y="138" text-anchor="end">8</text>
-<line class="grid" x1="48" x2="864" y1="79" y2="79" />
-<text class="tick" x="40" y="83" text-anchor="end">12</text>
-<line class="grid" x1="48" x2="864" y1="24" y2="24" />
-<text class="tick" x="40" y="28" text-anchor="end">16</text>
-<rect class="bar s0" x="65.0" y="160.1" width="31.4" height="83.9" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 6.1</title></rect>
-<text class="value" x="80.6" y="155.1" text-anchor="middle">6.1</text>
-<rect class="bar s1" x="100.3" y="164.2" width="31.4" height="79.8" rx="3"><title>Opus 5.5, Playwright MCP: 5.8</title></rect>
-<text class="value" x="116.0" y="159.2" text-anchor="middle">5.8</text>
-<rect class="bar s2" x="135.7" y="148.6" width="31.4" height="95.4" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 6.9</title></rect>
-<text class="value" x="151.4" y="143.6" text-anchor="middle">6.9</text>
-<text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
-<rect class="bar s0" x="201.0" y="207.3" width="31.4" height="36.7" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 2.7</title></rect>
-<text class="value" x="216.6" y="202.3" text-anchor="middle">2.7</text>
-<rect class="bar s1" x="236.3" y="193.9" width="31.4" height="50.1" rx="3"><title>Sonnet 5.5, Playwright MCP: 3.6</title></rect>
-<text class="value" x="252.0" y="188.9" text-anchor="middle">3.6</text>
-<rect class="bar s2" x="271.7" y="199.8" width="31.4" height="44.2" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 3.2</title></rect>
-<text class="value" x="287.4" y="194.8" text-anchor="middle">3.2</text>
-<text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
-<rect class="bar s0" x="337.0" y="240.9" width="31.4" height="3.1" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 0.23</title></rect>
-<text class="value" x="352.6" y="235.9" text-anchor="middle">0.23</text>
-<rect class="bar s1" x="372.3" y="241.0" width="31.4" height="3.0" rx="3"><title>Haiku 5.5, Playwright MCP: 0.22</title></rect>
-<text class="value" x="388.0" y="236.0" text-anchor="middle">0.22</text>
-<rect class="bar s2" x="407.7" y="240.0" width="31.4" height="4.0" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 0.29</title></rect>
-<text class="value" x="423.4" y="235.0" text-anchor="middle">0.29</text>
-<text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
-<rect class="bar s0" x="473.0" y="192.5" width="31.4" height="51.5" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 3.7</title></rect>
-<text class="value" x="488.6" y="187.5" text-anchor="middle">3.7</text>
-<rect class="bar s1" x="508.3" y="190.2" width="31.4" height="53.8" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 3.9</title></rect>
-<text class="value" x="524.0" y="185.2" text-anchor="middle">3.9</text>
-<rect class="bar s2" x="543.7" y="175.8" width="31.4" height="68.2" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 5.0</title></rect>
-<text class="value" x="559.4" y="170.8" text-anchor="middle">5.0</text>
-<text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
-<rect class="bar s0" x="609.0" y="222.7" width="31.4" height="21.3" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 1.5</title></rect>
-<text class="value" x="624.6" y="217.7" text-anchor="middle">1.5</text>
-<rect class="bar s1" x="644.3" y="222.2" width="31.4" height="21.8" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 1.6</title></rect>
-<text class="value" x="660.0" y="217.2" text-anchor="middle">1.6</text>
-<rect class="bar s2" x="679.7" y="215.5" width="31.4" height="28.5" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 2.1</title></rect>
-<text class="value" x="695.4" y="210.5" text-anchor="middle">2.1</text>
-<text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
-<rect class="bar s0" x="745.0" y="109.1" width="31.4" height="134.9" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 9.8</title></rect>
-<text class="value" x="760.6" y="104.1" text-anchor="middle">9.8</text>
-<rect class="bar s1" x="780.3" y="58.2" width="31.4" height="185.8" rx="3"><title>Gemini 4 Neon, Playwright MCP: 13.5</title></rect>
-<text class="value" x="796.0" y="53.2" text-anchor="middle">13.5</text>
-<rect class="bar s2" x="815.7" y="60.7" width="31.4" height="183.3" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 13.3</title></rect>
-<text class="value" x="831.4" y="55.7" text-anchor="middle">13.3</text>
-<text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
-</svg>
-</figure>
-      <div class="table-wrap"><table class="data">
-<thead><tr><th scope="col">Model</th><th scope="col">Server</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Wall time</th><th scope="col" class="num">Turns</th><th scope="col" class="num">Tool calls</th><th scope="col" class="num">Tool output</th><th scope="col" class="num">Input tokens</th><th scope="col" class="num">Cost</th></tr></thead>
-<tbody>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Opus 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">13.5 s</td><td class="num best">5.3</td><td class="num best">4.3</td><td class="num best">3.6k</td><td class="num">60k</td><td class="num">$0.061</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">14.2 s</td><td class="num">6.3</td><td class="num">5.3</td><td class="num">4.1k</td><td class="num best">52k</td><td class="num best">$0.058</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">16.7 s</td><td class="num">6.0</td><td class="num">5.0</td><td class="num">4.0k</td><td class="num">90k</td><td class="num">$0.069</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Sonnet 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">10.2 s</td><td class="num best">4.8</td><td class="num best">3.8</td><td class="num">3.6k</td><td class="num best">49k</td><td class="num best">$0.027</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">18.5 s</td><td class="num">8.7</td><td class="num">7.7</td><td class="num">5.3k</td><td class="num">73k</td><td class="num">$0.036</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">13.3 s</td><td class="num">6.7</td><td class="num">5.7</td><td class="num best">3.1k</td><td class="num">83k</td><td class="num">$0.032</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Haiku 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">8.8 s</td><td class="num best">7.8</td><td class="num best">6.8</td><td class="num">4.5k</td><td class="num">65k</td><td class="num">$0.0023</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">12.0 s</td><td class="num">8.2</td><td class="num">7.2</td><td class="num">4.6k</td><td class="num best">63k</td><td class="num best">$0.0022</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">10.5 s</td><td class="num">9.2</td><td class="num">8.2</td><td class="num best">3.9k</td><td class="num">121k</td><td class="num">$0.0029</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">GPT-6.2 Sol<span class="via">Codex CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">17.8 s</td><td class="num best">4.2</td><td class="num best">3.2</td><td class="num best">4.0k</td><td class="num best">84k</td><td class="num best">$0.037*</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">20.5 s</td><td class="num">7.3</td><td class="num">6.3</td><td class="num">4.4k</td><td class="num">100k</td><td class="num">$0.039*</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">22.2 s</td><td class="num">8.2</td><td class="num">7.2</td><td class="num">4.5k</td><td class="num">129k</td><td class="num">$0.050*</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">GPT-6.1 Terra<span class="via">Codex CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">16.1 s</td><td class="num best">4.2</td><td class="num best">3.2</td><td class="num best">3.5k</td><td class="num best">83k</td><td class="num best">$0.015*</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">22.8 s</td><td class="num">7.2</td><td class="num">6.2</td><td class="num">4.3k</td><td class="num">117k</td><td class="num">$0.016*</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">23.8 s</td><td class="num">8.5</td><td class="num">7.5</td><td class="num">4.8k</td><td class="num">145k</td><td class="num">$0.021*</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Gemini 4 Neon<span class="via">Antigravity CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">34.9 s</td><td class="num best">4.7</td><td class="num best">3.5</td><td class="num best">3.7k</td><td class="num best">80k</td><td class="num best">$0.098*</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">52.7 s</td><td class="num">8.2</td><td class="num">7.8</td><td class="num">5.2k</td><td class="num">149k</td><td class="num">$0.135*</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">45.1 s</td><td class="num">7.0</td><td class="num">7.3</td><td class="num">4.7k</td><td class="num">146k</td><td class="num">$0.133*</td></tr>
-</tbody>
-</table></div>
-      <p class="note">
-        Bold marks the lowest value among the servers for that model. Tool
-        output is the text the server's tool results added to the context. Input
-        tokens count cached input too. * Estimated from list prices, because the
-        Codex CLI under a ChatGPT login and the Antigravity CLI report tokens
-        but no cost.
+      <p class="links">
+        <a href="https://github.com/Hinaser/mcp-browser-dev-tools">GitHub</a> ·
+        <a href="https://www.npmjs.com/package/mcp-browser-dev-tools">npm</a> ·
+        <code>npx -y mcp-browser-dev-tools@latest serve</code>
       </p>
 
-      <h2 id="by-scenario">By scenario</h2>
-      <p>
-        Median wall time and model turns per run; a pass count appears when not
-        every run passed.
-      </p>
-      <section class="scenario" id="scenario-signup">
-<h3>Sign up behind a late cookie banner <code>signup</code></h3>
-<p>A consent banner covers the form 500 ms after load. The agent has to dismiss it, fill a name, an email, and a plan select, tick the terms checkbox, submit, wait for the account to be created (800 ms), and read the confirmation code.</p>
-<div class="table-wrap"><table class="data compact">
-<thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
-<tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num">10.0 s · 3</td><td class="num best">9.6 s · 6</td><td class="num">13.4 s · 6</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">7.9 s · 3</td><td class="num">9.2 s · 6</td><td class="num">9.3 s · 7</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num best">7.9 s · 8</td><td class="num">8.6 s · 8</td><td class="num">10.9 s · 10</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">14.0 s · 3</td><td class="num">19.4 s · 6</td><td class="num">22.6 s · 7</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.0 s · 3</td><td class="num">19.9 s · 6</td><td class="num">24.4 s · 9</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">24.1 s · 3</td><td class="num">43.8 s · 7</td><td class="num">37.6 s · 7</td></tr>
-</tbody>
-</table></div>
-</section>
-<section class="scenario" id="scenario-payment-retry">
-<h3>Retry a failing payment until it succeeds <code>payment-retry</code></h3>
-<p>Each payment attempt takes 1.2 s and the first two are declined. The agent has to pay, notice the failure, retry without paying twice at once, and read the receipt number from the third attempt.</p>
-<div class="table-wrap"><table class="data compact">
-<thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
-<tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">14.1 s · 6</td><td class="num">17.0 s · 8</td><td class="num">17.6 s · 8</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num">15.7 s · 7</td><td class="num">29.1 s · 11</td><td class="num best">15.4 s · 8</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num">11.7 s · 11</td><td class="num">18.2 s · 11</td><td class="num best">11.5 s · 11</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num">23.4 s · 5</td><td class="num best">22.8 s · 8</td><td class="num">25.0 s · 9</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">18.1 s · 5</td><td class="num">25.0 s · 8</td><td class="num">28.5 s · 9</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">50.2 s · 6</td><td class="num">56.9 s · 9</td><td class="num">57.0 s · 9</td></tr>
-</tbody>
-</table></div>
-</section>
-<section class="scenario" id="scenario-settings-login">
-<h3>Change settings behind a login redirect <code>settings-login</code></h3>
-<p>The settings page redirects to a login form. The agent has to sign in, come back to settings, change two checkboxes and a language select, save (600 ms), and report the revision shown after saving; the save toast disappears after 2.5 s.</p>
-<div class="table-wrap"><table class="data compact">
-<thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
-<tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num">22.0 s · 8</td><td class="num best">12.3 s · 8</td><td class="num">20.4 s · 8</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">10.6 s · 4</td><td class="num">35.9 s · 20</td><td class="num">14.1 s · 10</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num best">9.1 s · 8</td><td class="num">11.8 s · 11</td><td class="num">10.1 s · 10</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">20.1 s · 5</td><td class="num">23.0 s · 8</td><td class="num">24.3 s · 9</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">19.2 s · 5</td><td class="num">25.1 s · 8</td><td class="num">27.1 s · 9</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">35.5 s · 5</td><td class="num">50.7 s · 9</td><td class="num">57.2 s · 9</td></tr>
-</tbody>
-</table></div>
-</section>
-<section class="scenario" id="scenario-research">
-<h3>Read five slow pages from a results list <code>research</code></h3>
-<p>A results page lists five articles; each takes 1.5 s to load and states a random release codename near its end. The agent has to open every article and report the five codenames in the listed order.</p>
-<div class="table-wrap"><table class="data compact">
-<thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
-<tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">12.9 s · 4</td><td class="num">23.1 s · 5</td><td class="num">22.2 s · 5</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">9.0 s · 4</td><td class="num">19.6 s · 5</td><td class="num">23.9 s · 6</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num best">7.1 s · 4</td><td class="num">20.6 s · 9</td><td class="num">16.1 s · 13</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">17.6 s · 4</td><td class="num">24.1 s · 12</td><td class="num">26.0 s · 13</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.8 s · 4</td><td class="num">30.6 s · 12</td><td class="num">27.8 s · 13</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">27.8 s · 4</td><td class="num">85.1 s · 13</td><td class="num">47.0 s · 5</td></tr>
-</tbody>
-</table></div>
-</section>
-<section class="scenario" id="scenario-board-archive">
-<h3>Archive one task among rows with the same buttons <code>board-archive</code></h3>
-<p>A board loads six tasks after 700 ms; every row has the same Edit and Archive buttons. Archive opens a confirmation dialog 200 ms later, appended after the table, whose confirm button is also named Archive; confirming takes 800 ms and redraws the list. The agent has to archive only &quot;Quarterly report&quot;, whose row differs per run, and report the codes of the remaining tasks that are in review.</p>
-<div class="table-wrap"><table class="data compact">
-<thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
-<tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">9.9 s · 6</td><td class="num">10.6 s · 6</td><td class="num">12.5 s · 5</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">9.3 s · 7</td><td class="num">9.5 s · 6</td><td class="num">9.7 s · 5</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num">8.2 s · 9</td><td class="num best">7.0 s · 6</td><td class="num">7.9 s · 6</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">17.8 s · 5</td><td class="num">18.5 s · 6</td><td class="num">17.8 s · 6</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.6 s · 5</td><td class="num">19.1 s · 5</td><td class="num">17.9 s · 6</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num">42.3 s · 6</td><td class="num">46.0 s · 6</td><td class="num best">36.9 s · 6</td></tr>
-</tbody>
-</table></div>
-</section>
-<section class="scenario" id="scenario-compact-layout">
-<h3>Measure a layout after switching its view <code>compact-layout</code></h3>
-<p>Four plan cards load after 500 ms. A Compact view button changes each card's width and title size over a 400 ms transition; the values differ per card and per run. The agent has to switch the view and report each card's final width and title font size.</p>
-<div class="table-wrap"><table class="data compact">
-<thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
-<tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">12.2 s · 5</td><td class="num">12.8 s · 5</td><td class="num">14.4 s · 4</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num">8.8 s · 4</td><td class="num">7.5 s · 4</td><td class="num best">7.4 s · 4</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num">8.8 s · 7</td><td class="num best">6.1 s · 4</td><td class="num">6.8 s · 5</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">13.7 s · 3</td><td class="num">15.0 s · 4</td><td class="num">17.7 s · 5</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">12.7 s · 3</td><td class="num">17.2 s · 4</td><td class="num">17.3 s · 5</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">29.5 s · 4</td><td class="num">33.8 s · 5</td><td class="num">35.2 s · 6</td></tr>
-</tbody>
-</table></div>
-</section>
-
-      <h2 id="features">What each one offers</h2>
-      <p>
-        Claude in Chrome is compared on features only. It acts through an
-        extension in your own signed-in browser, in a visible window, so it
-        cannot run in a throwaway headless browser like the others, and it
-        serves only Claude. Its column comes from Anthropic's documentation and
-        the tools it exposes to Claude Code.
-      </p>
-      <div class="table-wrap">
-        <table class="features">
-          <thead>
-            <tr>
-              <th scope="col"></th>
-              <th scope="col">
-                <span class="dot s0" aria-hidden="true"></span
-                >mcp-browser-dev-tools
-              </th>
-              <th scope="col">
-                <span class="dot s1" aria-hidden="true"></span>Playwright MCP
-              </th>
-              <th scope="col">
-                <span class="dot s2" aria-hidden="true"></span>Chrome DevTools
-                MCP
-              </th>
-              <th scope="col">Claude in Chrome</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">Agents</th>
-              <td>Any MCP client</td>
-              <td>Any MCP client</td>
-              <td>Any MCP client</td>
-              <td>Claude only</td>
-            </tr>
-            <tr>
-              <th scope="row">Browsers</th>
-              <td>Chrome, Edge, Firefox</td>
-              <td>Chrome, Edge, Firefox, WebKit</td>
-              <td>Chrome</td>
-              <td>Chrome, Edge, and other Chromium browsers</td>
-            </tr>
-            <tr>
-              <th scope="row">Your own browser, with its sign-ins</th>
-              <td><span class="yes">Yes</span>, by its debugging port</td>
-              <td>
-                <span class="yes">Yes</span>, with its browser extension or a
-                CDP endpoint
-              </td>
-              <td><span class="yes">Yes</span>, by its debugging port</td>
-              <td><span class="yes">Always</span>; it runs in your Chrome</td>
-            </tr>
-            <tr>
-              <th scope="row">Headless, for CI and scripts</th>
-              <td><span class="yes">Yes</span></td>
-              <td><span class="yes">Yes</span></td>
-              <td><span class="yes">Yes</span></td>
-              <td><span class="no">No</span></td>
-            </tr>
-            <tr>
-              <th scope="row">Several actions in one call</th>
-              <td>
-                <span class="yes">Yes</span>: <code>run_steps</code> runs
-                actions, waits, checks, <code>if</code>, and
-                <code>repeat</code>, and replies once
-              </td>
-              <td>
-                Forms with <code>browser_fill_form</code>;
-                <code>browser_run_code_unsafe</code> runs arbitrary Playwright
-                code, which it calls RCE-equivalent
-              </td>
-              <td>Forms with <code>fill_form</code></td>
-              <td>
-                A <code>browser_batch</code> tool, which its documentation names
-                but does not describe
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">Several tabs at once</th>
-              <td>
-                <span class="yes">Yes</span>: <code>run_tabs</code> runs steps
-                in several tabs in parallel
-              </td>
-              <td>
-                No dedicated tool; code for
-                <code>browser_run_code_unsafe</code> can drive several pages
-              </td>
-              <td><span class="no">No</span>, one page per call</td>
-              <td class="muted">Not documented</td>
-            </tr>
-            <tr>
-              <th scope="row">What an action returns</th>
-              <td>
-                What changed once the page settled: controls added, removed, or
-                changed, new text such as a toast, the URL, console errors
-              </td>
-              <td>
-                The Playwright code it ran, the open tabs, and a link to a page
-                snapshot written to a file
-              </td>
-              <td>
-                A confirmation, or the page snapshot with
-                <code>includeSnapshot</code>
-              </td>
-              <td class="muted">Not compared</td>
-            </tr>
-            <tr>
-              <th scope="row">Waiting</th>
-              <td>
-                For any of several outcomes (text, element state, URL,
-                expression), also inside a batch
-              </td>
-              <td>For text to appear or disappear, or a fixed time</td>
-              <td>For text to appear</td>
-              <td class="muted">Not compared</td>
-            </tr>
-            <tr>
-              <th scope="row">Network</th>
-              <td>Requests, HAR export, blocking and mocking</td>
-              <td>Requests with headers and bodies</td>
-              <td>Requests; mocking as an opt-in tool group</td>
-              <td>Requests</td>
-            </tr>
-            <tr>
-              <th scope="row">Performance and recording</th>
-              <td>Web Vitals, traces, MP4 video, as an opt-in tool group</td>
-              <td>Traces and video, as the opt-in devtools capability</td>
-              <td>
-                Traces with insights, Lighthouse audits, heap snapshots,
-                screencasts
-              </td>
-              <td>GIF recording</td>
-            </tr>
-            <tr>
-              <th scope="row">JavaScript dialogs</th>
-              <td>Answered as they open; answers configurable</td>
-              <td>Answered with <code>browser_handle_dialog</code></td>
-              <td>Answered with <code>handle_dialog</code></td>
-              <td>A dialog stops the extension until you dismiss it</td>
-            </tr>
-            <tr>
-              <th scope="row">Tool definitions sent every turn</th>
-              <td>24 tools, 17,118 characters</td>
-              <td>25 tools, 21,199 characters</td>
-              <td>33 tools, 33,210 characters</td>
-              <td class="muted">Not measured</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-      <p class="note">
-        Versions: mcp-browser-dev-tools 0.5.3,
-        Playwright MCP 0.0.86, Chrome DevTools MCP
-        1.14.0, each with its default tool set. Claude
-        in Chrome as of 2026-11-28.
-      </p>
-
-      <h2 id="method">Method</h2>
-      <ul>
+      <h2>Pages</h2>
+      <!-- Newest first. Add a page as one more <li> at the top. -->
+      <ul class="pages">
         <li>
-          <strong>Tasks.</strong> Local fixture pages with the parts that trip
-          agents up: a cookie banner that covers the form late, a payment that
-          fails twice, a login redirect, five slow articles, rows with identical
-          buttons, a layout mid-transition. A run passes only if the fixture
-          server recorded the right outcome and the agent's reply has the code
-          the page showed.
+          <a href="codex-instructions.html"
+            >Codex shows the model your MCP server's instructions once per
+            tool</a
+          >
+          <p>
+            Why long MCP server instructions cost Codex users more, what Claude
+            Code does differently, and how to check your own server.
+          </p>
+          <p class="meta">Write-up · 2026-11-29</p>
         </li>
         <li>
-          <strong>Same conditions.</strong> One prompt for every server, naming
-          only the URL of an open tab. For each model the three servers ran at
-          the same time, each with its own throwaway headless Chrome
-          (Chrome/158.0.8127.37), on one Mac with nothing else running.
-        </li>
-        <li>
-          <strong>Isolated agents.</strong> Each agent sees only the server
-          under test: no user settings or instructions, no built-in shell, file,
-          web, or browser tools. The Antigravity CLI cannot hide its built-in
-          tools, so a hook denies every tool call except the server's. Agents:
-          Claude Code 2.1.332 (Claude Code), Antigravity CLI 1.5.19, Codex CLI codex-cli 0.172.0, at medium effort.
-        </li>
-        <li>
-          <strong>Turns.</strong> Claude Code reports model turns. For the Codex
-          CLI, turns are tool calls plus the final answer; for the Antigravity
-          CLI, the model's responses.
-        </li>
-        <li>
-          <strong>Playwright MCP's snapshot files.</strong> After an action,
-          Playwright MCP writes the page snapshot to a file and returns its
-          path. With no file tools, the agents here read the page with
-          <code>browser_snapshot</code> instead, one call either way.
-        </li>
-        <li>
-          <strong>Cost.</strong> What Claude Code reports; for GPT and Gemini
-          models, an estimate from the providers' standard list prices on the
-          day. All 324 runs together: $15.58.
+          <a href="comparison.html">Browser MCP servers, measured</a>
+          <p>
+            Six browser tasks, six models, and three MCP servers:
+            mcp-browser-dev-tools, Playwright MCP, and Chrome DevTools MCP.
+            Time, turns, and cost, with every run's record.
+          </p>
+          <p class="meta">Benchmark · runs of 2026-11-28</p>
         </li>
       </ul>
-      <p>
-        The runner, scenarios, and fixture pages are in
-        <a
-          href="https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/bench"
-          ><code>bench/</code></a
-        >; <code>node bench/run.mjs --server playwright-mcp</code> repeats a
-        run. Every run's record is in
-        <a href="data/comparison-0.5.3.jsonl"><code>comparison-0.5.3.jsonl</code></a> (build
-        d1cbf04).
-      </p>
-
-      <footer>
-        <p>
-          Measured by the maintainers of mcp-browser-dev-tools, who have an
-          interest in the outcome; the data and the runner are published so
-          anyone can check or repeat it.
-          <a href="https://github.com/Hinaser/mcp-browser-dev-tools"
-            >Source on GitHub</a
-          >
-          ·
-          <a
-            href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/PERFORMANCE.md"
-            >Performance notes</a
-          >
-          ·
-          <a href="codex-instructions.html"
-            >Why Codex read our instructions once per tool</a
-          >
-        </p>
-      </footer>
     </main>
   </body>
 </html>
