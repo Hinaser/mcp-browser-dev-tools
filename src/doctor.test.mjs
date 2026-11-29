@@ -1,0 +1,73 @@
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import test from "node:test";
+
+import { collectDoctorReport } from "./doctor.mjs";
+
+function listen(server) {
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+}
+
+function close(server) {
+  return new Promise((resolve) => server.close(resolve));
+}
+
+test("doctor --url reports a redirect without following it", async () => {
+  let followed = false;
+  const destination = createServer((request, response) => {
+    followed = true;
+    response.end("ok");
+  });
+  await listen(destination);
+  const redirecting = createServer((request, response) => {
+    response.writeHead(302, {
+      location: `http://127.0.0.1:${destination.address().port}/`,
+    });
+    response.end();
+  });
+  await listen(redirecting);
+
+  try {
+    // Port 9 (discard) is closed on test machines, so the browser check
+    // fails fast without touching a real browser.
+    const report = await collectDoctorReport({
+      env: {
+        MCP_BROWSER_FAMILY: "chromium",
+        CDP_BASE_URL: "http://127.0.0.1:9",
+      },
+      url: `http://127.0.0.1:${redirecting.address().port}/`,
+    });
+    assert.equal(report.targetUrl.reachable, true);
+    assert.equal(report.targetUrl.status, 302);
+    assert.equal(followed, false);
+  } finally {
+    await close(redirecting);
+    await close(destination);
+  }
+});
+
+test("doctor --url gives up on a site that never answers", async () => {
+  let requests = 0;
+  const silent = createServer(() => {
+    requests += 1;
+  });
+  await listen(silent);
+
+  try {
+    const startedAt = Date.now();
+    const report = await collectDoctorReport({
+      env: {
+        MCP_BROWSER_FAMILY: "chromium",
+        CDP_BASE_URL: "http://127.0.0.1:9",
+      },
+      url: `http://127.0.0.1:${silent.address().port}/`,
+      urlTimeoutMs: 200,
+    });
+    assert.equal(report.targetUrl.reachable, false);
+    assert.ok(Date.now() - startedAt < 3_000);
+    assert.equal(requests, 1);
+  } finally {
+    silent.closeAllConnections();
+    await close(silent);
+  }
+});

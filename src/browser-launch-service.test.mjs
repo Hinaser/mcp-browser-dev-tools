@@ -63,6 +63,45 @@ test("launchBrowser refuses a switch passed as the url before touching anything"
   assert.equal(touched, false);
 });
 
+test("launchBrowser refuses a file URL unless file URLs are allowed", async () => {
+  await assert.rejects(
+    launchBrowser({
+      config: loadConfig({}),
+      browserFamily: "chromium",
+      url: "file:///etc/passwd",
+      waitMs: 0,
+    }),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+});
+
+test("launchBrowser never sends the launch URL to the doctor check, retries included", async () => {
+  const doctorUrls = [];
+  let calls = 0;
+  const result = await launchBrowser(
+    {
+      config: loadConfig({}),
+      browserFamily: "chromium",
+      url: "https://example.com/one-time-link",
+      waitMs: 60_000,
+    },
+    {
+      execFileFn: async () => ({ stdout: "" }),
+      findBrowserExecutableFn: async () => "/usr/bin/chromium",
+      spawnProcess: () => ({ pid: 1, unref() {} }),
+      sleepFn: async () => {},
+      collectDoctorReportFn: async (options) => {
+        calls += 1;
+        doctorUrls.push(options.url);
+        return { browserStatus: { available: calls >= 3 } };
+      },
+    },
+  );
+  assert.equal(result.doctorReport.browserStatus.available, true);
+  assert.equal(calls, 3);
+  assert.deepEqual(doctorUrls, [undefined, undefined, undefined]);
+});
+
 test("launchBrowser launches a Chromium browser and returns a doctor report", async () => {
   let spawnOptions = null;
   let unrefCalled = false;
@@ -112,7 +151,7 @@ test("launchBrowser launches a Chromium browser and returns a doctor report", as
   assert.equal(unrefCalled, true);
   assert.equal(collectedDoctorEnv.MCP_BROWSER_FAMILY, "chromium");
   assert.equal(collectedDoctorEnv.CDP_BASE_URL, "http://127.0.0.1:9222");
-  assert.equal(collectedDoctorUrl, "https://example.com/app");
+  assert.equal(collectedDoctorUrl, undefined);
   assert.equal(result.browserFamily, "chromium");
   assert.equal(result.pid, 4321);
   assert.equal(result.endpoint, "http://127.0.0.1:9222");

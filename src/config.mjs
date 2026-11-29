@@ -14,6 +14,39 @@ export function isLoopbackHost(value) {
   return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(value);
 }
 
+// A file:// page shows any local file the browser can read, which would get
+// around upload_file's folder limit, so pages are not opened from file://
+// unless MCP_BROWSER_ALLOW_FILE_URLS=1, including inside view-source: and
+// Firefox's jar: (files in a local archive). Like
+// Playwright MCP's default, this keeps an agent from wandering off; it is
+// not a sandbox.
+const WRAPPING_PROTOCOLS = new Set(["view-source:", "jar:"]);
+
+export function assertPageUrlAllowed(url, config) {
+  if (config?.allowFileUrls || typeof url !== "string") {
+    return;
+  }
+  let current = url;
+  for (let depth = 0; depth < 4; depth += 1) {
+    let parsed;
+    try {
+      parsed = new URL(current);
+    } catch {
+      return;
+    }
+    if (WRAPPING_PROTOCOLS.has(parsed.protocol)) {
+      current = parsed.href.slice(parsed.protocol.length);
+      continue;
+    }
+    if (parsed.protocol === "file:") {
+      throw new Error(
+        "file:// URLs are not opened unless MCP_BROWSER_ALLOW_FILE_URLS=1",
+      );
+    }
+    return;
+  }
+}
+
 function allowsRemoteEndpoints(env = process.env) {
   return (
     isTruthyFlag(env.MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS) ||
@@ -126,6 +159,7 @@ export function loadConfig(env = process.env) {
     enableUnsafeLaunchArgs: isTruthyFlag(
       env.MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS,
     ),
+    allowFileUrls: isTruthyFlag(env.MCP_BROWSER_ALLOW_FILE_URLS),
     eventBufferSize: parsePositiveInteger(
       env.MCP_BROWSER_EVENT_BUFFER_SIZE,
       DEFAULT_EVENT_BUFFER_SIZE,

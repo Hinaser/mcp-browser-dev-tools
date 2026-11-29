@@ -9,7 +9,11 @@ import {
   InFlightRequests,
   summarizeNetworkRequests,
 } from "./session-events.mjs";
-import { DEFAULT_CDP_BASE_URL, isLoopbackHost } from "./config.mjs";
+import {
+  assertPageUrlAllowed,
+  DEFAULT_CDP_BASE_URL,
+  isLoopbackHost,
+} from "./config.mjs";
 import {
   answerDialog,
   createDialogAnswers,
@@ -2696,6 +2700,7 @@ export class CdpSessionManager {
   async createTab(url = "about:blank") {
     const targetUrl =
       typeof url === "string" && url.trim() ? url.trim() : "about:blank";
+    assertPageUrlAllowed(targetUrl, this.config);
     const result = await this.sendBrowserCommand("Target.createTarget", {
       url: targetUrl,
     });
@@ -2851,6 +2856,7 @@ export class CdpSessionManager {
   }
 
   async navigate(sessionId, url, options) {
+    assertPageUrlAllowed(url, this.config);
     return this.getSession(sessionId).navigate(url, options);
   }
 

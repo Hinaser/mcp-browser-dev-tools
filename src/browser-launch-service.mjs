@@ -17,7 +17,7 @@ import {
   buildBrowserLaunchArgs,
   findBrowserExecutable,
 } from "./browser-launcher.mjs";
-import { isLoopbackHost } from "./config.mjs";
+import { assertPageUrlAllowed, isLoopbackHost } from "./config.mjs";
 import { collectDoctorReport } from "./doctor.mjs";
 
 const FIREFOX_BIDI_SERVER_FILENAME = "WebDriverBiDiServer.json";
@@ -39,15 +39,6 @@ function sleep(ms) {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
   });
-}
-
-function isHttpLikeUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
 }
 
 function normalizeFirefoxDoctorHost(value) {
@@ -593,6 +584,7 @@ export async function launchBrowser(
   const family = resolveLaunchFamily(config.browserFamily, browserFamily);
   const targetUrl = normalizeStringValue(url) ?? "about:blank";
   assertLaunchUrl(targetUrl);
+  assertPageUrlAllowed(targetUrl, config);
   const resolvedPort =
     normalizeIntegerValue(port, "port", { minimum: 1 }) ??
     resolveDefaultPort(config, family);
@@ -720,10 +712,10 @@ export async function launchBrowser(
     doctorEnv.CDP_BASE_URL = result.endpoint;
   }
 
-  let report = await collectDoctorReportFn({
-    env: doctorEnv,
-    url: isHttpLikeUrl(targetUrl) ? targetUrl : null,
-  });
+  // The doctor report checks the browser's endpoint only. The browser loads
+  // the URL itself; requesting it from here too would hit the site again,
+  // outside the browser, once per retry.
+  let report = await collectDoctorReportFn({ env: doctorEnv });
 
   while (
     !report.browserStatus.available &&
@@ -737,10 +729,7 @@ export async function launchBrowser(
       });
     }
 
-    report = await collectDoctorReportFn({
-      env: doctorEnv,
-      url: isHttpLikeUrl(targetUrl) ? targetUrl : null,
-    });
+    report = await collectDoctorReportFn({ env: doctorEnv });
   }
 
   result.endpoint =
