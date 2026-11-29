@@ -105,6 +105,16 @@ export function resolveRelayOptions(
     }
   }
 
+  const targetHost = normalizeHost(
+    options["target-host"],
+    DEFAULT_RELAY_TARGET_HOST,
+  );
+  if (!isLoopbackHost(targetHost) && !allowsRemoteEndpoints(env)) {
+    throw new Error(
+      "--target-host must be loopback unless MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1",
+    );
+  }
+
   return {
     listenHost,
     listenPort: parseRelayPort(
@@ -112,10 +122,7 @@ export function resolveRelayOptions(
       DEFAULT_RELAY_LISTEN_PORT,
       "--listen-port",
     ),
-    targetHost: normalizeHost(
-      options["target-host"],
-      DEFAULT_RELAY_TARGET_HOST,
-    ),
+    targetHost,
     targetPort: parseRelayPort(
       options["target-port"],
       DEFAULT_RELAY_TARGET_PORT,

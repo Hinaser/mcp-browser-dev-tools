@@ -9,7 +9,7 @@ import {
   InFlightRequests,
   summarizeNetworkRequests,
 } from "./session-events.mjs";
-import { DEFAULT_CDP_BASE_URL } from "./config.mjs";
+import { DEFAULT_CDP_BASE_URL, isLoopbackHost } from "./config.mjs";
 import {
   answerDialog,
   createDialogAnswers,
@@ -479,6 +479,25 @@ function videoGapWarnings(state) {
   ];
 }
 
+// The endpoint check in config.mjs covers the address we discover on; the
+// browser answers with the websocket to use, so that address is checked too.
+export function assertDebuggerSocketUrl(websocketUrl, config) {
+  if (config?.allowRemoteEndpoints) {
+    return;
+  }
+  let hostname;
+  try {
+    hostname = new URL(websocketUrl).hostname;
+  } catch {
+    hostname = null;
+  }
+  if (!isLoopbackHost(hostname)) {
+    throw new Error(
+      "The browser's debugger websocket is not on this machine; set MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1 to allow it",
+    );
+  }
+}
+
 export class CdpSession {
   constructor(target, options = {}) {
     this.id = newSessionId();
@@ -527,6 +546,7 @@ export class CdpSession {
       );
     }
 
+    assertDebuggerSocketUrl(this.target.webSocketDebuggerUrl, this.config);
     this.websocket = new WebSocket(this.target.webSocketDebuggerUrl);
 
     await new Promise((resolve, reject) => {
@@ -2462,6 +2482,7 @@ export class CdpSessionManager {
     this.lastAttemptedBaseUrl = baseUrl;
     const url = new URL(pathname, `${baseUrl}/`);
     const response = await fetch(url, {
+      redirect: "error",
       signal: AbortSignal.timeout(this.fetchTimeoutMs),
     });
     return parseJson(response);
@@ -2535,6 +2556,7 @@ export class CdpSessionManager {
       throw new Error("Browser endpoint does not expose a debugger websocket");
     }
 
+    assertDebuggerSocketUrl(info.webSocketDebuggerUrl, this.config);
     const websocket = new WebSocket(info.webSocketDebuggerUrl);
 
     return new Promise((resolve, reject) => {

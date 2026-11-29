@@ -13,6 +13,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 
 import {
+  assertLaunchUrl,
   buildBrowserLaunchArgs,
   findBrowserExecutable,
 } from "./browser-launcher.mjs";
@@ -591,6 +592,7 @@ export async function launchBrowser(
 ) {
   const family = resolveLaunchFamily(config.browserFamily, browserFamily);
   const targetUrl = normalizeStringValue(url) ?? "about:blank";
+  assertLaunchUrl(targetUrl);
   const resolvedPort =
     normalizeIntegerValue(port, "port", { minimum: 1 }) ??
     resolveDefaultPort(config, family);

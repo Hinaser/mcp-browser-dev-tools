@@ -3,7 +3,13 @@ import { readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
-import { CdpSession, CdpSessionManager } from "./cdp-client.mjs";
+import { createServer } from "node:http";
+
+import {
+  assertDebuggerSocketUrl,
+  CdpSession,
+  CdpSessionManager,
+} from "./cdp-client.mjs";
 
 test("CdpSession getSummary reports the configured browser family", () => {
   const session = new CdpSession(
@@ -1824,5 +1830,48 @@ test("CdpSessionManager keeps the frames of the eight most recently ended record
     assert.equal((await manager.stopVideo(dirs[1].id)).frames.length, 1);
   } finally {
     await Promise.all(dirs.map(removeVideoDir));
+  }
+});
+
+test("assertDebuggerSocketUrl keeps the debugger socket on this machine", () => {
+  for (const url of [
+    "ws://127.0.0.1:9222/devtools/browser/abc",
+    "ws://localhost:9222/devtools/page/abc",
+    "ws://[::1]:9222/devtools/page/abc",
+  ]) {
+    assert.doesNotThrow(() => assertDebuggerSocketUrl(url, {}), url);
+  }
+  for (const url of ["ws://203.0.113.7:9222/devtools/page/abc", "not a url"]) {
+    assert.throws(
+      () => assertDebuggerSocketUrl(url, {}),
+      /MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1/,
+      url,
+    );
+  }
+  assert.doesNotThrow(() =>
+    assertDebuggerSocketUrl("ws://203.0.113.7:9222/devtools/page/abc", {
+      allowRemoteEndpoints: true,
+    }),
+  );
+});
+
+test("CDP discovery does not follow redirects", async () => {
+  const server = createServer((request, response) => {
+    response.writeHead(302, {
+      location: "http://203.0.113.7:9222/json/version",
+    });
+    response.end();
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const manager = new CdpSessionManager({ browserFamily: "chromium" });
+    await assert.rejects(
+      manager.fetchJsonAt(
+        `http://127.0.0.1:${server.address().port}`,
+        "/json/version",
+      ),
+    );
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
   }
 });

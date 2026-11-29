@@ -168,6 +168,30 @@ export async function detectInstalledBrowsers(env = process.env) {
   };
 }
 
+// The launch URL goes on the browser's command line, where a value such as
+// --flag, -flag, or (on Windows) /flag is read as a switch. Only an absolute
+// URL that starts with its scheme gets there, so its first character is a
+// letter and it can never carry a switch past the unsafeArgs gate or the
+// loopback check on the debugging address.
+export function assertLaunchUrl(url) {
+  let protocol;
+  try {
+    protocol = new URL(url).protocol;
+  } catch {
+    protocol = null;
+  }
+  if (
+    typeof url !== "string" ||
+    !/^[a-z][a-z0-9+.-]*:/i.test(url) ||
+    !protocol ||
+    protocol === "javascript:"
+  ) {
+    throw new Error(
+      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank",
+    );
+  }
+}
+
 export function buildBrowserLaunchArgs({
   family,
   url,
@@ -179,6 +203,7 @@ export function buildBrowserLaunchArgs({
   if (!url) {
     throw new Error("A target URL is required");
   }
+  assertLaunchUrl(url);
 
   const args = [];
   if (family === "firefox") {

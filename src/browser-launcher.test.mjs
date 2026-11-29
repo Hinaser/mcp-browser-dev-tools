@@ -2,9 +2,44 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  assertLaunchUrl,
   buildBrowserLaunchArgs,
   getBrowserCandidates,
 } from "./browser-launcher.mjs";
+
+test("buildBrowserLaunchArgs refuses a url the browser would read as a switch", () => {
+  for (const family of ["chromium", "edge", "firefox"]) {
+    for (const url of [
+      "--remote-debugging-address=0.0.0.0",
+      "-new-instance",
+      "/no-sandbox",
+      " --flag",
+      "javascript:alert(1)",
+      "example.com",
+    ]) {
+      assert.throws(
+        () => buildBrowserLaunchArgs({ family, url }),
+        /absolute URL that starts with its scheme/,
+        `${family} ${url}`,
+      );
+    }
+  }
+});
+
+test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
+  for (const url of [
+    "http://127.0.0.1:3000",
+    "https://example.com/app?q=1",
+    "file:///tmp/page.html",
+    "about:blank",
+    "data:text/html,<p>hi</p>",
+    "chrome://version",
+    "edge://settings",
+    "chrome-extension://abcdefghijklmnop/page.html",
+  ]) {
+    assert.doesNotThrow(() => assertLaunchUrl(url), url);
+  }
+});
 
 test("getBrowserCandidates includes WSL Chrome paths for Chromium", () => {
   const candidates = getBrowserCandidates(
