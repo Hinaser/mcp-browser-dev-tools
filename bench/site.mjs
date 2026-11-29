@@ -14,7 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { SCENARIOS } from "./scenarios.mjs";
+import { SCENARIOS, scenarioPrompt } from "./scenarios.mjs";
 import { SERVERS } from "./servers.mjs";
 
 const { values: options, positionals: files } = parseArgs({
@@ -383,6 +383,250 @@ function chart(key, { title, unit, scale = 1, label }) {
   return parts.join("\n");
 }
 
+// The findings section draws each claim instead of listing its numbers.
+// A bar strip has one row per model or scenario and one thin bar per server,
+// so whose bar is shortest shows at a glance.
+function barStrip({
+  title,
+  unit,
+  rows,
+  mono = false,
+  width = 440,
+  tick,
+  labels,
+  baseline,
+}) {
+  const known = rows.flatMap((row) => present(row.values));
+  if (known.length === 0) {
+    return "";
+  }
+  // The axis always includes zero, where every bar starts.
+  const low = Math.min(0, ...known);
+  const high = Math.max(0, ...known);
+  const step = niceCeiling((high - low) / 4 || 1);
+  const lo = Math.floor(low / step) * step;
+  const hi = Math.max(Math.ceil(high / step) * step, lo + step);
+  const left = mono ? 128 : 112;
+  const right = 36;
+  const top = baseline ? 28 : 10;
+  const rowHeight = 40;
+  const plotBottom = top + rows.length * rowHeight;
+  const height = plotBottom + 28;
+  const x = (v) => left + ((v - lo) / (hi - lo)) * (width - left - right);
+  // Servers with a bar in this chart; the baseline server has none.
+  const shown = servers.flatMap((_, s) =>
+    rows.some((row) => row.values[s] !== null) ? [s] : [],
+  );
+  const description = rows
+    .map(
+      (row) =>
+        `${row.label}: ${servers
+          .flatMap((server, s) =>
+            row.values[s] === null
+              ? []
+              : [`${serverTitle(server)} ${row.text(row.values[s])}`],
+          )
+          .join(", ")}`,
+    )
+    .join(". ");
+  const parts = [
+    `<figure class="chart strip">`,
+    `<figcaption>${escape(title)}${unit ? ` <span class="unit">(${escape(unit)})</span>` : ""}</figcaption>`,
+    `<svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${escape(`${title}. ${description}`)}">`,
+  ];
+  for (let v = lo; v <= hi + step / 1000; v += step) {
+    parts.push(
+      `<line class="grid" x1="${x(v).toFixed(1)}" x2="${x(v).toFixed(1)}" y1="${top}" y2="${plotBottom}" />`,
+      `<text class="tick" x="${x(v).toFixed(1)}" y="${plotBottom + 18}" text-anchor="middle">${tick(Number(v.toFixed(6)))}</text>`,
+    );
+  }
+  if (baseline) {
+    parts.push(
+      `<line class="baseline" x1="${x(0).toFixed(1)}" x2="${x(0).toFixed(1)}" y1="${top - 6}" y2="${plotBottom}" />`,
+      `<text class="value" x="${(x(0) + 6).toFixed(1)}" y="${top - 12}">${escape(baseline)}</text>`,
+    );
+  }
+  rows.forEach((row, r) => {
+    const cy = top + r * rowHeight + rowHeight / 2;
+    // One thin bar per server, each on its own lane of the row.
+    const lane = (s) => cy + (shown.indexOf(s) - (shown.length - 1) / 2) * 11;
+    parts.push(
+      `<text class="group${mono ? " mono" : ""}" x="${left - 12}" y="${cy + 4}" text-anchor="end">${escape(row.label)}</text>`,
+    );
+    row.values.forEach((v, s) => {
+      if (v !== null) {
+        const from = Math.min(x(0), x(v));
+        parts.push(
+          `<rect class="bar s${s}" x="${from.toFixed(1)}" y="${lane(s) - 4}" width="${Math.max(1, Math.abs(x(v) - x(0))).toFixed(1)}" height="8" rx="2"><title>${escape(`${row.label}, ${serverTitle(servers[s])}: ${row.text(v)}`)}</title></rect>`,
+        );
+      }
+    });
+    for (const s of labels(row)) {
+      const v = row.values[s];
+      const place =
+        v < 0
+          ? `x="${(x(v) - 6).toFixed(1)}" text-anchor="end"`
+          : `x="${(x(v) + 6).toFixed(1)}"`;
+      parts.push(
+        `<text class="value strong" ${place} y="${lane(s) + 4}">${row.text(v)}</text>`,
+      );
+    }
+  });
+  parts.push("</svg>", "</figure>");
+  return parts.join("\n");
+}
+
+const scenarioValue = (server, scenario, key) =>
+  mean(
+    models.map((model) =>
+      median(runsOf(model, server, scenario).map(METRICS[key].read)),
+    ),
+  );
+
+function findingsByModel() {
+  const strip = (key, title, unit, text) =>
+    barStrip({
+      title,
+      unit,
+      rows: models.map((model) => ({
+        label: MODELS[model],
+        values: servers.map((server) => cellOf(model, server)[key]),
+        text,
+      })),
+      tick: (v) => `${v}`,
+      labels: () => [0],
+    });
+  return `<div class="pair">
+${strip("wall", "Wall time per task", "seconds", (v) => v.toFixed(1))}
+${strip("turns", "Model turns per task", "", (v) => v.toFixed(1))}
+</div>`;
+}
+
+// Scenarios in order of how many turns the first server saved against the
+// others, so the multi-step flows come first.
+function findingsByScenario() {
+  const gap = (scenario) =>
+    mean(
+      servers
+        .slice(1)
+        .map((server) => scenarioValue(server, scenario.id, "turns")),
+    ) - scenarioValue(servers[0], scenario.id, "turns");
+  const ordered = [...scenarios].sort((a, b) => gap(b) - gap(a));
+  const strip = (key, title, unit) =>
+    barStrip({
+      title,
+      unit,
+      mono: true,
+      rows: ordered.map((scenario) => ({
+        label: scenario.id,
+        values: servers.map((server) =>
+          scenarioValue(server, scenario.id, key),
+        ),
+        text: (v) => v.toFixed(1),
+      })),
+      tick: (v) => `${v}`,
+      labels: () => [0],
+    });
+  return `<div class="pair">
+${strip("wall", "Wall time per run, by scenario", "seconds")}
+${strip("turns", "Model turns per run, by scenario", "")}
+</div>`;
+}
+
+// Cost against the first server's for the same model, since the models'
+// prices differ forty-fold.
+function findingsCost() {
+  const percent = (v) =>
+    `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(0)}%`;
+  return barStrip({
+    title: `Cost per task compared with ${serverTitle(servers[0])}`,
+    unit: "",
+    width: 560,
+    baseline: `${serverTitle(servers[0])}`,
+    rows: models.map((model) => {
+      const base = cellOf(model, servers[0]).cost;
+      return {
+        label: MODELS[model],
+        values: servers.map((server, s) =>
+          s === 0 || !(base > 0) || cellOf(model, server).cost === null
+            ? null
+            : (cellOf(model, server).cost / base - 1) * 100,
+        ),
+        text: percent,
+      };
+    }),
+    tick: (v) => (v === 0 ? "0" : percent(v)),
+    labels: (row) =>
+      row.values.flatMap((v, s) => (v !== null && v < 0 ? [s] : [])),
+  });
+}
+
+// Tools that take several actions, tabs, or form fields in one call, and the
+// share of runs that used them.
+const BATCHING = [
+  { server: "mcp-browser-dev-tools", tool: "run_steps" },
+  { server: "mcp-browser-dev-tools", tool: "run_tabs", scenario: "research" },
+  { server: "playwright-mcp", tool: "browser_fill_form" },
+  { server: "chrome-devtools-mcp", tool: "fill_form" },
+  { server: "playwright-mcp", tool: "browser_run_code_unsafe" },
+];
+
+function findingsBatching() {
+  const rows = BATCHING.filter((entry) => servers.includes(entry.server)).map(
+    (entry) => {
+      const runs = records.filter(
+        (record) =>
+          record.serverName === entry.server &&
+          (!entry.scenario || record.scenario === entry.scenario),
+      );
+      const used = runs.filter((run) => (run.toolCalls[entry.tool] ?? 0) > 0);
+      return { ...entry, used: used.length, total: runs.length };
+    },
+  );
+  return `<ul class="share">
+${rows
+  .map((row) => {
+    const s = serverIndex(row.server);
+    const share = (row.used / row.total) * 100;
+    return `<li><span class="share-label"><span class="dot s${s}" aria-hidden="true"></span><code>${escape(row.tool)}</code><span class="via">${escape(serverTitle(row.server))}</span></span><span class="share-track" aria-hidden="true"><span class="share-fill s${s}" style="width: ${share.toFixed(1)}%"></span></span><span class="share-count">${row.used} of ${row.total} ${row.scenario ? `${escape(row.scenario)} runs` : "runs"}</span></li>`;
+  })
+  .join("\n")}
+</ul>`;
+}
+
+// How each run began: its first call, and the next one when the first only
+// listed the tabs.
+const LISTING_TOOLS = new Set(["list_tabs", "list_pages", "browser_tabs"]);
+
+function findingsFirstCalls() {
+  return `<ul class="openings">
+${servers
+  .map((server, s) => {
+    const runs = records.filter((record) => record.serverName === server);
+    const counts = new Map();
+    for (const run of runs) {
+      const [first = "none", second] = run.server.entries.map(
+        (entry) => entry.tool,
+      );
+      const key = (
+        LISTING_TOOLS.has(first) && second ? [first, second] : [first]
+      ).join(" ");
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    const [[top, count], ...rest] = [...counts].sort((a, b) => b[1] - a[1]);
+    const calls = top
+      .split(" ")
+      .map((tool) => `<code class="call">${escape(tool)}</code>`)
+      .join(`<span class="then" aria-label="then">→</span>`);
+    const otherwise = rest
+      .map(([key, n]) => `${key.split(" ").join(" → ")} (${n})`)
+      .join(", ");
+    return `<li><span class="opening-server"><span class="dot s${s}" aria-hidden="true"></span>${escape(serverTitle(server))}</span><span class="opening-calls">${calls}</span><span class="opening-count">${count} of ${runs.length} runs${otherwise ? `<span class="via">otherwise ${escape(otherwise)}</span>` : ""}</span></li>`;
+  })
+  .join("\n")}
+</ul>`;
+}
+
 function legend() {
   return `<ul class="legend">${servers
     .map(
@@ -415,15 +659,11 @@ const fills = {
   "total-cost": `$${totalCost.toFixed(2)}`,
   "summary-cards": summaryCards(),
   legend: legend(),
-  "chart-wall": chart("wall", {
-    title: "Wall time per task",
-    unit: "seconds",
-    label: (v) => v.toFixed(1),
-  }),
-  "chart-turns": chart("turns", {
-    title: "Model turns per task",
-    label: (v) => v.toFixed(1),
-  }),
+  "findings-models": findingsByModel(),
+  "findings-scenarios": findingsByScenario(),
+  "findings-batching": findingsBatching(),
+  "findings-first-calls": findingsFirstCalls(),
+  "findings-cost": findingsCost(),
   "chart-cost": chart("cost", {
     title: "Cost per task",
     unit: "US cents",
@@ -432,6 +672,14 @@ const fills = {
   }),
   "model-table": modelTable(),
   "scenario-tables": scenarioTables(),
+  // The prompt the runner gives for the first scenario, with an example of
+  // the URL it opens.
+  "example-scenario": escape(scenarios[0].id),
+  "example-prompt": escape(
+    scenarioPrompt(scenarios[0], {
+      url: `http://127.0.0.1:53412${scenarios[0].path}?run=3f9c2a1b7d4e`,
+    }),
+  ),
   "data-file": options.data
     ? escape(path.basename(options.data))
     : "results.jsonl",
