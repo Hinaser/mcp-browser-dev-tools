@@ -221,6 +221,7 @@ Playwright is the better choice for deterministic automation and end-to-end test
 - [Performance](PERFORMANCE.md): how the benchmark works and runs, and earlier results; the latest are on the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)
 - [Architecture](docs/architecture.md)
 - [Changelog](CHANGELOG.md)
+- Listings: [Glama](https://glama.ai/mcp/servers/Hinaser/mcp-browser-dev-tools), and the [Official MCP Registry](https://registry.modelcontextprotocol.io/) as `io.github.Hinaser/mcp-browser-dev-tools`
 
 ## Development
 
