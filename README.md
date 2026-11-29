@@ -11,14 +11,18 @@ A real run, recorded with the server's own `record_video`: the agent sends every
 
 ## Quick Start
 
-You need Node.js 24 or later. Register the server with your MCP client:
+You need Node.js 24 or later. Give the agent a browser profile of its own, not your everyday one: set `MCP_BROWSER_USER_DATA_DIR` to a new folder, and browsers the agent launches use it. Register the server with your MCP client:
 
 ```bash
 # Claude Code
-claude mcp add browser-devtools --scope user -- npx -y mcp-browser-dev-tools@latest serve
+claude mcp add browser-devtools --scope user \
+  -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile \
+  -- npx -y mcp-browser-dev-tools@latest serve
 
 # Codex
-codex mcp add browser-devtools -- npx -y mcp-browser-dev-tools@latest serve
+codex mcp add browser-devtools \
+  --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile \
+  -- npx -y mcp-browser-dev-tools@latest serve
 ```
 
 Cursor and other clients that use an `mcpServers` config:
@@ -28,15 +32,18 @@ Cursor and other clients that use an `mcpServers` config:
   "mcpServers": {
     "browser-devtools": {
       "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"]
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
+      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
     }
   }
 }
 ```
 
+The agent acts as whoever the browser profile is signed in as. In a profile of its own, you sign in only to the sites you want it to use, and your everyday sign-ins and saved passwords are not in it. Without the setting, launching a browser that is not running can open your everyday profile with a debugging port that any local program can use (see [Safety](#safety)). The server expands the leading `~/`.
+
 `@latest` makes npx check for the current release when the client starts the server, reusing its cached copy when nothing changed; the check takes a moment and needs the npm registry or a cached answer. Without a version, npx uses an already installed copy, such as one from `npm install -g`, however old.
 
-Then ask the agent for browser work, for example "open example.com and check the console for errors" or "attach to my open tab and find out why the form won't submit". The agent starts with `ensure_browser`, which reuses a browser that is already running with a debugging port, or launches one. To make launches use a particular profile, set `MCP_BROWSER_USER_DATA_DIR`; see [Configuration](docs/configuration.md) for this, native Windows, WSL, and Firefox.
+Then ask the agent for browser work, for example "open example.com and check the console for errors" or "attach to my open tab and find out why the form won't submit". The agent starts with `ensure_browser`, which reuses a browser that is already running with a debugging port, or launches one with that profile. See [Configuration](docs/configuration.md) for native Windows, WSL, and Firefox.
 
 ## What It Does
 
