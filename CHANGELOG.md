@@ -6,7 +6,12 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
-## [Unreleased]
+## [0.5.6] - 2026-11-29
+
+Fixes from a second round of audits, on 0.5.5. Launching no longer fetches
+the page from Node, and pages are not opened from `file://` unless
+`MCP_BROWSER_ALLOW_FILE_URLS=1`: set it if your agent opens local HTML
+files.
 
 ### Security
 
