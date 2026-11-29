@@ -34,7 +34,7 @@
           --warn: #d29922;
           --s0: #4493f8;
           --s1: #3fb950;
-          --s2: #d29922;
+          --s2: #a8720a;
         }
       }
       * {
@@ -105,17 +105,20 @@
         vertical-align: baseline;
       }
       .dot.s0,
-      .bar.s0 {
+      .bar.s0,
+      .share-fill.s0 {
         background: var(--s0);
         fill: var(--s0);
       }
       .dot.s1,
-      .bar.s1 {
+      .bar.s1,
+      .share-fill.s1 {
         background: var(--s1);
         fill: var(--s1);
       }
       .dot.s2,
-      .bar.s2 {
+      .bar.s2,
+      .share-fill.s2 {
         background: var(--s2);
         fill: var(--s2);
       }
@@ -160,11 +163,124 @@
         font-variant-numeric: tabular-nums;
         font-weight: 600;
       }
-      .findings {
-        padding-left: 1.25em;
+      .pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+        gap: 0 40px;
       }
-      .findings li {
-        margin: 8px 0;
+      .chart.strip {
+        max-width: 560px;
+      }
+      .chart .mono {
+        font-family: var(--mono);
+        font-size: 12px;
+      }
+      .chart .strong {
+        font-weight: 600;
+      }
+      .chart .grid {
+        stroke-opacity: 0.6;
+      }
+      .chart .baseline {
+        stroke: var(--s0);
+        stroke-width: 2;
+      }
+      details {
+        margin: 0 0 16px;
+        font-size: 0.95rem;
+      }
+      summary {
+        cursor: pointer;
+        color: var(--link);
+      }
+      details p {
+        color: var(--muted);
+        margin: 8px 0 0;
+      }
+      .share,
+      .openings {
+        max-width: 880px;
+        list-style: none;
+        padding: 0;
+        margin: 20px 0 12px;
+      }
+      .share li {
+        display: grid;
+        grid-template-columns: 250px minmax(0, 1fr) 190px;
+        align-items: center;
+        gap: 4px 16px;
+        padding: 6px 0;
+      }
+      .share-label,
+      .opening-server {
+        white-space: nowrap;
+      }
+      .share-label .via,
+      .opening-count .via {
+        display: block;
+        white-space: normal;
+        color: var(--muted);
+        font-size: 0.85rem;
+        padding-left: 18px;
+      }
+      .opening-count .via {
+        padding-left: 0;
+      }
+      .share-track {
+        display: block;
+        height: 14px;
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .share-fill {
+        display: block;
+        height: 100%;
+        border-radius: 0 4px 4px 0;
+      }
+      .share-count,
+      .opening-count {
+        font-variant-numeric: tabular-nums;
+        font-size: 0.9rem;
+      }
+      .openings li {
+        display: grid;
+        grid-template-columns: 250px minmax(0, 1fr) 260px;
+        align-items: center;
+        gap: 4px 16px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .opening-calls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 8px;
+      }
+      .call {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        padding: 3px 10px;
+      }
+      .then {
+        color: var(--muted);
+      }
+      @media (max-width: 640px) {
+        .share li,
+        .openings li {
+          grid-template-columns: 1fr auto;
+        }
+        .share-track,
+        .opening-calls {
+          grid-column: 1 / -1;
+          grid-row: 2;
+        }
+        .share-count,
+        .opening-count {
+          text-align: right;
+        }
       }
       .legend {
         display: flex;
@@ -301,85 +417,54 @@
       </p>
 
       <h2 id="findings">What the runs show</h2>
-      <ol class="findings">
-        <li>
-          <strong>Every server passed every run.</strong> They differ in time,
-          turns, and cost.
-        </li>
-        <li>
-          <strong
-            >mcp-browser-dev-tools took the least time with every model, and the
-            fewest turns with five of the six.</strong
-          >
-          Averaged over the models, 5.5 turns and 16.8 s per task, against 7.6
-          turns and 23.4 s with Playwright MCP and 8.3 turns and 22.4 s with
-          Chrome DevTools MCP. The gap is widest for the slowest model: Gemini 4
-          Neon took 32.1 s against 54.5 s and 46.5 s. It is narrowest for Sonnet
-          5.5: 9.6 s against 11.5 s and 10.8 s. Haiku 5.5 took 9.7 turns here
-          against 9.5 with Playwright MCP (see below).
-        </li>
-        <li>
-          <strong>The lead comes from multi-step flows.</strong>
-          <code>research</code> took 5.5 turns and 16.2 s, against 8.8 turns and
-          34.6 s with Playwright MCP and 9.3 turns and 27.2 s with Chrome
-          DevTools MCP: agents opened the five articles together with
-          <code>run_tabs</code> in 16 of 18 runs. <code>signup</code> took 3.8
-          turns against 6.5 and 8.2, <code>payment-retry</code> 6.7 against 9.0
-          and 9.3, and <code>settings-login</code> 6.5 against 11.0 and 11.7.
-          Agents batched with <code>run_steps</code> in 57 of 108 runs without
-          being asked to.
-        </li>
-        <li>
-          <strong>On the shortest tasks the turns are level.</strong>
-          <code>board-archive</code> took 6.2 turns and 16.7 s here, against 6.0
-          turns and 18.0 s and 5.8 turns and 17.3 s;
-          <code>compact-layout</code> 4.2 turns and 13.8 s against 4.3 and 17.2
-          s and 5.2 and 17.8 s. They take four to six calls whatever the server,
-          which leaves little to batch.
-        </li>
-        <li>
-          <strong
-            >It is the cheapest on average and with four of the six
-            models.</strong
-          >
-          Averaged over the models a task cost $0.042 here, $0.047 with
-          Playwright MCP, and $0.053 with Chrome DevTools MCP. Gemini 4 Neon
-          cost 23% less here ($0.100 against $0.129); GPT-6.1 Terra $0.015
-          against $0.016, GPT-6.2 Sol $0.0445 against $0.0451, and Haiku 5.5
-          $0.00256 against $0.00262. Playwright MCP cost a little less with Opus
-          5.5 ($0.059 against $0.060) and Sonnet 5.5 ($0.0278 against $0.0281).
-        </li>
-        <li>
-          <strong
-            >Haiku 5.5's extra turns come from Chrome dropping input and from
-            reading pages one at a time.</strong
-          >
-          In all three of its <code>settings-login</code> runs here, this server
-          reported that Chrome delivered no input to the page after the login
-          redirect, and Haiku fell back to JavaScript: 10, 13, and 13 turns. In
-          an earlier run of this benchmark the same Chrome behavior hit two Opus
-          5.5 runs of the same task. In <code>research</code>, two of its three
-          runs opened the five articles one by one instead of with
-          <code>run_tabs</code>: 13 turns against 4. Playwright MCP and Chrome
-          DevTools MCP do not check whether input arrives, so their records
-          cannot show whether the same happened there.
-        </li>
-        <li>
-          <strong>Starting on the open page took one call.</strong> In every run
-          the agent first attached to the tab by its URL, without listing the
-          tabs, and the reply held the page's snapshot, so its next call could
-          act. With Playwright MCP the first call was a snapshot in 104 of 108
-          runs; with Chrome DevTools MCP, agents listed the pages first in 75 of
-          108 runs and then took a snapshot.
-        </li>
-        <li>
-          <strong>Agents rarely wrote Playwright code.</strong> They filled
-          forms in one call with Playwright MCP's
-          <code>browser_fill_form</code> and Chrome DevTools MCP's
-          <code>fill_form</code> in 36 of 108 runs each, but used Playwright
-          MCP's <code>browser_run_code_unsafe</code> in only 4.
-        </li>
-      </ol>
+      <p>
+        Every server passed every run. They differ in time, turns, and cost.
+      </p>
+      {{legend}}
+
+      <h3>Least time with every model, fewest turns with five of six</h3>
+      {{findings-models}}
+      <details>
+        <summary>Why Haiku 5.5 took more turns</summary>
+        <p>
+          In all three of its <code>settings-login</code> runs, Chrome delivered
+          no input to the page after the login redirect. This server reported
+          it, and Haiku fell back to JavaScript: 10, 13, and 13 turns. In
+          <code>research</code>, two of its three runs opened the five articles
+          one by one instead of with <code>run_tabs</code>: 13 turns against 4.
+          Playwright MCP and Chrome DevTools MCP do not check whether input
+          arrives, so their records cannot show whether the same happened there.
+        </p>
+      </details>
+
+      <h3>The lead comes from multi-step tasks</h3>
+      {{findings-scenarios}}
+      <p class="note">
+        The bottom two take four to six calls with any server, which leaves
+        little to batch.
+      </p>
+
+      <h3>Agents batched without being asked</h3>
+      {{findings-batching}}
+      <p class="note">
+        <code>run_steps</code> sends several actions in one call and
+        <code>run_tabs</code> reads several tabs at once; the others fill a
+        whole form or run Playwright code.
+      </p>
+
+      <h3>Starting on the open page took one call</h3>
+      {{findings-first-calls}}
+      <p class="note">
+        <code>attach_tab</code> finds the tab by its URL and replies with the
+        page's snapshot, so the next call can act.
+      </p>
+
+      <h3>Cheapest on average and with four of the six models</h3>
+      {{findings-cost}}
+      <p class="note">
+        A bar left of the line costs less than mcp-browser-dev-tools with that
+        model.
+      </p>
 
       <h2 id="by-model">By model</h2>
       <p>
@@ -389,7 +474,7 @@
         model: turns are counted differently by each CLI (see
         <a href="#method">Method</a>).
       </p>
-      {{legend}} {{chart-wall}} {{chart-turns}} {{chart-cost}}
+      {{legend}} {{chart-cost}}
       <div class="table-wrap">{{model-table}}</div>
       <p class="note">
         Bold marks the lowest value among the servers for that model. Tool
