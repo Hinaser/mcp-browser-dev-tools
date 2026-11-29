@@ -2,6 +2,7 @@ import {
   requestedBrowserFamily,
   shouldCreateBrowserTab,
 } from "../browser-requests.mjs";
+import { CHANGE_NAVIGATION_MS } from "../action-changes.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "../package-info.mjs";
 import {
   emptyObjectSchema,
@@ -235,6 +236,7 @@ async function attachTab(server, { targetId, url }) {
     targetId ?? (await tabForUrl(server, url)),
   );
   server.lastAttachedSessionId = session.sessionId;
+  await waitForTabDocument(server, session);
   const settled = await settleAfterAttach(server, session.sessionId);
   try {
     const snapshot = await server.browserAdapter.snapshotPage(
@@ -249,6 +251,39 @@ async function attachTab(server, { targetId, url }) {
     };
   } catch (error) {
     return { ...session, snapshotError: error.message };
+  }
+}
+
+const DOCUMENT_POLL_MS = 50;
+
+// A tab opened a moment ago can still show its first, blank document while
+// its page loads. That load began before the attach, so the settle below
+// cannot see it and would find the blank page quiet, and the snapshot would
+// be empty. So first wait, for at most the navigation limit, until the
+// document has left about:blank for the tab's URL and is past loading.
+async function waitForTabDocument(server, session) {
+  const expectsPage =
+    typeof session.url === "string" &&
+    session.url !== "" &&
+    session.url !== "about:blank";
+  const deadline =
+    Date.now() +
+    (server.stepRunner?.changeTracker?.navigationMs ?? CHANGE_NAVIGATION_MS);
+  for (;;) {
+    let state = null;
+    try {
+      state = await server.browserAdapter.getPageState(session.sessionId);
+    } catch {
+      // The document is being replaced; ask again.
+    }
+    const blank = expectsPage && state?.url === "about:blank";
+    if (
+      (state && !blank && state.readyState !== "loading") ||
+      Date.now() >= deadline
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, DOCUMENT_POLL_MS));
   }
 }
 
