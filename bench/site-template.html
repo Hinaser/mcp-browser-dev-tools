@@ -21,6 +21,7 @@
         --s0: #0969da;
         --s1: #1a7f37;
         --s2: #bf8700;
+        --s3: #bf3989;
         --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       @media (prefers-color-scheme: dark) {
@@ -35,6 +36,7 @@
           --s0: #4493f8;
           --s1: #3fb950;
           --s2: #a8720a;
+          --s3: #db61a2;
         }
       }
       * {
@@ -121,6 +123,12 @@
       .share-fill.s2 {
         background: var(--s2);
         fill: var(--s2);
+      }
+      .dot.s3,
+      .bar.s3,
+      .share-fill.s3 {
+        background: var(--s3);
+        fill: var(--s3);
       }
       .cards {
         display: grid;
@@ -484,6 +492,8 @@
         is judged by what actually happened on the page, not by what the agent
         said (<a href="#setup">how each run works</a>). {{runs}} runs,
         {{passed}} passed.
+        <!-- extra -->A second round adds
+        <a href="#browser-use">browser-use</a> with the Claude models.<!-- /extra -->
       </p>
 
       <div class="cards">{{summary-cards}}</div>
@@ -816,6 +826,95 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
           models are estimated from list prices.
         </p>
       </details>
+
+      <!-- extra -->
+      <h2 id="browser-use">browser-use, with the Claude models</h2>
+      <p>
+        browser-use is a popular open-source browser agent. Its MCP server,
+        version {{extra-version}} here, gives the agent one main tool,
+        <code>browser_exec</code>, which runs Python that the model writes
+        against the browser. It ran beside this server with the three Claude
+        models, each scenario {{extra-repeats}} times: {{extra-runs}} runs,
+        {{extra-passed}} passed.
+      </p>
+      {{extra-legend}}
+
+      <h3>This server took less time and cost less with all three models</h3>
+      {{extra-models}} {{extra-cost}}
+      <details>
+        <summary>Details</summary>
+        <p>
+          Averaged over the three models, a task took 10.7 s and 6.7 turns here,
+          against 17.5 s and 7.4 turns with browser-use, and cost $0.029 against
+          $0.038. Opus 5.5 and Sonnet 5.5 took fewer turns here. Haiku 5.5 took
+          10.5 turns here against 9.8 with browser-use: as in the main round,
+          its three <code>research</code> runs read the five articles one at a
+          time instead of with <code>run_tabs</code>, and in its three
+          <code>settings-login</code> runs Chrome delivered no input after the
+          login redirect, which this server reported.
+        </p>
+        <p>
+          The extra time is both the model's and the server's. Per run, the
+          model's own time averaged 11.3 s with browser-use against 7.3 s here,
+          as it wrote Python, with 48% more output tokens; the server's time
+          averaged 5.2 s against 2.8 s. browser-use also starts in a blank tab
+          of its own, so agents first looked around and switched to the task's
+          tab. To fill forms and press buttons, agents often went through
+          JavaScript, setting a field's value or calling
+          <code>click()</code>, instead of the real mouse and keyboard input
+          that this server uses; these test pages accept either.
+        </p>
+        <p>
+          browser-use took fewer turns on two tasks, because one call can run a
+          loop: <code>payment-retry</code> took 6.7 turns against 8.3 here, and
+          <code>research</code> 5.7 against 7.0. Each loop ran one step after
+          another, so both still took longer: 23.3 s against 13.1 s, and 19.7 s
+          against 11.0 s.
+        </p>
+      </details>
+      <details>
+        <summary>How browser-use was run</summary>
+        <ul>
+          <li>
+            The same scenarios, prompts, headless Chrome, and checks as the rest
+            of this page, with the two servers running at the same time for each
+            model. This server's numbers in this section come from this round,
+            so they differ a little from the main one.
+          </li>
+          <li>
+            browser-use {{extra-version}} from PyPI, in a virtual environment of
+            its own, attached to the runner's Chrome with
+            <code>BU_CDP_URL</code>, as the other servers attach to it. 1.0.9
+            was three days old; the round used the newest release at least a
+            week old.
+          </li>
+          <li>
+            Claude models only. browser-use's MCP server also has a tool that
+            signs in to its cloud by opening your browser, and one that sends
+            feedback to its maintainers. The runner withholds both, which only
+            Claude Code allows it to do so far.
+          </li>
+          <li>
+            Its telemetry and update checks were off
+            (<code>ANONYMIZED_TELEMETRY=false</code>,
+            <code>BROWSER_USE_NO_UPDATE_CHECK=1</code>); neither changes what
+            its tools do. Its harness leaves a process running after each run,
+            which the runner stops.
+          </li>
+          <li>
+            Every run's record is in
+            <a href="data/{{extra-data-file}}"
+              ><code>{{extra-data-file}}</code></a
+            >
+            ({{extra-dates}}, {{extra-total-cost}} in all). One model's runs:
+            <code
+              >node bench/run.mjs --model claude-sonnet-5-5 --modes batch
+              --server browser-use --cdp-port 9336</code
+            >, which installs browser-use with <code>uv</code>.
+          </li>
+        </ul>
+      </details>
+      <!-- /extra -->
 
       <h2 id="by-model">By model</h2>
       <p>

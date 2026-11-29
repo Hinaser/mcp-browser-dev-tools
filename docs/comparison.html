@@ -21,6 +21,7 @@
         --s0: #0969da;
         --s1: #1a7f37;
         --s2: #bf8700;
+        --s3: #bf3989;
         --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       @media (prefers-color-scheme: dark) {
@@ -35,6 +36,7 @@
           --s0: #4493f8;
           --s1: #3fb950;
           --s2: #a8720a;
+          --s3: #db61a2;
         }
       }
       * {
@@ -121,6 +123,12 @@
       .share-fill.s2 {
         background: var(--s2);
         fill: var(--s2);
+      }
+      .dot.s3,
+      .bar.s3,
+      .share-fill.s3 {
+        background: var(--s3);
+        fill: var(--s3);
       }
       .cards {
         display: grid;
@@ -484,6 +492,8 @@
         is judged by what actually happened on the page, not by what the agent
         said (<a href="#setup">how each run works</a>). 324 runs,
         324 passed.
+        A second round adds
+        <a href="#browser-use">browser-use</a> with the Claude models.
       </p>
 
       <div class="cards"><article class="card">
@@ -1081,6 +1091,175 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
           models are estimated from list prices.
         </p>
       </details>
+
+      
+      <h2 id="browser-use">browser-use, with the Claude models</h2>
+      <p>
+        browser-use is a popular open-source browser agent. Its MCP server,
+        version 1.0.8 here, gives the agent one main tool,
+        <code>browser_exec</code>, which runs Python that the model writes
+        against the browser. It ran beside this server with the three Claude
+        models, each scenario 3 times: 108 runs,
+        108 passed.
+      </p>
+      <ul class="legend"><li><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</li><li><span class="dot s3" aria-hidden="true"></span>browser-use</li></ul>
+
+      <h3>This server took less time and cost less with all three models</h3>
+      <div class="pair">
+<figure class="chart strip">
+<figcaption>Wall time per task <span class="unit">(seconds)</span></figcaption>
+<svg viewBox="0 0 440 158" role="img" aria-label="Wall time per task. Opus 5.5: mcp-browser-dev-tools 11.9, browser-use 18.8. Sonnet 5.5: mcp-browser-dev-tools 8.4, browser-use 16.0. Haiku 5.5: mcp-browser-dev-tools 11.8, browser-use 17.7">
+<line class="grid" x1="112.0" x2="112.0" y1="10" y2="130" />
+<text class="tick" x="112.0" y="148" text-anchor="middle">0</text>
+<line class="grid" x1="185.0" x2="185.0" y1="10" y2="130" />
+<text class="tick" x="185.0" y="148" text-anchor="middle">5</text>
+<line class="grid" x1="258.0" x2="258.0" y1="10" y2="130" />
+<text class="tick" x="258.0" y="148" text-anchor="middle">10</text>
+<line class="grid" x1="331.0" x2="331.0" y1="10" y2="130" />
+<text class="tick" x="331.0" y="148" text-anchor="middle">15</text>
+<line class="grid" x1="404.0" x2="404.0" y1="10" y2="130" />
+<text class="tick" x="404.0" y="148" text-anchor="middle">20</text>
+<text class="group" x="100" y="34" text-anchor="end">Opus 5.5</text>
+<rect class="bar s0" x="112.0" y="20.5" width="173.3" height="8" rx="2"><title>Opus 5.5, mcp-browser-dev-tools: 11.9</title></rect>
+<rect class="bar s3" x="112.0" y="31.5" width="274.2" height="8" rx="2"><title>Opus 5.5, browser-use: 18.8</title></rect>
+<text class="value strong" x="291.3" y="28.5">11.9</text>
+<text class="group" x="100" y="74" text-anchor="end">Sonnet 5.5</text>
+<rect class="bar s0" x="112.0" y="60.5" width="122.9" height="8" rx="2"><title>Sonnet 5.5, mcp-browser-dev-tools: 8.4</title></rect>
+<rect class="bar s3" x="112.0" y="71.5" width="233.7" height="8" rx="2"><title>Sonnet 5.5, browser-use: 16.0</title></rect>
+<text class="value strong" x="240.9" y="68.5">8.4</text>
+<text class="group" x="100" y="114" text-anchor="end">Haiku 5.5</text>
+<rect class="bar s0" x="112.0" y="100.5" width="171.6" height="8" rx="2"><title>Haiku 5.5, mcp-browser-dev-tools: 11.8</title></rect>
+<rect class="bar s3" x="112.0" y="111.5" width="258.4" height="8" rx="2"><title>Haiku 5.5, browser-use: 17.7</title></rect>
+<text class="value strong" x="289.6" y="108.5">11.8</text>
+</svg>
+</figure>
+<figure class="chart strip">
+<figcaption>Model turns per task</figcaption>
+<svg viewBox="0 0 440 158" role="img" aria-label="Model turns per task. Opus 5.5: mcp-browser-dev-tools 4.8, browser-use 6.0. Sonnet 5.5: mcp-browser-dev-tools 4.8, browser-use 6.5. Haiku 5.5: mcp-browser-dev-tools 10.5, browser-use 9.8">
+<line class="grid" x1="112.0" x2="112.0" y1="10" y2="130" />
+<text class="tick" x="112.0" y="148" text-anchor="middle">0</text>
+<line class="grid" x1="185.0" x2="185.0" y1="10" y2="130" />
+<text class="tick" x="185.0" y="148" text-anchor="middle">3</text>
+<line class="grid" x1="258.0" x2="258.0" y1="10" y2="130" />
+<text class="tick" x="258.0" y="148" text-anchor="middle">6</text>
+<line class="grid" x1="331.0" x2="331.0" y1="10" y2="130" />
+<text class="tick" x="331.0" y="148" text-anchor="middle">9</text>
+<line class="grid" x1="404.0" x2="404.0" y1="10" y2="130" />
+<text class="tick" x="404.0" y="148" text-anchor="middle">12</text>
+<text class="group" x="100" y="34" text-anchor="end">Opus 5.5</text>
+<rect class="bar s0" x="112.0" y="20.5" width="117.6" height="8" rx="2"><title>Opus 5.5, mcp-browser-dev-tools: 4.8</title></rect>
+<rect class="bar s3" x="112.0" y="31.5" width="146.0" height="8" rx="2"><title>Opus 5.5, browser-use: 6.0</title></rect>
+<text class="value strong" x="235.6" y="28.5">4.8</text>
+<text class="group" x="100" y="74" text-anchor="end">Sonnet 5.5</text>
+<rect class="bar s0" x="112.0" y="60.5" width="117.6" height="8" rx="2"><title>Sonnet 5.5, mcp-browser-dev-tools: 4.8</title></rect>
+<rect class="bar s3" x="112.0" y="71.5" width="158.2" height="8" rx="2"><title>Sonnet 5.5, browser-use: 6.5</title></rect>
+<text class="value strong" x="235.6" y="68.5">4.8</text>
+<text class="group" x="100" y="114" text-anchor="end">Haiku 5.5</text>
+<rect class="bar s0" x="112.0" y="100.5" width="255.5" height="8" rx="2"><title>Haiku 5.5, mcp-browser-dev-tools: 10.5</title></rect>
+<rect class="bar s3" x="112.0" y="111.5" width="239.3" height="8" rx="2"><title>Haiku 5.5, browser-use: 9.8</title></rect>
+<text class="value strong" x="373.5" y="108.5">10.5</text>
+</svg>
+</figure>
+</div> <figure class="chart strip">
+<figcaption>Cost per task compared with mcp-browser-dev-tools</figcaption>
+<svg viewBox="0 0 560 176" role="img" aria-label="Cost per task compared with mcp-browser-dev-tools. Opus 5.5: browser-use +20%. Sonnet 5.5: browser-use +52%. Haiku 5.5: browser-use +36%">
+<line class="grid" x1="112.0" x2="112.0" y1="28" y2="148" />
+<text class="tick" x="112.0" y="166" text-anchor="middle">0</text>
+<line class="grid" x1="215.0" x2="215.0" y1="28" y2="148" />
+<text class="tick" x="215.0" y="166" text-anchor="middle">+15%</text>
+<line class="grid" x1="318.0" x2="318.0" y1="28" y2="148" />
+<text class="tick" x="318.0" y="166" text-anchor="middle">+30%</text>
+<line class="grid" x1="421.0" x2="421.0" y1="28" y2="148" />
+<text class="tick" x="421.0" y="166" text-anchor="middle">+45%</text>
+<line class="grid" x1="524.0" x2="524.0" y1="28" y2="148" />
+<text class="tick" x="524.0" y="166" text-anchor="middle">+60%</text>
+<line class="baseline" x1="112.0" x2="112.0" y1="22" y2="148" />
+<text class="value" x="118.0" y="16">mcp-browser-dev-tools</text>
+<text class="group" x="100" y="52" text-anchor="end">Opus 5.5</text>
+<rect class="bar s3" x="112.0" y="44" width="137.9" height="8" rx="2"><title>Opus 5.5, browser-use: +20%</title></rect>
+<text class="value strong" x="255.9" y="52">+20%</text>
+<text class="group" x="100" y="92" text-anchor="end">Sonnet 5.5</text>
+<rect class="bar s3" x="112.0" y="84" width="359.1" height="8" rx="2"><title>Sonnet 5.5, browser-use: +52%</title></rect>
+<text class="value strong" x="477.1" y="92">+52%</text>
+<text class="group" x="100" y="132" text-anchor="end">Haiku 5.5</text>
+<rect class="bar s3" x="112.0" y="124" width="247.6" height="8" rx="2"><title>Haiku 5.5, browser-use: +36%</title></rect>
+<text class="value strong" x="365.6" y="132">+36%</text>
+</svg>
+</figure>
+      <details>
+        <summary>Details</summary>
+        <p>
+          Averaged over the three models, a task took 10.7 s and 6.7 turns here,
+          against 17.5 s and 7.4 turns with browser-use, and cost $0.029 against
+          $0.038. Opus 5.5 and Sonnet 5.5 took fewer turns here. Haiku 5.5 took
+          10.5 turns here against 9.8 with browser-use: as in the main round,
+          its three <code>research</code> runs read the five articles one at a
+          time instead of with <code>run_tabs</code>, and in its three
+          <code>settings-login</code> runs Chrome delivered no input after the
+          login redirect, which this server reported.
+        </p>
+        <p>
+          The extra time is both the model's and the server's. Per run, the
+          model's own time averaged 11.3 s with browser-use against 7.3 s here,
+          as it wrote Python, with 48% more output tokens; the server's time
+          averaged 5.2 s against 2.8 s. browser-use also starts in a blank tab
+          of its own, so agents first looked around and switched to the task's
+          tab. To fill forms and press buttons, agents often went through
+          JavaScript, setting a field's value or calling
+          <code>click()</code>, instead of the real mouse and keyboard input
+          that this server uses; these test pages accept either.
+        </p>
+        <p>
+          browser-use took fewer turns on two tasks, because one call can run a
+          loop: <code>payment-retry</code> took 6.7 turns against 8.3 here, and
+          <code>research</code> 5.7 against 7.0. Each loop ran one step after
+          another, so both still took longer: 23.3 s against 13.1 s, and 19.7 s
+          against 11.0 s.
+        </p>
+      </details>
+      <details>
+        <summary>How browser-use was run</summary>
+        <ul>
+          <li>
+            The same scenarios, prompts, headless Chrome, and checks as the rest
+            of this page, with the two servers running at the same time for each
+            model. This server's numbers in this section come from this round,
+            so they differ a little from the main one.
+          </li>
+          <li>
+            browser-use 1.0.8 from PyPI, in a virtual environment of
+            its own, attached to the runner's Chrome with
+            <code>BU_CDP_URL</code>, as the other servers attach to it. 1.0.9
+            was three days old; the round used the newest release at least a
+            week old.
+          </li>
+          <li>
+            Claude models only. browser-use's MCP server also has a tool that
+            signs in to its cloud by opening your browser, and one that sends
+            feedback to its maintainers. The runner withholds both, which only
+            Claude Code allows it to do so far.
+          </li>
+          <li>
+            Its telemetry and update checks were off
+            (<code>ANONYMIZED_TELEMETRY=false</code>,
+            <code>BROWSER_USE_NO_UPDATE_CHECK=1</code>); neither changes what
+            its tools do. Its harness leaves a process running after each run,
+            which the runner stops.
+          </li>
+          <li>
+            Every run's record is in
+            <a href="data/comparison-browser-use-2026-11-29.jsonl"
+              ><code>comparison-browser-use-2026-11-29.jsonl</code></a
+            >
+            (2026-11-29, $3.73 in all). One model's runs:
+            <code
+              >node bench/run.mjs --model claude-sonnet-5-5 --modes batch
+              --server browser-use --cdp-port 9336</code
+            >, which installs browser-use with <code>uv</code>.
+          </li>
+        </ul>
+      </details>
+      
 
       <h2 id="by-model">By model</h2>
       <p>
