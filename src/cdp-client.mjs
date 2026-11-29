@@ -2731,6 +2731,9 @@ export class CdpSessionManager {
     if (!target) {
       throw new Error(`No page target found for ${targetId}`);
     }
+    // A tab already on a local file is refused like opening one: from there,
+    // page script could move it to any other local file.
+    assertPageUrlAllowed(target.url, this.config);
 
     // The tab's sessions share its dialog answers, so whichever session
     // answers a dialog first answers it as set.

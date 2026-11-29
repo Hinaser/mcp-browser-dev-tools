@@ -936,6 +936,9 @@ export class FirefoxBidiSessionManager {
     if (!target) {
       throw new Error(`No Firefox browsing context found for ${targetId}`);
     }
+    // A tab already on a local file is refused like opening one: from there,
+    // page script could move it to any other local file.
+    assertPageUrlAllowed(target.url, this.config);
 
     const session = new FirefoxBidiTabSession(target, {
       eventBufferSize: this.config.eventBufferSize,
