@@ -7,6 +7,8 @@ export default [
       ".codex-reviews/**",
       ".husky/_/**",
       ".npm-pack-cache/**",
+      // Benchmark servers installed on first use, such as a Python venv.
+      "bench/.servers/**",
       "node_modules/**",
     ],
   },
