@@ -6,7 +6,10 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
-## [Unreleased]
+## [0.5.8] - 2026-11-29
+
+From a third round of audits, on 0.5.7, which again found no malicious
+code and an npm package identical to its signed tag.
 
 ### Security
 
@@ -14,7 +17,7 @@ release history retroactively.
 
 ### Changed
 
-- The README's Safety section recommends a dedicated profile through `MCP_BROWSER_USER_DATA_DIR`, and says that a working directory of `/` makes every file uploadable.
+- The README's Safety section recommends a dedicated profile through `MCP_BROWSER_USER_DATA_DIR`, says that a working directory of `/` makes every file uploadable and that `MCP_BROWSER_UPLOAD_DIRS` only adds folders, and calls the `file://` check a guardrail, not a sandbox.
 
 ## [0.5.7] - 2026-11-29
 

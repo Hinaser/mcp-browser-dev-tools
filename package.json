@@ -1,7 +1,7 @@
 {
   "name": "mcp-browser-dev-tools",
   "mcpName": "io.github.Hinaser/mcp-browser-dev-tools",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "description": "MCP server for browser use by AI agents: batch actions, waits, and checks into one call on Chrome, Edge, or Firefox (CDP and WebDriver BiDi)",
   "author": "Hinaser <rindo.hinase@gmail.com>",
   "license": "MIT",
