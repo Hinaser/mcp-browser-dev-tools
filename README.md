@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/mcp-browser-dev-tools?label=npm)](https://www.npmjs.com/package/mcp-browser-dev-tools)
 [![npm downloads](https://img.shields.io/npm/dm/mcp-browser-dev-tools)](https://www.npmjs.com/package/mcp-browser-dev-tools)
 
-An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox.
+An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox. Against Playwright MCP and Chrome DevTools MCP, on six browser tasks with six models, it took the fewest turns and the least time with every model ([comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)).
 
 ## Quick Start
 
