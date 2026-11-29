@@ -1344,8 +1344,10 @@
       <p>
         In code mode the model doesn't call MCP tools directly. It writes
         JavaScript for an <code>exec</code> tool, and the MCP tools are
-        functions on a <code>tools</code> object. In my runs, its first step was
-        to print them:
+        functions on a <code>tools</code> object. In my runs the browser tools
+        were deferred: the <code>exec</code> tool's description doesn't list
+        them and tells the model to look them up in <code>ALL_TOOLS</code>. So
+        its first step was to print them:
       </p>
       <pre><code>const x = ALL_TOOLS.filter(x =&gt; /mcp__browser/.test(x.name)); text(x);</code></pre>
       <p>
@@ -1372,21 +1374,20 @@ declare const tools: { mcp__browser__click(args: { … </code></pre>
         hand with my usual setup (GPT-6.2 Sol, the browser server pinned to
         0.5.2, my global AGENTS.md set aside). That time the model looked up
         only the tools it wanted, two at a time, and each entry still carried
-        the instructions: four copies over the session, plus the one in the
-        developer message. How much it costs you depends on how much of the list
-        the model pulls in.
+        the instructions: four copies over the session, plus a shortened one in
+        the developer message. How much it costs you depends on how much of the
+        list the model pulls in.
       </p>
       <p>
         In Codex's source, each MCP tool gets its server's instructions as its
         namespace description (<a
           href="https://github.com/openai/codex/blob/264f7d60f5599fa40f7d1381bca5dff1192bbf02/codex-rs/codex-mcp/src/rmcp_client.rs#L1160-L1174"
           ><code>regular_mcp_tool_info_from_listed_tool</code></a
-        >). The <code>exec</code> tool's own description shows them once per
-        server (<a
+        >). When Codex lists tools in the <code>exec</code> tool's own
+        description, it prints each server's instructions once, as a heading (<a
           href="https://github.com/openai/codex/blob/704ffed1c58ac349c129e459c50c71979dfac6b4/codex-rs/code-mode-protocol/src/description.rs#L386-L396"
           ><code>description.rs</code></a
-        >), but <code>ALL_TOOLS</code> is a flat list, so every entry carries
-        them.
+        >). <code>ALL_TOOLS</code> is a flat list, so every entry carries them.
       </p>
 
       <h2>What I changed</h2>
@@ -1652,14 +1653,15 @@ already know, such as every field of a form, in one call.</code></pre>
 
       <h2>What Codex could do</h2>
       <p>
-        The copies in <code>ALL_TOOLS</code> give the model nothing it doesn't
-        already have. In my runs the developer message held the instructions
-        once, and the <code>exec</code> tool's description lists them once per
-        server. Each entry's name already says which server it belongs to, so
-        the entries could leave the instructions out. In my 0.5.2 run the copies
-        also pushed the list past Codex's output limit, so part of it was cut.
-        Until Codex changes this, short instructions are the part a server
-        author controls.
+        In my runs the developer message named the browser server once, with the
+        first 250 characters of its instructions. The full text reached the
+        model only through the <code>ALL_TOOLS</code> entries, where one copy
+        would have been enough. Codex could show each server's instructions in
+        full once, in the developer message where it already names the server,
+        and leave them out of the entries. Each entry's name already says which
+        server it belongs to. In my 0.5.2 run the copies also pushed the list
+        past Codex's output limit, so part of it was cut. Until Codex changes
+        this, short instructions are the part a server author controls.
       </p>
 
       <h2>Checking your own server</h2>
