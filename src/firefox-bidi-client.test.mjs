@@ -1148,3 +1148,23 @@ test("record_video is Chromium only on Firefox", async () => {
   );
   await assert.rejects(manager.stopVideo("session-1"), /Chromium only/);
 });
+
+test("FirefoxBidiSessionManager refuses file URLs before connecting", async () => {
+  const manager = new FirefoxBidiSessionManager({
+    browserFamily: "firefox",
+    firefoxBidiWsUrl: "ws://127.0.0.1:9",
+  });
+  let connected = false;
+  manager.ensureConnected = async () => {
+    connected = true;
+  };
+  await assert.rejects(
+    manager.createTab("file:///etc/passwd"),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  await assert.rejects(
+    manager.navigate("unknown-session", "file:///etc/passwd"),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  assert.equal(connected, false);
+});

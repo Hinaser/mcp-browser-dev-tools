@@ -63,6 +63,18 @@ test("launchBrowser refuses a switch passed as the url before touching anything"
   assert.equal(touched, false);
 });
 
+test("launchBrowser refuses a file URL unless file URLs are allowed", async () => {
+  await assert.rejects(
+    launchBrowser({
+      config: loadConfig({}),
+      browserFamily: "chromium",
+      url: "file:///etc/passwd",
+      waitMs: 0,
+    }),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+});
+
 test("launchBrowser never sends the launch URL to the doctor check, retries included", async () => {
   const doctorUrls = [];
   let calls = 0;

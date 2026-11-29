@@ -1875,3 +1875,21 @@ test("CDP discovery does not follow redirects", async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test("CdpSessionManager refuses file URLs before reaching the browser", async () => {
+  const manager = new CdpSessionManager({ browserFamily: "chromium" });
+  let sent = false;
+  manager.sendBrowserCommand = async () => {
+    sent = true;
+    return { targetId: "t" };
+  };
+  await assert.rejects(
+    manager.createTab("file:///etc/passwd"),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  await assert.rejects(
+    manager.navigate("unknown-session", "view-source:file:///etc/passwd"),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  assert.equal(sent, false);
+});

@@ -5,7 +5,10 @@ import {
   summarizeNetworkRequests,
 } from "./session-events.mjs";
 import { newSessionId } from "./session-ids.mjs";
-import { DEFAULT_FIREFOX_BIDI_WS_URL } from "./config.mjs";
+import {
+  assertPageUrlAllowed,
+  DEFAULT_FIREFOX_BIDI_WS_URL,
+} from "./config.mjs";
 import {
   answerDialog,
   createDialogAnswers,
@@ -878,9 +881,10 @@ export class FirefoxBidiSessionManager {
   }
 
   async createTab(url = "about:blank") {
-    await this.ensureConnected();
     const targetUrl =
       typeof url === "string" && url.trim() ? url.trim() : "about:blank";
+    assertPageUrlAllowed(targetUrl, this.config);
+    await this.ensureConnected();
     const result = await this.send("browsingContext.create", {
       type: "tab",
     });
@@ -1166,6 +1170,7 @@ export class FirefoxBidiSessionManager {
   }
 
   async navigate(sessionId, url, options = {}) {
+    assertPageUrlAllowed(url, this.config);
     const session = this.getSession(sessionId);
     const waitUntil = normalizeWaitUntil(options.waitUntil);
     const initiatedAt = new Date().toISOString();

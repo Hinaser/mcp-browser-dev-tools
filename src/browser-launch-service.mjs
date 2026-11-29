@@ -17,7 +17,7 @@ import {
   buildBrowserLaunchArgs,
   findBrowserExecutable,
 } from "./browser-launcher.mjs";
-import { isLoopbackHost } from "./config.mjs";
+import { assertPageUrlAllowed, isLoopbackHost } from "./config.mjs";
 import { collectDoctorReport } from "./doctor.mjs";
 
 const FIREFOX_BIDI_SERVER_FILENAME = "WebDriverBiDiServer.json";
@@ -584,6 +584,7 @@ export async function launchBrowser(
   const family = resolveLaunchFamily(config.browserFamily, browserFamily);
   const targetUrl = normalizeStringValue(url) ?? "about:blank";
   assertLaunchUrl(targetUrl);
+  assertPageUrlAllowed(targetUrl, config);
   const resolvedPort =
     normalizeIntegerValue(port, "port", { minimum: 1 }) ??
     resolveDefaultPort(config, family);

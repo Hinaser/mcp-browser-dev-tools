@@ -4,6 +4,7 @@ import { TOOL_GROUPS } from "./tool-sets.mjs";
 import assert from "node:assert/strict";
 
 import {
+  assertPageUrlAllowed,
   DEFAULT_BROWSER_FAMILY,
   DEFAULT_CDP_BASE_URL,
   DEFAULT_EVENT_BUFFER_SIZE,
@@ -51,6 +52,38 @@ test("isLoopbackOrigin accepts loopback hosts only", () => {
   assert.equal(isLoopbackOrigin("http://192.0.2.10:9222"), false);
 });
 
+test("assertPageUrlAllowed refuses file URLs unless they are allowed", () => {
+  for (const url of [
+    "file:///etc/passwd",
+    "FILE:///etc/passwd",
+    " file:///etc/passwd",
+    "fi\tle:///etc/passwd",
+    "view-source:file:///etc/passwd",
+    "view-source:view-source:file:///etc/passwd",
+  ]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+      url,
+    );
+    assert.doesNotThrow(() =>
+      assertPageUrlAllowed(
+        url,
+        loadConfig({ MCP_BROWSER_ALLOW_FILE_URLS: "1" }),
+      ),
+    );
+  }
+  for (const url of [
+    "https://example.com",
+    "about:blank",
+    "data:text/html,<p>hi</p>",
+    "view-source:https://example.com",
+    "chrome://version",
+  ]) {
+    assert.doesNotThrow(() => assertPageUrlAllowed(url, loadConfig({})), url);
+  }
+});
+
 test("isLoopbackHost accepts loopback hostnames only", () => {
   assert.equal(isLoopbackHost("127.0.0.1"), true);
   assert.equal(isLoopbackHost("localhost"), true);
@@ -83,6 +116,7 @@ test("loadConfig applies defaults", () => {
     allowRemoteCdp: false,
     enableEvaluate: true,
     enableUnsafeLaunchArgs: false,
+    allowFileUrls: false,
     eventBufferSize: DEFAULT_EVENT_BUFFER_SIZE,
     logLevel: DEFAULT_LOG_LEVEL,
     debugStdio: false,
