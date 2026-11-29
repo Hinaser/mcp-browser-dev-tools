@@ -46,9 +46,9 @@ Your agent gets 46 browser tools over MCP: open or attach to tabs, click, type, 
 
 ## Why This One
 
-- **Fewer round trips.** Every model turn costs thinking time and tokens, so the agent does more with each call. In our benchmark, batching halved the turns Sonnet 5.5 needed to sign up through a form.
+- **Fewer round trips.** Every model turn costs thinking time and tokens, so the agent does more with each call. In the benchmark, signing up through a form took 3.8 turns on average over six models, against 6.5 with Playwright MCP and 8.2 with Chrome DevTools MCP.
 - **Actions say what they did.** A click, a typed value, or a whole batch comes back with what changed on the page once it settles: controls that appeared, disappeared, or changed, new text such as an error or a toast, console errors, and after a navigation the new page's controls. The agent can confirm the result without another look at the page.
-- **Many pages at once.** Research over several pages happens side by side: `run_tabs` opens them together and `read_text` brings back what they say. In our benchmark, reading five slow pages took Sonnet 5.5 8.5 s and 4 turns instead of 28 s and 6.
+- **Many pages at once.** Research over several pages happens side by side: `run_tabs` opens them together and `read_text` brings back what they say. In the benchmark, reading five slow pages took 16.2 s and 5.5 turns on average over six models, against 34.6 s and 8.8 with Playwright MCP.
 - **Calm on real pages.** Waits end on whichever outcome shows up, actions wait out a covering banner or a button that isn't enabled yet, and if a step fails the reply lists the page's controls, so the next try is an informed one.
 - **Right where you work.** It attaches to the browser you already use, with its logins, tabs, and extensions, and speaks to Chrome, Edge, and Firefox with the same tools.
 - **A debugger at hand.** Console messages with stack traces, network requests and HAR export, cookies and storage, and a one-call debug report.
@@ -151,16 +151,17 @@ The result lists every tab in the order given, each with its steps' results: her
 
 ## Measured
 
-Median of 3 runs on the current build, from the benchmark in [PERFORMANCE.md](PERFORMANCE.md). "One action per call" disallows `run_steps` and `run_tabs`.
+Six models ran six browser tasks three times each with this server, Playwright MCP, and Chrome DevTools MCP, each server with its own headless Chrome and all three at the same time: 324 runs, all passed. The tasks are a sign-up behind a late cookie banner, a payment that fails until retried, settings behind a login redirect, five slow pages to read, one row to archive among identical buttons, and a layout to measure after a view switch. A run passes only if the page recorded the right outcome and the agent's reply has what the page showed.
 
-| Task                                | Sonnet 5.5, one action per call | Sonnet 5.5 with batching | Opus 5.5 with batching |
-| ----------------------------------- | ------------------------------- | ------------------------ | ---------------------- |
-| Sign up through a form              | 15.0 s · 9 turns                | 10.2 s · 4 turns         | 11.5 s · 4 turns       |
-| Pay, retrying declined attempts     | 20.6 s · 8 turns                | 19.1 s · 8 turns         | 18.9 s · 9 turns       |
-| Sign in, then change settings       | 16.2 s · 11 turns               | 17.5 s · 7 turns         | 18.2 s · 8 turns       |
-| Read five pages from a results list | 27.7 s · 6 turns                | 8.5 s · 4 turns          | 11.8 s · 5 turns       |
+| Per task, average over the six models | Time       | Turns   | Cost       |
+| ------------------------------------- | ---------- | ------- | ---------- |
+| mcp-browser-dev-tools 0.5.8           | **16.8 s** | **5.5** | **$0.042** |
+| Playwright MCP 0.0.86                 | 23.4 s     | 7.6     | $0.047     |
+| Chrome DevTools MCP 1.14.0            | 22.4 s     | 8.3     | $0.053     |
 
-Every form run started with `get_snapshot` and acted by ref, without being told to. Each payment click waits for the page to settle and reports the decline or the receipt, so the agents could retry from each reply. The last row uses `run_tabs`. Eight models (Claude Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5, and Haiku 4.5; GPT-6-Astra, GPT-6.1 Sol, and GPT-6-Luna) ran the same four tasks with the default tool set: 95 of those 96 runs passed, and PERFORMANCE.md has the time, cost, and turns for each, the charts, and how the runs were set up.
+It took the least time with every model and the fewest turns with five of the six. The lead comes from multi-step tasks; on the two shortest the turns are level, and Playwright MCP cost slightly less with Opus 5.5 and Sonnet 5.5. With the three Claude models, browser-use's MCP server took 17.5 s per task against 10.7 s here.
+
+The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has every model and task, how each run works, and every run's record. [PERFORMANCE.md](PERFORMANCE.md) has the method, earlier runs, and a run with one action per call against batching.
 
 ## Tools
 
@@ -210,7 +211,7 @@ Playwright is the better choice for deterministic automation and end-to-end test
 - [Tools](docs/tools.md): every tool, locator syntax, and `run_steps` in full
 - [Configuration](docs/configuration.md): MCP clients, browser launching and profiles, environment variables
 - [Manual Verification And Troubleshooting](docs/setup.md): Windows, WSL, Linux, and macOS walkthroughs
-- [Performance](PERFORMANCE.md): benchmark method and results across models
+- [Performance](PERFORMANCE.md): how the benchmark works and runs, and earlier results; the latest are on the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)
 - [Architecture](docs/architecture.md)
 - [Changelog](CHANGELOG.md)
 

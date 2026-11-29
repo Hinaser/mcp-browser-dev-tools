@@ -1,14 +1,18 @@
 # Performance
 
-How fast an AI agent finishes browser tasks through this MCP server, and what it costs. Except in [Against other servers](#against-other-servers) and [0.5.0 against 0.4.1](#050-against-041), which measure later builds, every number here is for build `f00bf00`, measured on 2026-10-04 with Chrome 154 headless, Node.js 24.20, and macOS 26.6 on Apple Silicon. Earlier builds' numbers are in this file's history; the previous run, on build `38d4ed2`, is the "before" in the comparisons below. Haiku 5.5, released after that run, was measured on 2026-10-11 on build `c4bbf40` (version 0.4.0) with Chrome 155; that build lists the same default tools as `f00bf00`, so its numbers compare with the others.
+How fast an AI agent finishes browser tasks through this MCP server, and what it costs: how the benchmark works, how to run it, and what earlier runs found.
 
-Seven models at medium effort ran the four [scenarios](#scenarios) 3 times each with the default tool set (`batch` mode), and Sonnet 5.5 ran them again with one action per call (`single` mode): 96 runs, all passed, $11.72 in total. Haiku 5.5 then ran the four scenarios 3 times in `batch` mode: 12 runs, 11 passed, $0.04. Haiku 4.5's `research` runs were repeated after a fixture fix (see [Method](#method)). Each chart bar is the median of 3 runs, or for a model's bar, the average over the scenarios of each scenario's median.
+## Latest results
 
-## Against other servers
+The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has the latest run: six models, six scenarios, and three runs of each with this server, Playwright MCP, and Chrome DevTools MCP side by side, and a second round with browser-use's MCP server and the Claude models. It is built by `bench/site.mjs` from the published records in [`docs/data/`](docs/data/), so its numbers are the records' own; this file does not repeat them. The README's Measured section summarizes them and is updated with each run.
 
-Six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running. The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has the latest run, against 0.5.8 (324 runs, all passed, $15.79): the per-model and per-scenario numbers, a feature comparison that includes Claude in Chrome, and every run's record (`docs/data/`). A second round there runs browser-use 1.0.8's MCP server beside this server with the three Claude models (108 runs, all passed, $3.73): this server took less time and cost less with all three.
+## History
 
-The same benchmark was run against five releases on 2026-11-28 and 29. Per task, the average over the models of each model's average over the scenarios of each scenario's median; in parentheses, Playwright MCP and Chrome DevTools MCP in the same run:
+Earlier runs, newest first, each with its date and build. Builds, models, and Chrome versions differ between sections, so compare numbers within a section.
+
+### Against other servers, release by release (2026-11-28 and 29)
+
+Six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running. The same benchmark was run against five releases on 2026-11-28 and 29. Per task, the average over the models of each model's average over the scenarios of each scenario's median; in parentheses, Playwright MCP and Chrome DevTools MCP in the same run:
 
 | This server | Wall time               | Turns          | Cost                    |
 | ----------- | ----------------------- | -------------- | ----------------------- |
@@ -24,7 +28,45 @@ The same benchmark was run against five releases on 2026-11-28 and 29. Per task,
 - **0.5.3** cuts the instructions to two short sentences (127 characters) and moves the rest into the tool descriptions, and returns compact JSON. It is the cheapest on average and with four of the six models; with the GPT models it is now level with Playwright MCP, and Playwright MCP costs a little less with Opus 5.5 and Haiku 5.5. Sonnet 5.5's lead in this run comes from two of Playwright MCP's Sonnet runs of `settings-login`, which took 20 and 29 turns because clicks had no effect; in the same hour this server reported Chrome delivering no input in two Opus runs, which may or may not be the same cause.
 - **0.5.8** carries the security fixes of 0.5.5 to 0.5.8, which do not change how the tasks run. It takes the least time with every model and the fewest turns with five of the six. Haiku 5.5 took 9.7 turns against Playwright MCP's 9.5: in all three of its `settings-login` runs Chrome delivered no input after the login redirect, which this server reported and Haiku worked around with JavaScript, and two of its `research` runs read the articles one by one instead of with `run_tabs`. It is the cheapest on average and with four of the six; Playwright MCP costs a little less with Opus 5.5 and Sonnet 5.5.
 
-## Model comparison
+On 2026-11-29 a second round ran browser-use 1.0.8's MCP server beside 0.5.8 with the three Claude models; its numbers are on the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html#browser-use).
+
+### 0.5.0 against 0.4.1 (2026-11-28)
+
+This section compares two later builds: `0535a23`, which is 0.4.1 plus the `board-archive` and `compact-layout` scenarios, and `c96ea0d`, which adds the 0.5.0 changes to how the server answers (scoped locators, a one-line element in action results, the wait before a batch reads the page, the wait for transitions after an action, and `inspect_element` out of the default set). Six models at medium effort ran the six scenarios 3 times each on both builds at the same time on 2026-11-28, with Chrome 158 and nothing else running on the machine: 216 runs, $12.45 in total.
+
+Per task: the average over the six scenarios of each scenario's median, 0.4.1 → 0.5.0.
+
+| Model       | OK            | Wall time       | Turns     | Cost                | Response chars |
+| ----------- | ------------- | --------------- | --------- | ------------------- | -------------- |
+| Fable 5.2   | 18/18 → 18/18 | 10.2 s → 10.1 s | 5.7 → 5.5 | $0.170 → $0.155     | 9,581 → 5,596  |
+| Opus 5.5    | 18/18 → 18/18 | 15.3 s → 15.4 s | 6.5 → 6.5 | $0.085 → $0.074     | 9,158 → 4,385  |
+| Sonnet 5.5  | 18/18 → 18/18 | 13.1 s → 13.7 s | 5.8 → 6.5 | $0.038 → $0.036     | 8,644 → 4,597  |
+| Haiku 5.5   | 18/18 → 18/18 | 13.4 s → 10.7 s | 8.2 → 7.8 | $0.0029 → $0.0027   | 9,042 → 4,834  |
+| GPT-6.1 Sol | 18/18 → 18/18 | 23.5 s → 22.7 s | 5.5 → 5.5 | $0.054 → $0.046\*   | 8,384 → 4,289  |
+| GPT-6-Luna  | 16/18 → 17/18 | 24.0 s → 23.6 s | 6.2 → 6.2 | $0.0037 → $0.0035\* | 8,907 → 4,400  |
+
+\* Estimated from list prices, as described under [Method](#method). The GPT runs here loaded the maintainer's global `~/.codex/AGENTS.md`, on both builds alike, so their absolute numbers do not compare with the GPT rows in the `f00bf00` section below, which were measured without it.
+
+1. **The tools return about half as much text.** Response characters per task fell by 42% to 52% for every model, because an action now names its element in one line instead of returning its attributes, box, styles, and HTML. `signup` went from 11,900 to 3,284 characters for four of the six models.
+2. **Cost per task fell 5% to 14%**: 14% for Opus 5.5 and GPT-6.1 Sol, 9% for Fable 5.2, and 5% to 7% for Sonnet 5.5, Haiku 5.5, and GPT-6-Luna. Tool results are a smaller share of the cost than the tool definitions and the model's own output, so halving them saves a tenth.
+3. **Turns and wall time did not change.** Three models took the same number of turns, two took fewer, and Sonnet 5.5 took more (5.8 to 6.5), and no model's wall time moved by more than 0.8 s except Haiku 5.5's, which fell because two of its three 0.4.1 runs of `payment-retry` waited out a timeout of its own `wait_for` (30 s and 15 s) and one of its 0.5.0 runs did (15 s). With 3 runs per scenario, per-scenario medians differ by a turn or two in both directions (Fable 5.2 `board-archive` 8 → 6, Opus 5.5 `settings-login` 9 → 7, and `payment-retry` up by one or two turns for five models).
+4. **No run read a layout in mid-transition.** In `compact-layout`, 3 of 18 runs on 0.4.1 read widths and font sizes while the 400 ms transition was still running and had to read again; on 0.5.0 none did, since the click returns once the transition has ended.
+5. **Models used scoped locators without being told to.** Four of the six models (Fable 5.2, Opus 5.5, GPT-6.1 Sol, and GPT-6-Luna) wrote `a >> b` in every `board-archive` run, 12 times in all, for the row's Archive button or the dialog's. No run on either build clicked through `evaluate_js`.
+6. **Models still pad with waits.** About a third of `compact-layout` runs slept or set a timer before reading on both builds (6 and 7 of 18), although on 0.5.0 the read would have waited by itself.
+7. **`query_elements` was not worth a place in the default set.** An earlier 0.5.0 build listed it by default: models called it 5 times in 108 runs and read the layout with one `evaluate_js` expression that relates each title to its card, which takes two `query_elements` calls. It is now in the `state` group, and the default definitions are 16.8k characters, down from 17.0k.
+8. **GPT-6-Luna's three failures were its own.** On 0.4.1 it stopped after two payment attempts in one run and archived nothing in another; on 0.5.0 one run measured the wrong element with its own script.
+
+After this run, the element line of an action changed once more (`e944474`): it gives the role and name only, since the state read at the moment of a click ("Processing…", disabled) contradicted the `changes` read after the page settled. `payment-retry` alone was then run again on both builds with four models, 3 times each: GPT-6.1 Sol took 6 turns against 7 and Sonnet 5.5 7 against 8, while Opus 5.5 took 9 against 7 and Haiku 5.5 13 against 11, so that scenario stays within a turn or two either way.
+
+A first run of the 0.5.0 build, made while test suites and other headless browsers were running on the same machine, lost its clicks after the login redirect in 12 of 18 `settings-login` runs, against 1 of 18 on 0.4.1 an hour earlier. Run side by side on a quiet machine, both builds passed 6 of 6 and the full run above had none. The numbers here are from the quiet run; see [Method](#method) for why builds are compared in the same window.
+
+### Build `f00bf00`, four scenarios (2026-10-04)
+
+Every number in this section is for build `f00bf00`, measured on 2026-10-04 with Chrome 154 headless, Node.js 24.20, and macOS 26.6 on Apple Silicon. Earlier builds' numbers are in this file's git history; the previous run, on build `38d4ed2`, is the "before" in the comparisons below. Haiku 5.5, released after that run, was measured on 2026-10-11 on build `c4bbf40` (version 0.4.0) with Chrome 155; that build lists the same default tools as `f00bf00`, so its numbers compare with the others.
+
+Seven models at medium effort ran the four [scenarios](#scenarios) 3 times each with the default tool set (`batch` mode), and Sonnet 5.5 ran them again with one action per call (`single` mode): 96 runs, all passed, $11.72 in total. Haiku 5.5 then ran the four scenarios 3 times in `batch` mode: 12 runs, 11 passed, $0.04. Haiku 4.5's `research` runs were repeated after a fixture fix (see [Method](#method)). Each chart bar is the median of 3 runs, or for a model's bar, the average over the scenarios of each scenario's median.
+
+#### Models
 
 ![Wall time per task by model](docs/images/bench-model-wall-time.svg)
 
@@ -58,37 +100,7 @@ Per task: the average over the four scenarios of each scenario's median wall tim
 9. **No run needed a tool outside the default set**, and none called `more_tools`.
 10. **Haiku 5.5 is the cheapest Claude model by far, $0.003 per task**, a fifteenth of Haiku 4.5 and about GPT-6-Luna's price, and at 14.8 s it sits between Sonnet and Opus. Unlike Haiku 4.5, it used `run_tabs` in every `research` run: 8.3 s and 4 turns instead of 44.0 s and 18. It takes more turns on forms than Sonnet (7–10 on `signup` against 4), filling the form in several calls and checking with `get_snapshot` between them. Its `payment-retry` takes 30.2 s on 13 turns, the most turns of any model on that scenario: in every run it adds `wait_for` calls after clicks although the click's reply already reported the decline or the receipt, and in two runs the last wait was for the Pay button to be enabled again after the receipt had replaced it, which timed out after 30 s and 15 s. Its one failure was in the reply, not on the page: it wrote the first codename with a character missing, corrected it after listing the others, and the check reads the first occurrence of each codename in order.
 
-## 0.5.0 against 0.4.1
-
-This section compares two later builds: `0535a23`, which is 0.4.1 plus the `board-archive` and `compact-layout` scenarios, and `c96ea0d`, which adds the 0.5.0 changes to how the server answers (scoped locators, a one-line element in action results, the wait before a batch reads the page, the wait for transitions after an action, and `inspect_element` out of the default set). Six models at medium effort ran the six scenarios 3 times each on both builds at the same time on 2026-11-28, with Chrome 158 and nothing else running on the machine: 216 runs, $12.45 in total.
-
-Per task: the average over the six scenarios of each scenario's median, 0.4.1 → 0.5.0.
-
-| Model       | OK            | Wall time       | Turns     | Cost                | Response chars |
-| ----------- | ------------- | --------------- | --------- | ------------------- | -------------- |
-| Fable 5.2   | 18/18 → 18/18 | 10.2 s → 10.1 s | 5.7 → 5.5 | $0.170 → $0.155     | 9,581 → 5,596  |
-| Opus 5.5    | 18/18 → 18/18 | 15.3 s → 15.4 s | 6.5 → 6.5 | $0.085 → $0.074     | 9,158 → 4,385  |
-| Sonnet 5.5  | 18/18 → 18/18 | 13.1 s → 13.7 s | 5.8 → 6.5 | $0.038 → $0.036     | 8,644 → 4,597  |
-| Haiku 5.5   | 18/18 → 18/18 | 13.4 s → 10.7 s | 8.2 → 7.8 | $0.0029 → $0.0027   | 9,042 → 4,834  |
-| GPT-6.1 Sol | 18/18 → 18/18 | 23.5 s → 22.7 s | 5.5 → 5.5 | $0.054 → $0.046\*   | 8,384 → 4,289  |
-| GPT-6-Luna  | 16/18 → 17/18 | 24.0 s → 23.6 s | 6.2 → 6.2 | $0.0037 → $0.0035\* | 8,907 → 4,400  |
-
-\* Estimated from list prices, as above. The GPT runs here loaded the maintainer's global `~/.codex/AGENTS.md`, on both builds alike, so their absolute numbers do not compare with the GPT rows above, which were measured without it.
-
-1. **The tools return about half as much text.** Response characters per task fell by 42% to 52% for every model, because an action now names its element in one line instead of returning its attributes, box, styles, and HTML. `signup` went from 11,900 to 3,284 characters for four of the six models.
-2. **Cost per task fell 5% to 14%**: 14% for Opus 5.5 and GPT-6.1 Sol, 9% for Fable 5.2, and 5% to 7% for Sonnet 5.5, Haiku 5.5, and GPT-6-Luna. Tool results are a smaller share of the cost than the tool definitions and the model's own output, so halving them saves a tenth.
-3. **Turns and wall time did not change.** Three models took the same number of turns, two took fewer, and Sonnet 5.5 took more (5.8 to 6.5), and no model's wall time moved by more than 0.8 s except Haiku 5.5's, which fell because two of its three 0.4.1 runs of `payment-retry` waited out a timeout of its own `wait_for` (30 s and 15 s) and one of its 0.5.0 runs did (15 s). With 3 runs per scenario, per-scenario medians differ by a turn or two in both directions (Fable 5.2 `board-archive` 8 → 6, Opus 5.5 `settings-login` 9 → 7, and `payment-retry` up by one or two turns for five models).
-4. **No run read a layout in mid-transition.** In `compact-layout`, 3 of 18 runs on 0.4.1 read widths and font sizes while the 400 ms transition was still running and had to read again; on 0.5.0 none did, since the click returns once the transition has ended.
-5. **Models used scoped locators without being told to.** Four of the six models (Fable 5.2, Opus 5.5, GPT-6.1 Sol, and GPT-6-Luna) wrote `a >> b` in every `board-archive` run, 12 times in all, for the row's Archive button or the dialog's. No run on either build clicked through `evaluate_js`.
-6. **Models still pad with waits.** About a third of `compact-layout` runs slept or set a timer before reading on both builds (6 and 7 of 18), although on 0.5.0 the read would have waited by itself.
-7. **`query_elements` was not worth a place in the default set.** An earlier 0.5.0 build listed it by default: models called it 5 times in 108 runs and read the layout with one `evaluate_js` expression that relates each title to its card, which takes two `query_elements` calls. It is now in the `state` group, and the default definitions are 16.8k characters, down from 17.0k.
-8. **GPT-6-Luna's three failures were its own.** On 0.4.1 it stopped after two payment attempts in one run and archived nothing in another; on 0.5.0 one run measured the wrong element with its own script.
-
-After this run, the element line of an action changed once more (`e944474`): it gives the role and name only, since the state read at the moment of a click ("Processing…", disabled) contradicted the `changes` read after the page settled. `payment-retry` alone was then run again on both builds with four models, 3 times each: GPT-6.1 Sol took 6 turns against 7 and Sonnet 5.5 7 against 8, while Opus 5.5 took 9 against 7 and Haiku 5.5 13 against 11, so that scenario stays within a turn or two either way.
-
-A first run of the 0.5.0 build, made while test suites and other headless browsers were running on the same machine, lost its clicks after the login redirect in 12 of 18 `settings-login` runs, against 1 of 18 on 0.4.1 an hour earlier. Run side by side on a quiet machine, both builds passed 6 of 6 and the full run above had none. The numbers here are from the quiet run; see [Method](#method) for why builds are compared in the same window.
-
-## Batching
+#### Batching
 
 Sonnet 5.5 with one action per call (`single`: `run_steps` and `run_tabs` disallowed) against Sonnet and Opus with the default tool set:
 
@@ -104,11 +116,11 @@ Sonnet 5.5 with one action per call (`single`: `run_steps` and `run_tabs` disall
 4. **Without `run_tabs`, agents look for a shortcut.** Every `single` run of `research` first tried to `fetch()` the articles from the page with `evaluate_js`, which the browser blocks across origins, then navigated to them one by one.
 5. **Tool definitions are a large share of the input tokens.** They are sent (and cached) on every turn, so cost grows with turns more than with page content. A `get_snapshot` of the settings page is 6 lines; the same page from `get_document` is several kilobytes.
 
-## Results
+#### Results by model
 
 Median of 3 runs, with the range in parentheses when runs differ. The column meanings are under [Method](#method).
 
-### Sonnet 5.5, medium effort, `single` mode
+##### Sonnet 5.5, medium effort, `single` mode
 
 | Scenario         | OK  | Wall time              | Turns      | Tool calls | Server time            | Response chars      | Input tokens         | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ---------- | ---------- | ---------------------- | ------------------- | -------------------- | ---------------- | ---------------------- |
@@ -117,7 +129,7 @@ Median of 3 runs, with the range in parentheses when runs differ. The column mea
 | `settings-login` | 3/3 | 16.2 s (14.1 s–16.6 s) | 11 (10–11) | 10 (9–10)  | 2.8 s (2.8 s–2.8 s)    | 10.9k (10.6k–10.9k) | 85.6k (70.9k–86.0k)  | 1.1k (1.0k–1.1k) | $0.059 ($0.054–$0.059) |
 | `research`       | 3/3 | 27.7 s (24.5 s–34.0 s) | 6 (6–14)   | 5 (5–13)   | 15.1 s (10.6 s–15.2 s) | 8.6k (8.3k–12.1k)   | 66.9k (66.6k–123.9k) | 0.8k (0.8k–1.5k) | $0.047 ($0.047–$0.076) |
 
-### Fable 5.1, medium effort, `batch` mode
+##### Fable 5.1, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns   | Tool calls | Server time         | Response chars      | Input tokens           | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ------- | ---------- | ------------------- | ------------------- | ---------------------- | ---------------- | ---------------------- |
@@ -126,7 +138,7 @@ Median of 3 runs, with the range in parentheses when runs differ. The column mea
 | `settings-login` | 3/3 | 39.9 s (31.7 s–54.3 s) | 7       | 6          | 2.1 s (2.1 s–2.1 s) | 15.3k (15.3k–17.6k) | 107.9k (107.8k–110.4k) | 0.9k (0.9k–1.1k) | $0.278 ($0.275–$0.301) |
 | `research`       | 3/3 | 23.3 s (21.3 s–28.4 s) | 4       | 3          | 1.7 s (1.7 s–1.7 s) | 11.0k (10.7k–11.0k) | 56.9k (56.8k–56.9k)    | 0.6k (0.6k–0.6k) | $0.226 ($0.220–$0.226) |
 
-### Opus 5.5, medium effort, `batch` mode
+##### Opus 5.5, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns   | Tool calls | Server time          | Response chars      | Input tokens        | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ------- | ---------- | -------------------- | ------------------- | ------------------- | ---------------- | ---------------------- |
@@ -135,7 +147,7 @@ Median of 3 runs, with the range in parentheses when runs differ. The column mea
 | `settings-login` | 3/3 | 18.2 s (17.3 s–18.4 s) | 8 (7–9) | 7 (6–8)    | 1.9 s (1.9 s–2.1 s)  | 16.0k (16.0k–16.0k) | 95.8k (95.1k–96.2k) | 0.9k (0.8k–1.0k) | $0.105 ($0.101–$0.109) |
 | `research`       | 3/3 | 11.8 s (11.4 s–13.7 s) | 5       | 4          | 1.7 s (1.7 s–1.7 s)  | 10.7k (10.7k–10.7k) | 49.8k (49.8k–49.9k) | 0.6k (0.6k–0.7k) | $0.080 ($0.080–$0.080) |
 
-### Sonnet 5.5, medium effort, `batch` mode
+##### Sonnet 5.5, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns   | Tool calls | Server time         | Response chars      | Input tokens        | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ------- | ---------- | ------------------- | ------------------- | ------------------- | ---------------- | ---------------------- |
@@ -144,7 +156,7 @@ Median of 3 runs, with the range in parentheses when runs differ. The column mea
 | `settings-login` | 3/3 | 17.5 s (16.0 s–18.5 s) | 7       | 6          | 2.1 s (1.9 s–2.1 s) | 16.0k (15.4k–16.0k) | 93.9k (93.8k–95.7k) | 0.9k (0.8k–0.9k) | $0.061 ($0.060–$0.061) |
 | `research`       | 3/3 | 8.5 s (8.4 s–9.4 s)    | 4       | 3          | 1.7 s (1.7 s–1.7 s) | 10.7k (10.7k–10.7k) | 49.3k (49.2k–49.3k) | 0.5k (0.5k–0.5k) | $0.042 ($0.042–$0.043) |
 
-### Haiku 4.5, medium effort, `batch` mode
+##### Haiku 4.5, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns      | Tool calls | Server time          | Response chars      | Input tokens           | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ---------- | ---------- | -------------------- | ------------------- | ---------------------- | ---------------- | ---------------------- |
@@ -153,7 +165,7 @@ Median of 3 runs, with the range in parentheses when runs differ. The column mea
 | `settings-login` | 3/3 | 20.0 s (18.8 s–20.3 s) | 7 (7–8)    | 6 (6–7)    | 2.0 s (1.9 s–2.6 s)  | 15.6k (14.3k–16.1k) | 108.1k (107.8k–126.6k) | 1.4k (1.4k–1.5k) | $0.037 ($0.036–$0.040) |
 | `research`       | 3/3 | 44.0 s (38.4 s–46.3 s) | 18 (17–19) | 17 (16–18) | 9.4 s (9.4 s–11.4 s) | 24.0k (23.7k–24.7k) | 318.7k (298.4k–337.6k) | 2.6k (2.4k–2.7k) | $0.073 ($0.069–$0.076) |
 
-### Haiku 5.5, medium effort, `batch` mode
+##### Haiku 5.5, medium effort, `batch` mode
 
 Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the top.
 
@@ -164,7 +176,7 @@ Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the t
 | `settings-login` | 3/3 | 10.1 s (9.4 s–12.9 s)  | 7 (7–10)   | 6 (6–9)    | 2.1 s (2.1 s–2.3 s)   | 13.5k (13.5k–14.6k) | 83.5k (83.5k–118.4k)   | 0.9k (0.8k–1.3k) | $0.003 ($0.003–$0.004) |
 | `research`       | 2/3 | 8.3 s (8.2 s–8.6 s)    | 4 (4–5)    | 3 (3–4)    | 1.7 s (1.7 s–1.7 s)   | 10.7k (10.7k–11.3k) | 53.1k (52.9k–54.3k)    | 0.6k (0.5k–0.8k) | $0.002 ($0.002–$0.003) |
 
-### GPT-6-Astra, medium effort, `batch` mode
+##### GPT-6-Astra, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns   | Tool calls | Server time         | Response chars      | Input tokens           | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ------- | ---------- | ------------------- | ------------------- | ---------------------- | ---------------- | ---------------------- |
@@ -173,7 +185,7 @@ Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the t
 | `settings-login` | 3/3 | 29.9 s (27.8 s–30.6 s) | 5       | 4          | 1.9 s (1.9 s–1.9 s) | 13.8k (13.8k–13.8k) | 122.9k (120.5k–123.0k) | 0.4k (0.4k–0.4k) | $0.393 ($0.373–$0.397) |
 | `research`       | 3/3 | 29.5 s (28.3 s–29.6 s) | 4 (4–5) | 3 (3–4)    | 1.7 s (1.7 s–1.7 s) | 10.6k (10.2k–11.0k) | 100.9k (98.9k–119.8k)  | 0.3k (0.3k–0.3k) | $0.380 ($0.364–$0.445) |
 
-### GPT-6.1 Sol, medium effort, `batch` mode
+##### GPT-6.1 Sol, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns   | Tool calls | Server time         | Response chars      | Input tokens           | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ------- | ---------- | ------------------- | ------------------- | ---------------------- | ---------------- | ---------------------- |
@@ -182,7 +194,7 @@ Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the t
 | `settings-login` | 3/3 | 35.2 s (29.6 s–51.8 s) | 5 (5–8) | 4 (4–7)    | 1.9 s (1.9 s–3.2 s) | 13.8k (11.6k–13.8k) | 123.4k (123.1k–199.1k) | 0.4k (0.4k–0.6k) | $0.070 ($0.070–$0.129) |
 | `research`       | 3/3 | 31.4 s (27.2 s–34.8 s) | 5       | 4          | 1.7 s (1.7 s–1.7 s) | 11.5k (11.5k–11.8k) | 123.5k (122.9k–125.5k) | 0.4k (0.3k–0.4k) | $0.070 ($0.070–$0.072) |
 
-### GPT-6-Luna, medium effort, `batch` mode
+##### GPT-6-Luna, medium effort, `batch` mode
 
 | Scenario         | OK  | Wall time              | Turns      | Tool calls | Server time         | Response chars      | Input tokens           | Output tokens    | Cost                   |
 | ---------------- | --- | ---------------------- | ---------- | ---------- | ------------------- | ------------------- | ---------------------- | ---------------- | ---------------------- |
@@ -200,7 +212,7 @@ Measured on 2026-10-11 on build `c4bbf40` with Chrome 155; see the note at the t
 - **Agent.** `claude -p` with `--model` and `--effort`, isolated from the machine it runs on: `--setting-sources ""` (no user or project `CLAUDE.md` or settings), `--strict-mcp-config` with only this server, `--tools ""` (no built-in tools such as Bash or Read), and `--allowedTools mcp__browser`. The runner opens the tab and gives the agent its URL. Until `7d07f25` the prompt also gave the tab's target id and asked the agent to attach to it, which suits only this server's `attach_tab`; since then every agent finds the tab itself: with this server, by `list_tabs` and then `attach_tab` before 0.5.1, and by `attach_tab` with the URL from 0.5.1.
 - **GPT models.** `codex exec --json` with `--ignore-user-config`, `--ephemeral`, a read-only sandbox, only this server (its tools approved in advance), and Codex's built-in browser, shell, web, app, and plugin tools turned off. Codex calls MCP tools through its code-mode `exec` tool, which stays on. Codex also loads the user's global `~/.codex/AGENTS.md` whatever the flags, so that file was moved aside during the GPT runs, matching the Claude runs, which load no user instructions. `--codex <path>` runs a newer Codex CLI than the one on `PATH`; GPT-6.2 Sol needs 0.172.0 or later.
 - **Gemini models.** `agy -p` with `--output-format stream-json`, the model id with its effort (`gemini-4-neon-medium`), and the server's tools loaded up front from a per-run `.agents/mcp_config.json`. The Antigravity CLI cannot hide its built-in tools (shell, files, web, its own browser, subagents), so a per-run `PreToolUse` hook (`bench/agy-hook.mjs`) denies every tool call except the server's tools by exact name, and `--settings` adds deny rules for commands, files, and URLs. The user's own settings still load; the ones that matter are overridden by `--settings`. Each run's saved conversation is deleted afterwards.
-- **Other servers.** `--server playwright-mcp`, `--server chrome-devtools-mcp`, or `--server browser-use` runs the same scenarios against Playwright MCP, Chrome DevTools MCP, or browser-use's MCP server instead (`bench/servers.mjs`): a pinned release installed into `bench/.servers/` on first use (browser-use from PyPI with `uv`), with its default tool set, attached to the runner's headless Chrome. browser-use runs with Claude models only, because the runner withholds its cloud sign-in and feedback tools, which only Claude Code supports so far. They run behind `bench/mcp-proxy.mjs`, which passes the protocol through unchanged and logs each tool call's time and result size in this server's timing-log format. Only `batch` mode applies to them. Each record names the server and its version and the size of the server's tool definitions. `bench/site.mjs` turns these runs into the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html).
+- **Other servers.** `--server playwright-mcp`, `--server chrome-devtools-mcp`, or `--server browser-use` runs the same scenarios against Playwright MCP, Chrome DevTools MCP, or browser-use's MCP server instead (`bench/servers.mjs`): a pinned release installed into `bench/.servers/` on first use (browser-use from PyPI with `uv`), with its default tool set, attached to the runner's headless Chrome. browser-use runs with Claude models only, because the runner withholds its cloud sign-in and feedback tools, which only Claude Code supports so far. They run behind `bench/mcp-proxy.mjs`, which passes the protocol through unchanged and logs each tool call's time and result size in this server's timing-log format. Only `batch` mode applies to them. Each record names the server and its version and the size of the server's tool definitions. `bench/site.mjs` turns these runs into the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html); a second, smaller round, such as browser-use with the Claude models, is given with `--extra` and gets a section of its own there.
 - **Fixed overhead.** Answering "OK" with the same isolation and server takes 2.2–4.2 s through Claude Code and 4.1–8.6 s through Codex, so the CLI accounts for a few seconds of each run, not the gap between the models.
 - **Modes.**
   - `single`: `run_steps` and `run_tabs` are disallowed, so every action and check is its own tool call.
@@ -230,9 +242,12 @@ node bench/run.mjs --model gemini-4-neon --effort medium --repeats 3 --modes bat
 node bench/run.mjs --model claude-sonnet-5-5 --repeats 3 --modes batch --server playwright-mcp --cdp-port 9334
 node bench/report.mjs --out docs/images bench/results/<single>.jsonl bench/results/<batch>.jsonl ...
 node bench/report.mjs --out docs/images --per-model bench/results/<model>.jsonl ...
+node bench/site.mjs --template bench/site-template.html --out docs/comparison.html \
+  --data docs/data/comparison-0.5.8.jsonl --extra docs/data/comparison-browser-use-2026-11-29.jsonl \
+  bench/results/comparison-0.5.8/*.jsonl
 ```
 
-`--scenarios` and `--modes` take comma-separated lists, and `--transcripts <dir>` saves each run's stream-json transcript there. Raw results go to `bench/results/`, which is not committed; each line records the build, model, effort, Chrome version, verdict, timings, token usage, tool calls, and the per-call server timings. `bench/report.mjs` prints the tables in this file from result files, in the order given; with `--out` it writes the per-scenario charts, and with `--per-model` the per-model charts instead. The runner needs macOS Chrome at its default path, or `--chrome <path>`, and a logged-in `claude` CLI (or `codex` CLI for GPT models, `agy` for Gemini models), and `pnpm` to install the other servers. To compare servers under the same conditions, run them at the same time with a different `--cdp-port` each.
+`--scenarios` and `--modes` take comma-separated lists, and `--transcripts <dir>` saves each run's stream-json transcript there. Raw results go to `bench/results/`, which is not committed; each line records the build, model, effort, Chrome version, verdict, timings, token usage, tool calls, and the per-call server timings. `bench/report.mjs` prints tables like those in the history above from result files, in the order given; with `--out` it writes the per-scenario charts, and with `--per-model` the per-model charts instead. The runner needs macOS Chrome at its default path, or `--chrome <path>`, and a logged-in `claude` CLI (or `codex` CLI for GPT models, `agy` for Gemini models), and `pnpm` to install the other servers. To compare servers under the same conditions, run them at the same time with a different `--cdp-port` each.
 
 ## Scenarios
 
