@@ -212,6 +212,57 @@ test("attach_tab waits for a new tab to leave its blank document", async () => {
   assert.ok(snapshotAfter >= 4, `snapshot after ${snapshotAfter} page states`);
 });
 
+test("attach_tab stops waiting on an error that is not a page load", async () => {
+  const manager = createFakeManager();
+  manager.attachToTarget = async (targetId) => ({
+    sessionId: "session-2",
+    targetId,
+    url: "https://example.com/team",
+  });
+  let stateCalls = 0;
+  manager.getPageState = async () => {
+    stateCalls += 1;
+    throw new Error("CDP session closed");
+  };
+  manager.snapshotPage = async () => {
+    throw new Error("CDP session closed");
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const startedAt = Date.now();
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(stateCalls, 1);
+  assert.ok(Date.now() - startedAt < 1_000);
+  assert.equal(result.snapshotError, "CDP session closed");
+});
+
+test("attach_tab waits no longer than the navigation limit for the page state", async () => {
+  const manager = createFakeManager();
+  manager.attachToTarget = async (targetId) => ({
+    sessionId: "session-2",
+    targetId,
+    url: "https://example.com/team",
+  });
+  manager.getPageState = () => new Promise(() => {});
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+  server.changeTracker.navigationMs = 200;
+
+  const startedAt = Date.now();
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(result.sessionId, "session-2");
+  assert.ok(Date.now() - startedAt < 2_000);
+});
+
 test("attach_tab does not wait on a tab that is meant to be blank", async () => {
   const manager = createFakeManager();
   manager.attachToTarget = async (targetId) => ({

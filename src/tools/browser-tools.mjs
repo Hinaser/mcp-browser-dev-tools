@@ -255,12 +255,27 @@ async function attachTab(server, { targetId, url }) {
 }
 
 const DOCUMENT_POLL_MS = 50;
+// What a page state request can fail with while the document is replaced.
+const DOCUMENT_REPLACED = /context|navigat|destroyed/i;
+
+function withinMs(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("The page state did not arrive in time")),
+      Math.max(0, ms),
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
 
 // A tab opened a moment ago can still show its first, blank document while
 // its page loads. That load began before the attach, so the settle below
 // cannot see it and would find the blank page quiet, and the snapshot would
 // be empty. So first wait, for at most the navigation limit, until the
-// document has left about:blank for the tab's URL and is past loading.
+// document has left about:blank for the tab's URL and is past loading. Any
+// error other than the document being replaced ends the wait; the snapshot
+// that follows reports it.
 async function waitForTabDocument(server, session) {
   const expectsPage =
     typeof session.url === "string" &&
@@ -272,9 +287,14 @@ async function waitForTabDocument(server, session) {
   for (;;) {
     let state = null;
     try {
-      state = await server.browserAdapter.getPageState(session.sessionId);
-    } catch {
-      // The document is being replaced; ask again.
+      state = await withinMs(
+        server.browserAdapter.getPageState(session.sessionId),
+        deadline - Date.now(),
+      );
+    } catch (error) {
+      if (!DOCUMENT_REPLACED.test(error?.message ?? "")) {
+        return;
+      }
     }
     const blank = expectsPage && state?.url === "about:blank";
     if (
