@@ -211,7 +211,7 @@ Playwright is the better choice for deterministic automation and end-to-end test
 - [Tools](docs/tools.md): every tool, locator syntax, and `run_steps` in full
 - [Configuration](docs/configuration.md): MCP clients, browser launching and profiles, environment variables
 - [Manual Verification And Troubleshooting](docs/setup.md): Windows, WSL, Linux, and macOS walkthroughs
-- [Performance](PERFORMANCE.md): benchmark method and results across models
+- [Performance](PERFORMANCE.md): how the benchmark works and runs, and earlier results; the latest are on the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)
 - [Architecture](docs/architecture.md)
 - [Changelog](CHANGELOG.md)
 
