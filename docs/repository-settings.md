@@ -62,7 +62,7 @@ The `docs/` pages are served by GitHub Pages from the `docs/` folder of `main` (
 
 ## Features And Security Settings
 
-- **Features:** Issues on, with the forms in `.github/ISSUE_TEMPLATE/` (a bug report, a feature request, and a link that sends security problems to private reporting). Wiki, Projects, and Discussions off: the docs live in `docs/`, and empty tabs only lead visitors nowhere.
+- **Features:** Issues on, with the forms in `.github/ISSUE_TEMPLATE/` (a bug report and a feature request; with private reporting on, GitHub adds its own link for security reports). Wiki, Projects, and Discussions off: the docs live in `docs/`, and empty tabs only lead visitors nowhere.
 - **Private vulnerability reporting:** on. [`SECURITY.md`](../SECURITY.md) points reporters to it and says what counts as a vulnerability.
 - **Dependabot alerts:** on. Dependabot security and version update pull requests are off: every dependency is a development tool, and the workflows pin actions by commit.
 - **Secret scanning and push protection:** on.
