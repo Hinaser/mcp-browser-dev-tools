@@ -1,0 +1,55 @@
+name: Bug report
+description: The server, a tool, or the docs do something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        For a security problem, please [report it privately](https://github.com/Hinaser/mcp-browser-dev-tools/security/advisories/new)
+        instead of here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: "`npx mcp-browser-dev-tools@latest --version`, or the version your client config pins"
+      placeholder: "0.5.9"
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client and model
+      placeholder: "Claude Code with Sonnet 5.5, Codex CLI with GPT-6.1 Sol, Cursor, ..."
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and operating system
+      placeholder: "Chrome 158 on macOS 27, Firefox on Windows 11 from WSL, ..."
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: The tool call and what it returned, or the error. Remove anything private, such as URLs or page text.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it
+      description: Steps, or a public page or small HTML file that shows it.
+  - type: textarea
+    id: doctor
+    attributes:
+      label: doctor output
+      description: "`npx mcp-browser-dev-tools@latest doctor`. It lists browser paths and endpoints; remove anything you would rather not share."
+      render: text
