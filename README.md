@@ -5,6 +5,10 @@
 
 An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox. Against Playwright MCP and Chrome DevTools MCP, on six browser tasks with six models, it took the least time with every model and the fewest turns with five of the six ([comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)).
 
+![One run_steps call dismisses a late cookie banner, fills a sign-up form, submits it, and waits for the confirmation code. One reply, 1.1 seconds later, reports all seven steps ok and the new text on the page.](docs/images/demo.gif)
+
+A real run, recorded with the server's own `record_video`: the agent sends every action of a sign-up in one call and gets one reply.
+
 ## Quick Start
 
 You need Node.js 24 or later. Register the server with your MCP client:
