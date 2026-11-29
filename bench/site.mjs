@@ -14,7 +14,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
-import { SCENARIOS } from "./scenarios.mjs";
+import { SCENARIOS, scenarioPrompt } from "./scenarios.mjs";
 import { SERVERS } from "./servers.mjs";
 
 const { values: options, positionals: files } = parseArgs({
@@ -672,6 +672,14 @@ const fills = {
   }),
   "model-table": modelTable(),
   "scenario-tables": scenarioTables(),
+  // The prompt the runner gives for the first scenario, with an example of
+  // the URL it opens.
+  "example-scenario": escape(scenarios[0].id),
+  "example-prompt": escape(
+    scenarioPrompt(scenarios[0], {
+      url: `http://127.0.0.1:53412${scenarios[0].path}?run=3f9c2a1b7d4e`,
+    }),
+  ),
   "data-file": options.data
     ? escape(path.basename(options.data))
     : "results.jsonl",
