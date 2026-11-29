@@ -282,7 +282,7 @@
   <body>
     <main>
       <p class="eyebrow">
-        <a href="./">mcp-browser-dev-tools</a> · benchmark of 2026-11-28
+        <a href="./">mcp-browser-dev-tools</a> · benchmark of 2026-11-29
       </p>
       <h1>Browser MCP servers, measured</h1>
       <p class="lede">
@@ -294,12 +294,12 @@
       </p>
 
       <div class="cards"><article class="card">
-  <h3><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools <span class="version">0.5.3</span></h3>
+  <h3><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools <span class="version">0.5.8</span></h3>
   <dl>
     <div><dt>Passed</dt><dd>108 of 108</dd></div>
-    <div><dt>Wall time per task</dt><dd>16.9 s</dd></div>
-    <div><dt>Model turns per task</dt><dd>5.2</dd></div>
-    <div><dt>Cost per task</dt><dd>$0.040</dd></div>
+    <div><dt>Wall time per task</dt><dd>16.8 s</dd></div>
+    <div><dt>Model turns per task</dt><dd>5.5</dd></div>
+    <div><dt>Cost per task</dt><dd>$0.042</dd></div>
     <div><dt>Tools listed</dt><dd>24</dd></div>
     <div><dt>Tool definitions</dt><dd>17.1k chars</dd></div>
   </dl>
@@ -310,7 +310,7 @@
     <div><dt>Passed</dt><dd>108 of 108</dd></div>
     <div><dt>Wall time per task</dt><dd>23.4 s</dd></div>
     <div><dt>Model turns per task</dt><dd>7.6</dd></div>
-    <div><dt>Cost per task</dt><dd>$0.048</dd></div>
+    <div><dt>Cost per task</dt><dd>$0.047</dd></div>
     <div><dt>Tools listed</dt><dd>25</dd></div>
     <div><dt>Tool definitions</dt><dd>21.2k chars</dd></div>
   </dl>
@@ -319,9 +319,9 @@
   <h3><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP <span class="version">1.14.0</span></h3>
   <dl>
     <div><dt>Passed</dt><dd>108 of 108</dd></div>
-    <div><dt>Wall time per task</dt><dd>22.0 s</dd></div>
-    <div><dt>Model turns per task</dt><dd>7.6</dd></div>
-    <div><dt>Cost per task</dt><dd>$0.051</dd></div>
+    <div><dt>Wall time per task</dt><dd>22.4 s</dd></div>
+    <div><dt>Model turns per task</dt><dd>8.3</dd></div>
+    <div><dt>Cost per task</dt><dd>$0.053</dd></div>
     <div><dt>Tools listed</dt><dd>33</dd></div>
     <div><dt>Tool definitions</dt><dd>33.2k chars</dd></div>
   </dl>
@@ -340,68 +340,69 @@
         </li>
         <li>
           <strong
-            >mcp-browser-dev-tools took the fewest turns and the least time with
-            every model.</strong
+            >mcp-browser-dev-tools took the least time with every model, and the
+            fewest turns with five of the six.</strong
           >
-          Averaged over the models, 5.2 turns and 16.9 s per task, against 7.6
-          turns and 23.4 s with Playwright MCP and 7.6 turns and 22.0 s with
+          Averaged over the models, 5.5 turns and 16.8 s per task, against 7.6
+          turns and 23.4 s with Playwright MCP and 8.3 turns and 22.4 s with
           Chrome DevTools MCP. The gap is widest for the slowest model: Gemini 4
-          Neon took 34.9 s against 52.7 s and 45.1 s. It is narrowest for Opus
-          5.5: 13.5 s against 14.2 s and 16.7 s.
+          Neon took 32.1 s against 54.5 s and 46.5 s. It is narrowest for Sonnet
+          5.5: 9.6 s against 11.5 s and 10.8 s. Haiku 5.5 took 9.7 turns here
+          against 9.5 with Playwright MCP (see below).
         </li>
         <li>
           <strong>The lead comes from multi-step flows.</strong>
-          <code>research</code> took 4.0 turns and 15.0 s, against 9.3 turns and
-          33.8 s with Playwright MCP and 9.2 turns and 27.2 s with Chrome
+          <code>research</code> took 5.5 turns and 16.2 s, against 8.8 turns and
+          34.6 s with Playwright MCP and 9.3 turns and 27.2 s with Chrome
           DevTools MCP: agents opened the five articles together with
-          <code>run_tabs</code> in 17 of 18 runs. <code>signup</code> took 3.8
-          turns against 6.5 and 7.7, <code>payment-retry</code> 6.7 against 9.2
-          and 9.0, and <code>settings-login</code> 5.8 against 10.7 and 9.2.
-          Agents batched with <code>run_steps</code> in 55 of 108 runs without
+          <code>run_tabs</code> in 16 of 18 runs. <code>signup</code> took 3.8
+          turns against 6.5 and 8.2, <code>payment-retry</code> 6.7 against 9.0
+          and 9.3, and <code>settings-login</code> 6.5 against 11.0 and 11.7.
+          Agents batched with <code>run_steps</code> in 57 of 108 runs without
           being asked to.
         </li>
         <li>
-          <strong>On the shortest tasks the three are level.</strong>
-          <code>board-archive</code> took 6.3 turns and 17.2 s here, against 5.8
-          turns and 18.4 s and 5.7 turns and 17.1 s;
-          <code>compact-layout</code> 4.3 turns and 14.3 s against 4.3 and 15.4
-          s and 4.8 and 16.5 s. They take four or five calls whatever the
-          server, which leaves little to batch.
+          <strong>On the shortest tasks the turns are level.</strong>
+          <code>board-archive</code> took 6.2 turns and 16.7 s here, against 6.0
+          turns and 18.0 s and 5.8 turns and 17.3 s;
+          <code>compact-layout</code> 4.2 turns and 13.8 s against 4.3 and 17.2
+          s and 5.2 and 17.8 s. They take four to six calls whatever the server,
+          which leaves little to batch.
         </li>
         <li>
           <strong
             >It is the cheapest on average and with four of the six
             models.</strong
           >
-          Averaged over the models a task cost $0.040 here, $0.048 with
-          Playwright MCP, and $0.051 with Chrome DevTools MCP. Gemini 4 Neon
-          cost 27% less here ($0.098 against $0.135); the GPT models about the
-          same as with Playwright MCP (GPT-6.2 Sol $0.037 against $0.039,
-          GPT-6.1 Terra $0.015 against $0.016). Playwright MCP cost a little
-          less with Opus 5.5 ($0.058 against $0.061) and Haiku 5.5 ($0.0022
-          against $0.0023).
+          Averaged over the models a task cost $0.042 here, $0.047 with
+          Playwright MCP, and $0.053 with Chrome DevTools MCP. Gemini 4 Neon
+          cost 23% less here ($0.100 against $0.129); GPT-6.1 Terra $0.015
+          against $0.016, GPT-6.2 Sol $0.0445 against $0.0451, and Haiku 5.5
+          $0.00256 against $0.00262. Playwright MCP cost a little less with Opus
+          5.5 ($0.059 against $0.060) and Sonnet 5.5 ($0.0278 against $0.0281).
         </li>
         <li>
           <strong
-            >Sonnet 5.5's lead in this run comes from two long runs.</strong
+            >Haiku 5.5's extra turns come from Chrome dropping input and from
+            reading pages one at a time.</strong
           >
-          With Playwright MCP, Sonnet took 8.7 turns and $0.036 per task,
-          against 6.7 to 7.2 turns and $0.028 in earlier runs of the same
-          benchmark, because two of its <code>settings-login</code> runs took 20
-          and 29 turns: its clicks on the settings form had no effect, and it
-          ended up setting the values with JavaScript. In the same hour, this
-          server reported in two Opus 5.5 runs that Chrome had delivered no
-          input after the login redirect. That Chrome behavior could explain
-          both, but it is only a guess: Playwright MCP does not check whether
-          input arrives, so its records cannot show why the clicks did nothing.
+          In all three of its <code>settings-login</code> runs here, this server
+          reported that Chrome delivered no input to the page after the login
+          redirect, and Haiku fell back to JavaScript: 10, 13, and 13 turns. In
+          an earlier run of this benchmark the same Chrome behavior hit two Opus
+          5.5 runs of the same task. In <code>research</code>, two of its three
+          runs opened the five articles one by one instead of with
+          <code>run_tabs</code>: 13 turns against 4. Playwright MCP and Chrome
+          DevTools MCP do not check whether input arrives, so their records
+          cannot show whether the same happened there.
         </li>
         <li>
           <strong>Starting on the open page took one call.</strong> In every run
-          the agent attached with the tab's URL without listing the tabs, and
-          the reply held the page's snapshot, so its next call could act. With
-          Playwright MCP the first call was a snapshot in 105 of 108 runs; with
-          Chrome DevTools MCP, agents listed the pages first in 75 of 108 runs
-          and then took a snapshot.
+          the agent first attached to the tab by its URL, without listing the
+          tabs, and the reply held the page's snapshot, so its next call could
+          act. With Playwright MCP the first call was a snapshot in 104 of 108
+          runs; with Chrome DevTools MCP, agents listed the pages first in 75 of
+          108 runs and then took a snapshot.
         </li>
         <li>
           <strong>Agents rarely wrote Playwright code.</strong> They filled
@@ -422,7 +423,7 @@
       </p>
       <ul class="legend"><li><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</li><li><span class="dot s1" aria-hidden="true"></span>Playwright MCP</li><li><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</li></ul> <figure class="chart">
 <figcaption>Wall time per task <span class="unit">(seconds)</span></figcaption>
-<svg viewBox="0 0 880 288" role="img" aria-label="Wall time per task. Opus 5.5: mcp-browser-dev-tools 13.5, Playwright MCP 14.2, Chrome DevTools MCP 16.7. Sonnet 5.5: mcp-browser-dev-tools 10.2, Playwright MCP 18.5, Chrome DevTools MCP 13.3. Haiku 5.5: mcp-browser-dev-tools 8.8, Playwright MCP 12.0, Chrome DevTools MCP 10.5. GPT-6.2 Sol: mcp-browser-dev-tools 17.8, Playwright MCP 20.5, Chrome DevTools MCP 22.2. GPT-6.1 Terra: mcp-browser-dev-tools 16.1, Playwright MCP 22.8, Chrome DevTools MCP 23.8. Gemini 4 Neon: mcp-browser-dev-tools 34.9, Playwright MCP 52.7, Chrome DevTools MCP 45.1">
+<svg viewBox="0 0 880 288" role="img" aria-label="Wall time per task. Opus 5.5: mcp-browser-dev-tools 11.7, Playwright MCP 14.9, Chrome DevTools MCP 15.7. Sonnet 5.5: mcp-browser-dev-tools 9.6, Playwright MCP 11.5, Chrome DevTools MCP 10.8. Haiku 5.5: mcp-browser-dev-tools 10.9, Playwright MCP 14.3, Chrome DevTools MCP 14.3. GPT-6.2 Sol: mcp-browser-dev-tools 18.9, Playwright MCP 22.1, Chrome DevTools MCP 23.1. GPT-6.1 Terra: mcp-browser-dev-tools 17.3, Playwright MCP 22.8, Chrome DevTools MCP 23.7. Gemini 4 Neon: mcp-browser-dev-tools 32.1, Playwright MCP 54.5, Chrome DevTools MCP 46.5">
 <line class="grid" x1="48" x2="864" y1="244" y2="244" />
 <text class="tick" x="40" y="248" text-anchor="end">0</text>
 <line class="grid" x1="48" x2="864" y1="189" y2="189" />
@@ -433,108 +434,52 @@
 <text class="tick" x="40" y="83" text-anchor="end">45</text>
 <line class="grid" x1="48" x2="864" y1="24" y2="24" />
 <text class="tick" x="40" y="28" text-anchor="end">60</text>
-<rect class="bar s0" x="65.0" y="194.4" width="31.4" height="49.6" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 13.5</title></rect>
-<text class="value" x="80.6" y="189.4" text-anchor="middle">13.5</text>
-<rect class="bar s1" x="100.3" y="191.9" width="31.4" height="52.1" rx="3"><title>Opus 5.5, Playwright MCP: 14.2</title></rect>
-<text class="value" x="116.0" y="186.9" text-anchor="middle">14.2</text>
-<rect class="bar s2" x="135.7" y="182.6" width="31.4" height="61.4" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 16.7</title></rect>
-<text class="value" x="151.4" y="177.6" text-anchor="middle">16.7</text>
+<rect class="bar s0" x="65.0" y="201.3" width="31.4" height="42.7" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 11.7</title></rect>
+<text class="value" x="80.6" y="196.3" text-anchor="middle">11.7</text>
+<rect class="bar s1" x="100.3" y="189.2" width="31.4" height="54.8" rx="3"><title>Opus 5.5, Playwright MCP: 14.9</title></rect>
+<text class="value" x="116.0" y="184.2" text-anchor="middle">14.9</text>
+<rect class="bar s2" x="135.7" y="186.5" width="31.4" height="57.5" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 15.7</title></rect>
+<text class="value" x="151.4" y="181.5" text-anchor="middle">15.7</text>
 <text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
-<rect class="bar s0" x="201.0" y="206.5" width="31.4" height="37.5" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 10.2</title></rect>
-<text class="value" x="216.6" y="201.5" text-anchor="middle">10.2</text>
-<rect class="bar s1" x="236.3" y="176.3" width="31.4" height="67.7" rx="3"><title>Sonnet 5.5, Playwright MCP: 18.5</title></rect>
-<text class="value" x="252.0" y="171.3" text-anchor="middle">18.5</text>
-<rect class="bar s2" x="271.7" y="195.2" width="31.4" height="48.8" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 13.3</title></rect>
-<text class="value" x="287.4" y="190.2" text-anchor="middle">13.3</text>
+<rect class="bar s0" x="201.0" y="208.7" width="31.4" height="35.3" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 9.6</title></rect>
+<text class="value" x="216.6" y="203.7" text-anchor="middle">9.6</text>
+<rect class="bar s1" x="236.3" y="201.8" width="31.4" height="42.2" rx="3"><title>Sonnet 5.5, Playwright MCP: 11.5</title></rect>
+<text class="value" x="252.0" y="196.8" text-anchor="middle">11.5</text>
+<rect class="bar s2" x="271.7" y="204.5" width="31.4" height="39.5" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 10.8</title></rect>
+<text class="value" x="287.4" y="199.5" text-anchor="middle">10.8</text>
 <text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
-<rect class="bar s0" x="337.0" y="211.8" width="31.4" height="32.2" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 8.8</title></rect>
-<text class="value" x="352.6" y="206.8" text-anchor="middle">8.8</text>
-<rect class="bar s1" x="372.3" y="199.8" width="31.4" height="44.2" rx="3"><title>Haiku 5.5, Playwright MCP: 12.0</title></rect>
-<text class="value" x="388.0" y="194.8" text-anchor="middle">12.0</text>
-<rect class="bar s2" x="407.7" y="205.3" width="31.4" height="38.7" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 10.5</title></rect>
-<text class="value" x="423.4" y="200.3" text-anchor="middle">10.5</text>
+<rect class="bar s0" x="337.0" y="204.0" width="31.4" height="40.0" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 10.9</title></rect>
+<text class="value" x="352.6" y="199.0" text-anchor="middle">10.9</text>
+<rect class="bar s1" x="372.3" y="191.7" width="31.4" height="52.3" rx="3"><title>Haiku 5.5, Playwright MCP: 14.3</title></rect>
+<text class="value" x="388.0" y="186.7" text-anchor="middle">14.3</text>
+<rect class="bar s2" x="407.7" y="191.5" width="31.4" height="52.5" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 14.3</title></rect>
+<text class="value" x="423.4" y="186.5" text-anchor="middle">14.3</text>
 <text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
-<rect class="bar s0" x="473.0" y="178.9" width="31.4" height="65.1" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 17.8</title></rect>
-<text class="value" x="488.6" y="173.9" text-anchor="middle">17.8</text>
-<rect class="bar s1" x="508.3" y="169.0" width="31.4" height="75.0" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 20.5</title></rect>
-<text class="value" x="524.0" y="164.0" text-anchor="middle">20.5</text>
-<rect class="bar s2" x="543.7" y="162.4" width="31.4" height="81.6" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 22.2</title></rect>
-<text class="value" x="559.4" y="157.4" text-anchor="middle">22.2</text>
+<rect class="bar s0" x="473.0" y="174.7" width="31.4" height="69.3" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 18.9</title></rect>
+<text class="value" x="488.6" y="169.7" text-anchor="middle">18.9</text>
+<rect class="bar s1" x="508.3" y="163.0" width="31.4" height="81.0" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 22.1</title></rect>
+<text class="value" x="524.0" y="158.0" text-anchor="middle">22.1</text>
+<rect class="bar s2" x="543.7" y="159.3" width="31.4" height="84.7" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 23.1</title></rect>
+<text class="value" x="559.4" y="154.3" text-anchor="middle">23.1</text>
 <text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
-<rect class="bar s0" x="609.0" y="185.1" width="31.4" height="58.9" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 16.1</title></rect>
-<text class="value" x="624.6" y="180.1" text-anchor="middle">16.1</text>
-<rect class="bar s1" x="644.3" y="160.4" width="31.4" height="83.6" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 22.8</title></rect>
-<text class="value" x="660.0" y="155.4" text-anchor="middle">22.8</text>
-<rect class="bar s2" x="679.7" y="156.6" width="31.4" height="87.4" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 23.8</title></rect>
-<text class="value" x="695.4" y="151.6" text-anchor="middle">23.8</text>
+<rect class="bar s0" x="609.0" y="180.4" width="31.4" height="63.6" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 17.3</title></rect>
+<text class="value" x="624.6" y="175.4" text-anchor="middle">17.3</text>
+<rect class="bar s1" x="644.3" y="160.3" width="31.4" height="83.7" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 22.8</title></rect>
+<text class="value" x="660.0" y="155.3" text-anchor="middle">22.8</text>
+<rect class="bar s2" x="679.7" y="157.0" width="31.4" height="87.0" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 23.7</title></rect>
+<text class="value" x="695.4" y="152.0" text-anchor="middle">23.7</text>
 <text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
-<rect class="bar s0" x="745.0" y="116.0" width="31.4" height="128.0" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 34.9</title></rect>
-<text class="value" x="760.6" y="111.0" text-anchor="middle">34.9</text>
-<rect class="bar s1" x="780.3" y="50.7" width="31.4" height="193.3" rx="3"><title>Gemini 4 Neon, Playwright MCP: 52.7</title></rect>
-<text class="value" x="796.0" y="45.7" text-anchor="middle">52.7</text>
-<rect class="bar s2" x="815.7" y="78.5" width="31.4" height="165.5" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 45.1</title></rect>
-<text class="value" x="831.4" y="73.5" text-anchor="middle">45.1</text>
+<rect class="bar s0" x="745.0" y="126.1" width="31.4" height="117.9" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 32.1</title></rect>
+<text class="value" x="760.6" y="121.1" text-anchor="middle">32.1</text>
+<rect class="bar s1" x="780.3" y="44.1" width="31.4" height="199.9" rx="3"><title>Gemini 4 Neon, Playwright MCP: 54.5</title></rect>
+<text class="value" x="796.0" y="39.1" text-anchor="middle">54.5</text>
+<rect class="bar s2" x="815.7" y="73.3" width="31.4" height="170.7" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 46.5</title></rect>
+<text class="value" x="831.4" y="68.3" text-anchor="middle">46.5</text>
 <text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
 </svg>
 </figure> <figure class="chart">
 <figcaption>Model turns per task</figcaption>
-<svg viewBox="0 0 880 288" role="img" aria-label="Model turns per task. Opus 5.5: mcp-browser-dev-tools 5.3, Playwright MCP 6.3, Chrome DevTools MCP 6.0. Sonnet 5.5: mcp-browser-dev-tools 4.8, Playwright MCP 8.7, Chrome DevTools MCP 6.7. Haiku 5.5: mcp-browser-dev-tools 7.8, Playwright MCP 8.2, Chrome DevTools MCP 9.2. GPT-6.2 Sol: mcp-browser-dev-tools 4.2, Playwright MCP 7.3, Chrome DevTools MCP 8.2. GPT-6.1 Terra: mcp-browser-dev-tools 4.2, Playwright MCP 7.2, Chrome DevTools MCP 8.5. Gemini 4 Neon: mcp-browser-dev-tools 4.7, Playwright MCP 8.2, Chrome DevTools MCP 7.0">
-<line class="grid" x1="48" x2="864" y1="244" y2="244" />
-<text class="tick" x="40" y="248" text-anchor="end">0</text>
-<line class="grid" x1="48" x2="864" y1="189" y2="189" />
-<text class="tick" x="40" y="193" text-anchor="end">2.5</text>
-<line class="grid" x1="48" x2="864" y1="134" y2="134" />
-<text class="tick" x="40" y="138" text-anchor="end">5</text>
-<line class="grid" x1="48" x2="864" y1="79" y2="79" />
-<text class="tick" x="40" y="83" text-anchor="end">7.5</text>
-<line class="grid" x1="48" x2="864" y1="24" y2="24" />
-<text class="tick" x="40" y="28" text-anchor="end">10</text>
-<rect class="bar s0" x="65.0" y="126.7" width="31.4" height="117.3" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 5.3</title></rect>
-<text class="value" x="80.6" y="121.7" text-anchor="middle">5.3</text>
-<rect class="bar s1" x="100.3" y="104.7" width="31.4" height="139.3" rx="3"><title>Opus 5.5, Playwright MCP: 6.3</title></rect>
-<text class="value" x="116.0" y="99.7" text-anchor="middle">6.3</text>
-<rect class="bar s2" x="135.7" y="112.0" width="31.4" height="132.0" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 6.0</title></rect>
-<text class="value" x="151.4" y="107.0" text-anchor="middle">6.0</text>
-<text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
-<rect class="bar s0" x="201.0" y="137.7" width="31.4" height="106.3" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 4.8</title></rect>
-<text class="value" x="216.6" y="132.7" text-anchor="middle">4.8</text>
-<rect class="bar s1" x="236.3" y="53.3" width="31.4" height="190.7" rx="3"><title>Sonnet 5.5, Playwright MCP: 8.7</title></rect>
-<text class="value" x="252.0" y="48.3" text-anchor="middle">8.7</text>
-<rect class="bar s2" x="271.7" y="97.3" width="31.4" height="146.7" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 6.7</title></rect>
-<text class="value" x="287.4" y="92.3" text-anchor="middle">6.7</text>
-<text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
-<rect class="bar s0" x="337.0" y="71.7" width="31.4" height="172.3" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 7.8</title></rect>
-<text class="value" x="352.6" y="66.7" text-anchor="middle">7.8</text>
-<rect class="bar s1" x="372.3" y="64.3" width="31.4" height="179.7" rx="3"><title>Haiku 5.5, Playwright MCP: 8.2</title></rect>
-<text class="value" x="388.0" y="59.3" text-anchor="middle">8.2</text>
-<rect class="bar s2" x="407.7" y="42.3" width="31.4" height="201.7" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 9.2</title></rect>
-<text class="value" x="423.4" y="37.3" text-anchor="middle">9.2</text>
-<text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
-<rect class="bar s0" x="473.0" y="152.3" width="31.4" height="91.7" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 4.2</title></rect>
-<text class="value" x="488.6" y="147.3" text-anchor="middle">4.2</text>
-<rect class="bar s1" x="508.3" y="82.7" width="31.4" height="161.3" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 7.3</title></rect>
-<text class="value" x="524.0" y="77.7" text-anchor="middle">7.3</text>
-<rect class="bar s2" x="543.7" y="64.3" width="31.4" height="179.7" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 8.2</title></rect>
-<text class="value" x="559.4" y="59.3" text-anchor="middle">8.2</text>
-<text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
-<rect class="bar s0" x="609.0" y="152.3" width="31.4" height="91.7" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 4.2</title></rect>
-<text class="value" x="624.6" y="147.3" text-anchor="middle">4.2</text>
-<rect class="bar s1" x="644.3" y="86.3" width="31.4" height="157.7" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 7.2</title></rect>
-<text class="value" x="660.0" y="81.3" text-anchor="middle">7.2</text>
-<rect class="bar s2" x="679.7" y="57.0" width="31.4" height="187.0" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 8.5</title></rect>
-<text class="value" x="695.4" y="52.0" text-anchor="middle">8.5</text>
-<text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
-<rect class="bar s0" x="745.0" y="141.3" width="31.4" height="102.7" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 4.7</title></rect>
-<text class="value" x="760.6" y="136.3" text-anchor="middle">4.7</text>
-<rect class="bar s1" x="780.3" y="64.3" width="31.4" height="179.7" rx="3"><title>Gemini 4 Neon, Playwright MCP: 8.2</title></rect>
-<text class="value" x="796.0" y="59.3" text-anchor="middle">8.2</text>
-<rect class="bar s2" x="815.7" y="90.0" width="31.4" height="154.0" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 7.0</title></rect>
-<text class="value" x="831.4" y="85.0" text-anchor="middle">7.0</text>
-<text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
-</svg>
-</figure> <figure class="chart">
-<figcaption>Cost per task <span class="unit">(US cents)</span></figcaption>
-<svg viewBox="0 0 880 288" role="img" aria-label="Cost per task. Opus 5.5: mcp-browser-dev-tools 6.1, Playwright MCP 5.8, Chrome DevTools MCP 6.9. Sonnet 5.5: mcp-browser-dev-tools 2.7, Playwright MCP 3.6, Chrome DevTools MCP 3.2. Haiku 5.5: mcp-browser-dev-tools 0.23, Playwright MCP 0.22, Chrome DevTools MCP 0.29. GPT-6.2 Sol: mcp-browser-dev-tools 3.7, Playwright MCP 3.9, Chrome DevTools MCP 5.0. GPT-6.1 Terra: mcp-browser-dev-tools 1.5, Playwright MCP 1.6, Chrome DevTools MCP 2.1. Gemini 4 Neon: mcp-browser-dev-tools 9.8, Playwright MCP 13.5, Chrome DevTools MCP 13.3">
+<svg viewBox="0 0 880 288" role="img" aria-label="Model turns per task. Opus 5.5: mcp-browser-dev-tools 5.0, Playwright MCP 6.5, Chrome DevTools MCP 6.3. Sonnet 5.5: mcp-browser-dev-tools 5.2, Playwright MCP 6.8, Chrome DevTools MCP 6.8. Haiku 5.5: mcp-browser-dev-tools 9.7, Playwright MCP 9.5, Chrome DevTools MCP 12.8. GPT-6.2 Sol: mcp-browser-dev-tools 4.2, Playwright MCP 7.3, Chrome DevTools MCP 8.2. GPT-6.1 Terra: mcp-browser-dev-tools 4.2, Playwright MCP 7.3, Chrome DevTools MCP 8.3. Gemini 4 Neon: mcp-browser-dev-tools 4.7, Playwright MCP 8.2, Chrome DevTools MCP 7.0">
 <line class="grid" x1="48" x2="864" y1="244" y2="244" />
 <text class="tick" x="40" y="248" text-anchor="end">0</text>
 <line class="grid" x1="48" x2="864" y1="189" y2="189" />
@@ -545,71 +490,127 @@
 <text class="tick" x="40" y="83" text-anchor="end">12</text>
 <line class="grid" x1="48" x2="864" y1="24" y2="24" />
 <text class="tick" x="40" y="28" text-anchor="end">16</text>
-<rect class="bar s0" x="65.0" y="160.1" width="31.4" height="83.9" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 6.1</title></rect>
-<text class="value" x="80.6" y="155.1" text-anchor="middle">6.1</text>
-<rect class="bar s1" x="100.3" y="164.2" width="31.4" height="79.8" rx="3"><title>Opus 5.5, Playwright MCP: 5.8</title></rect>
-<text class="value" x="116.0" y="159.2" text-anchor="middle">5.8</text>
-<rect class="bar s2" x="135.7" y="148.6" width="31.4" height="95.4" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 6.9</title></rect>
-<text class="value" x="151.4" y="143.6" text-anchor="middle">6.9</text>
+<rect class="bar s0" x="65.0" y="175.3" width="31.4" height="68.8" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 5.0</title></rect>
+<text class="value" x="80.6" y="170.3" text-anchor="middle">5.0</text>
+<rect class="bar s1" x="100.3" y="154.6" width="31.4" height="89.4" rx="3"><title>Opus 5.5, Playwright MCP: 6.5</title></rect>
+<text class="value" x="116.0" y="149.6" text-anchor="middle">6.5</text>
+<rect class="bar s2" x="135.7" y="156.9" width="31.4" height="87.1" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 6.3</title></rect>
+<text class="value" x="151.4" y="151.9" text-anchor="middle">6.3</text>
 <text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
-<rect class="bar s0" x="201.0" y="207.3" width="31.4" height="36.7" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 2.7</title></rect>
-<text class="value" x="216.6" y="202.3" text-anchor="middle">2.7</text>
-<rect class="bar s1" x="236.3" y="193.9" width="31.4" height="50.1" rx="3"><title>Sonnet 5.5, Playwright MCP: 3.6</title></rect>
-<text class="value" x="252.0" y="188.9" text-anchor="middle">3.6</text>
-<rect class="bar s2" x="271.7" y="199.8" width="31.4" height="44.2" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 3.2</title></rect>
-<text class="value" x="287.4" y="194.8" text-anchor="middle">3.2</text>
+<rect class="bar s0" x="201.0" y="173.0" width="31.4" height="71.0" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 5.2</title></rect>
+<text class="value" x="216.6" y="168.0" text-anchor="middle">5.2</text>
+<rect class="bar s1" x="236.3" y="150.0" width="31.4" height="94.0" rx="3"><title>Sonnet 5.5, Playwright MCP: 6.8</title></rect>
+<text class="value" x="252.0" y="145.0" text-anchor="middle">6.8</text>
+<rect class="bar s2" x="271.7" y="150.0" width="31.4" height="94.0" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 6.8</title></rect>
+<text class="value" x="287.4" y="145.0" text-anchor="middle">6.8</text>
 <text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
-<rect class="bar s0" x="337.0" y="240.9" width="31.4" height="3.1" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 0.23</title></rect>
-<text class="value" x="352.6" y="235.9" text-anchor="middle">0.23</text>
-<rect class="bar s1" x="372.3" y="241.0" width="31.4" height="3.0" rx="3"><title>Haiku 5.5, Playwright MCP: 0.22</title></rect>
-<text class="value" x="388.0" y="236.0" text-anchor="middle">0.22</text>
-<rect class="bar s2" x="407.7" y="240.0" width="31.4" height="4.0" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 0.29</title></rect>
-<text class="value" x="423.4" y="235.0" text-anchor="middle">0.29</text>
+<rect class="bar s0" x="337.0" y="111.1" width="31.4" height="132.9" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 9.7</title></rect>
+<text class="value" x="352.6" y="106.1" text-anchor="middle">9.7</text>
+<rect class="bar s1" x="372.3" y="113.4" width="31.4" height="130.6" rx="3"><title>Haiku 5.5, Playwright MCP: 9.5</title></rect>
+<text class="value" x="388.0" y="108.4" text-anchor="middle">9.5</text>
+<rect class="bar s2" x="407.7" y="67.5" width="31.4" height="176.5" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 12.8</title></rect>
+<text class="value" x="423.4" y="62.5" text-anchor="middle">12.8</text>
 <text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
-<rect class="bar s0" x="473.0" y="192.5" width="31.4" height="51.5" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 3.7</title></rect>
-<text class="value" x="488.6" y="187.5" text-anchor="middle">3.7</text>
-<rect class="bar s1" x="508.3" y="190.2" width="31.4" height="53.8" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 3.9</title></rect>
-<text class="value" x="524.0" y="185.2" text-anchor="middle">3.9</text>
-<rect class="bar s2" x="543.7" y="175.8" width="31.4" height="68.2" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 5.0</title></rect>
-<text class="value" x="559.4" y="170.8" text-anchor="middle">5.0</text>
+<rect class="bar s0" x="473.0" y="186.7" width="31.4" height="57.3" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 4.2</title></rect>
+<text class="value" x="488.6" y="181.7" text-anchor="middle">4.2</text>
+<rect class="bar s1" x="508.3" y="143.2" width="31.4" height="100.8" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 7.3</title></rect>
+<text class="value" x="524.0" y="138.2" text-anchor="middle">7.3</text>
+<rect class="bar s2" x="543.7" y="131.7" width="31.4" height="112.3" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 8.2</title></rect>
+<text class="value" x="559.4" y="126.7" text-anchor="middle">8.2</text>
 <text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
-<rect class="bar s0" x="609.0" y="222.7" width="31.4" height="21.3" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 1.5</title></rect>
-<text class="value" x="624.6" y="217.7" text-anchor="middle">1.5</text>
-<rect class="bar s1" x="644.3" y="222.2" width="31.4" height="21.8" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 1.6</title></rect>
-<text class="value" x="660.0" y="217.2" text-anchor="middle">1.6</text>
-<rect class="bar s2" x="679.7" y="215.5" width="31.4" height="28.5" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 2.1</title></rect>
-<text class="value" x="695.4" y="210.5" text-anchor="middle">2.1</text>
+<rect class="bar s0" x="609.0" y="186.7" width="31.4" height="57.3" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 4.2</title></rect>
+<text class="value" x="624.6" y="181.7" text-anchor="middle">4.2</text>
+<rect class="bar s1" x="644.3" y="143.2" width="31.4" height="100.8" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 7.3</title></rect>
+<text class="value" x="660.0" y="138.2" text-anchor="middle">7.3</text>
+<rect class="bar s2" x="679.7" y="129.4" width="31.4" height="114.6" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 8.3</title></rect>
+<text class="value" x="695.4" y="124.4" text-anchor="middle">8.3</text>
 <text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
-<rect class="bar s0" x="745.0" y="109.1" width="31.4" height="134.9" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 9.8</title></rect>
-<text class="value" x="760.6" y="104.1" text-anchor="middle">9.8</text>
-<rect class="bar s1" x="780.3" y="58.2" width="31.4" height="185.8" rx="3"><title>Gemini 4 Neon, Playwright MCP: 13.5</title></rect>
-<text class="value" x="796.0" y="53.2" text-anchor="middle">13.5</text>
-<rect class="bar s2" x="815.7" y="60.7" width="31.4" height="183.3" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 13.3</title></rect>
-<text class="value" x="831.4" y="55.7" text-anchor="middle">13.3</text>
+<rect class="bar s0" x="745.0" y="179.8" width="31.4" height="64.2" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 4.7</title></rect>
+<text class="value" x="760.6" y="174.8" text-anchor="middle">4.7</text>
+<rect class="bar s1" x="780.3" y="131.7" width="31.4" height="112.3" rx="3"><title>Gemini 4 Neon, Playwright MCP: 8.2</title></rect>
+<text class="value" x="796.0" y="126.7" text-anchor="middle">8.2</text>
+<rect class="bar s2" x="815.7" y="147.8" width="31.4" height="96.3" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 7.0</title></rect>
+<text class="value" x="831.4" y="142.8" text-anchor="middle">7.0</text>
+<text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
+</svg>
+</figure> <figure class="chart">
+<figcaption>Cost per task <span class="unit">(US cents)</span></figcaption>
+<svg viewBox="0 0 880 288" role="img" aria-label="Cost per task. Opus 5.5: mcp-browser-dev-tools 6.0, Playwright MCP 5.9, Chrome DevTools MCP 6.8. Sonnet 5.5: mcp-browser-dev-tools 2.8, Playwright MCP 2.8, Chrome DevTools MCP 3.5. Haiku 5.5: mcp-browser-dev-tools 0.26, Playwright MCP 0.26, Chrome DevTools MCP 0.38. GPT-6.2 Sol: mcp-browser-dev-tools 4.4, Playwright MCP 4.5, Chrome DevTools MCP 5.6. GPT-6.1 Terra: mcp-browser-dev-tools 1.5, Playwright MCP 1.6, Chrome DevTools MCP 2.0. Gemini 4 Neon: mcp-browser-dev-tools 10.0, Playwright MCP 12.9, Chrome DevTools MCP 13.5">
+<line class="grid" x1="48" x2="864" y1="244" y2="244" />
+<text class="tick" x="40" y="248" text-anchor="end">0</text>
+<line class="grid" x1="48" x2="864" y1="189" y2="189" />
+<text class="tick" x="40" y="193" text-anchor="end">4</text>
+<line class="grid" x1="48" x2="864" y1="134" y2="134" />
+<text class="tick" x="40" y="138" text-anchor="end">8</text>
+<line class="grid" x1="48" x2="864" y1="79" y2="79" />
+<text class="tick" x="40" y="83" text-anchor="end">12</text>
+<line class="grid" x1="48" x2="864" y1="24" y2="24" />
+<text class="tick" x="40" y="28" text-anchor="end">16</text>
+<rect class="bar s0" x="65.0" y="161.2" width="31.4" height="82.8" rx="3"><title>Opus 5.5, mcp-browser-dev-tools: 6.0</title></rect>
+<text class="value" x="80.6" y="156.2" text-anchor="middle">6.0</text>
+<rect class="bar s1" x="100.3" y="163.0" width="31.4" height="81.0" rx="3"><title>Opus 5.5, Playwright MCP: 5.9</title></rect>
+<text class="value" x="116.0" y="158.0" text-anchor="middle">5.9</text>
+<rect class="bar s2" x="135.7" y="150.1" width="31.4" height="93.9" rx="3"><title>Opus 5.5, Chrome DevTools MCP: 6.8</title></rect>
+<text class="value" x="151.4" y="145.1" text-anchor="middle">6.8</text>
+<text class="group" x="116.0" y="268" text-anchor="middle">Opus 5.5</text>
+<rect class="bar s0" x="201.0" y="205.3" width="31.4" height="38.7" rx="3"><title>Sonnet 5.5, mcp-browser-dev-tools: 2.8</title></rect>
+<text class="value" x="216.6" y="200.3" text-anchor="middle">2.8</text>
+<rect class="bar s1" x="236.3" y="205.8" width="31.4" height="38.2" rx="3"><title>Sonnet 5.5, Playwright MCP: 2.8</title></rect>
+<text class="value" x="252.0" y="200.8" text-anchor="middle">2.8</text>
+<rect class="bar s2" x="271.7" y="195.5" width="31.4" height="48.5" rx="3"><title>Sonnet 5.5, Chrome DevTools MCP: 3.5</title></rect>
+<text class="value" x="287.4" y="190.5" text-anchor="middle">3.5</text>
+<text class="group" x="252.0" y="268" text-anchor="middle">Sonnet 5.5</text>
+<rect class="bar s0" x="337.0" y="240.5" width="31.4" height="3.5" rx="3"><title>Haiku 5.5, mcp-browser-dev-tools: 0.26</title></rect>
+<text class="value" x="352.6" y="235.5" text-anchor="middle">0.26</text>
+<rect class="bar s1" x="372.3" y="240.4" width="31.4" height="3.6" rx="3"><title>Haiku 5.5, Playwright MCP: 0.26</title></rect>
+<text class="value" x="388.0" y="235.4" text-anchor="middle">0.26</text>
+<rect class="bar s2" x="407.7" y="238.7" width="31.4" height="5.3" rx="3"><title>Haiku 5.5, Chrome DevTools MCP: 0.38</title></rect>
+<text class="value" x="423.4" y="233.7" text-anchor="middle">0.38</text>
+<text class="group" x="388.0" y="268" text-anchor="middle">Haiku 5.5</text>
+<rect class="bar s0" x="473.0" y="182.9" width="31.4" height="61.1" rx="3"><title>GPT-6.2 Sol, mcp-browser-dev-tools: 4.4</title></rect>
+<text class="value" x="488.6" y="177.9" text-anchor="middle">4.4</text>
+<rect class="bar s1" x="508.3" y="181.9" width="31.4" height="62.1" rx="3"><title>GPT-6.2 Sol, Playwright MCP: 4.5</title></rect>
+<text class="value" x="524.0" y="176.9" text-anchor="middle">4.5</text>
+<rect class="bar s2" x="543.7" y="166.8" width="31.4" height="77.2" rx="3"><title>GPT-6.2 Sol, Chrome DevTools MCP: 5.6</title></rect>
+<text class="value" x="559.4" y="161.8" text-anchor="middle">5.6</text>
+<text class="group" x="524.0" y="268" text-anchor="middle">GPT-6.2 Sol</text>
+<rect class="bar s0" x="609.0" y="223.7" width="31.4" height="20.3" rx="3"><title>GPT-6.1 Terra, mcp-browser-dev-tools: 1.5</title></rect>
+<text class="value" x="624.6" y="218.7" text-anchor="middle">1.5</text>
+<rect class="bar s1" x="644.3" y="221.5" width="31.4" height="22.5" rx="3"><title>GPT-6.1 Terra, Playwright MCP: 1.6</title></rect>
+<text class="value" x="660.0" y="216.5" text-anchor="middle">1.6</text>
+<rect class="bar s2" x="679.7" y="216.5" width="31.4" height="27.5" rx="3"><title>GPT-6.1 Terra, Chrome DevTools MCP: 2.0</title></rect>
+<text class="value" x="695.4" y="211.5" text-anchor="middle">2.0</text>
+<text class="group" x="660.0" y="268" text-anchor="middle">GPT-6.1 Terra</text>
+<rect class="bar s0" x="745.0" y="107.0" width="31.4" height="137.0" rx="3"><title>Gemini 4 Neon, mcp-browser-dev-tools: 10.0</title></rect>
+<text class="value" x="760.6" y="102.0" text-anchor="middle">10.0</text>
+<rect class="bar s1" x="780.3" y="66.5" width="31.4" height="177.5" rx="3"><title>Gemini 4 Neon, Playwright MCP: 12.9</title></rect>
+<text class="value" x="796.0" y="61.5" text-anchor="middle">12.9</text>
+<rect class="bar s2" x="815.7" y="58.3" width="31.4" height="185.7" rx="3"><title>Gemini 4 Neon, Chrome DevTools MCP: 13.5</title></rect>
+<text class="value" x="831.4" y="53.3" text-anchor="middle">13.5</text>
 <text class="group" x="796.0" y="268" text-anchor="middle">Gemini 4 Neon</text>
 </svg>
 </figure>
       <div class="table-wrap"><table class="data">
 <thead><tr><th scope="col">Model</th><th scope="col">Server</th><th scope="col" class="num">Passed</th><th scope="col" class="num">Wall time</th><th scope="col" class="num">Turns</th><th scope="col" class="num">Tool calls</th><th scope="col" class="num">Tool output</th><th scope="col" class="num">Input tokens</th><th scope="col" class="num">Cost</th></tr></thead>
 <tbody>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Opus 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">13.5 s</td><td class="num best">5.3</td><td class="num best">4.3</td><td class="num best">3.6k</td><td class="num">60k</td><td class="num">$0.061</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">14.2 s</td><td class="num">6.3</td><td class="num">5.3</td><td class="num">4.1k</td><td class="num best">52k</td><td class="num best">$0.058</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">16.7 s</td><td class="num">6.0</td><td class="num">5.0</td><td class="num">4.0k</td><td class="num">90k</td><td class="num">$0.069</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Sonnet 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">10.2 s</td><td class="num best">4.8</td><td class="num best">3.8</td><td class="num">3.6k</td><td class="num best">49k</td><td class="num best">$0.027</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">18.5 s</td><td class="num">8.7</td><td class="num">7.7</td><td class="num">5.3k</td><td class="num">73k</td><td class="num">$0.036</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">13.3 s</td><td class="num">6.7</td><td class="num">5.7</td><td class="num best">3.1k</td><td class="num">83k</td><td class="num">$0.032</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Haiku 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">8.8 s</td><td class="num best">7.8</td><td class="num best">6.8</td><td class="num">4.5k</td><td class="num">65k</td><td class="num">$0.0023</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">12.0 s</td><td class="num">8.2</td><td class="num">7.2</td><td class="num">4.6k</td><td class="num best">63k</td><td class="num best">$0.0022</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">10.5 s</td><td class="num">9.2</td><td class="num">8.2</td><td class="num best">3.9k</td><td class="num">121k</td><td class="num">$0.0029</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">GPT-6.2 Sol<span class="via">Codex CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">17.8 s</td><td class="num best">4.2</td><td class="num best">3.2</td><td class="num best">4.0k</td><td class="num best">84k</td><td class="num best">$0.037*</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">20.5 s</td><td class="num">7.3</td><td class="num">6.3</td><td class="num">4.4k</td><td class="num">100k</td><td class="num">$0.039*</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">22.2 s</td><td class="num">8.2</td><td class="num">7.2</td><td class="num">4.5k</td><td class="num">129k</td><td class="num">$0.050*</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">GPT-6.1 Terra<span class="via">Codex CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">16.1 s</td><td class="num best">4.2</td><td class="num best">3.2</td><td class="num best">3.5k</td><td class="num best">83k</td><td class="num best">$0.015*</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">22.8 s</td><td class="num">7.2</td><td class="num">6.2</td><td class="num">4.3k</td><td class="num">117k</td><td class="num">$0.016*</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">23.8 s</td><td class="num">8.5</td><td class="num">7.5</td><td class="num">4.8k</td><td class="num">145k</td><td class="num">$0.021*</td></tr>
-<tr class="group-start"><th scope="rowgroup" rowspan="3">Gemini 4 Neon<span class="via">Antigravity CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">34.9 s</td><td class="num best">4.7</td><td class="num best">3.5</td><td class="num best">3.7k</td><td class="num best">80k</td><td class="num best">$0.098*</td></tr>
-<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">52.7 s</td><td class="num">8.2</td><td class="num">7.8</td><td class="num">5.2k</td><td class="num">149k</td><td class="num">$0.135*</td></tr>
-<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">45.1 s</td><td class="num">7.0</td><td class="num">7.3</td><td class="num">4.7k</td><td class="num">146k</td><td class="num">$0.133*</td></tr>
+<tr class="group-start"><th scope="rowgroup" rowspan="3">Opus 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">11.7 s</td><td class="num best">5.0</td><td class="num best">4.0</td><td class="num">4.3k</td><td class="num best">56k</td><td class="num">$0.060</td></tr>
+<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">14.9 s</td><td class="num">6.5</td><td class="num">5.5</td><td class="num best">3.6k</td><td class="num">56k</td><td class="num best">$0.059</td></tr>
+<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">15.7 s</td><td class="num">6.3</td><td class="num">5.3</td><td class="num">4.0k</td><td class="num">87k</td><td class="num">$0.068</td></tr>
+<tr class="group-start"><th scope="rowgroup" rowspan="3">Sonnet 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">9.6 s</td><td class="num best">5.2</td><td class="num best">4.2</td><td class="num">3.7k</td><td class="num best">55k</td><td class="num">$0.028</td></tr>
+<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">11.5 s</td><td class="num">6.8</td><td class="num">5.8</td><td class="num">3.8k</td><td class="num">57k</td><td class="num best">$0.028</td></tr>
+<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">10.8 s</td><td class="num">6.8</td><td class="num">5.8</td><td class="num best">3.2k</td><td class="num">92k</td><td class="num">$0.035</td></tr>
+<tr class="group-start"><th scope="rowgroup" rowspan="3">Haiku 5.5<span class="via">Claude Code</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">10.9 s</td><td class="num">9.7</td><td class="num">8.7</td><td class="num best">4.4k</td><td class="num best">76k</td><td class="num best">$0.0026</td></tr>
+<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">14.3 s</td><td class="num best">9.5</td><td class="num best">8.5</td><td class="num">5.2k</td><td class="num">83k</td><td class="num">$0.0026</td></tr>
+<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">14.3 s</td><td class="num">12.8</td><td class="num">11.8</td><td class="num">4.6k</td><td class="num">156k</td><td class="num">$0.0038</td></tr>
+<tr class="group-start"><th scope="rowgroup" rowspan="3">GPT-6.2 Sol<span class="via">Codex CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">18.9 s</td><td class="num best">4.2</td><td class="num best">3.2</td><td class="num">4.0k</td><td class="num best">84k</td><td class="num best">$0.044*</td></tr>
+<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">22.1 s</td><td class="num">7.3</td><td class="num">6.3</td><td class="num best">3.9k</td><td class="num">100k</td><td class="num">$0.045*</td></tr>
+<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">23.1 s</td><td class="num">8.2</td><td class="num">7.2</td><td class="num">4.6k</td><td class="num">128k</td><td class="num">$0.056*</td></tr>
+<tr class="group-start"><th scope="rowgroup" rowspan="3">GPT-6.1 Terra<span class="via">Codex CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">17.3 s</td><td class="num best">4.2</td><td class="num best">3.2</td><td class="num best">3.5k</td><td class="num best">83k</td><td class="num best">$0.015*</td></tr>
+<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">22.8 s</td><td class="num">7.3</td><td class="num">6.3</td><td class="num">4.6k</td><td class="num">114k</td><td class="num">$0.016*</td></tr>
+<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">23.7 s</td><td class="num">8.3</td><td class="num">7.3</td><td class="num">4.7k</td><td class="num">142k</td><td class="num">$0.020*</td></tr>
+<tr class="group-start"><th scope="rowgroup" rowspan="3">Gemini 4 Neon<span class="via">Antigravity CLI</span></th><td><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</td><td class="num">18/18</td><td class="num best">32.1 s</td><td class="num best">4.7</td><td class="num best">3.5</td><td class="num best">3.8k</td><td class="num best">81k</td><td class="num best">$0.100*</td></tr>
+<tr><td><span class="dot s1" aria-hidden="true"></span>Playwright MCP</td><td class="num">18/18</td><td class="num">54.5 s</td><td class="num">8.2</td><td class="num">7.7</td><td class="num">5.2k</td><td class="num">149k</td><td class="num">$0.129*</td></tr>
+<tr><td><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</td><td class="num">18/18</td><td class="num">46.5 s</td><td class="num">7.0</td><td class="num">7.3</td><td class="num">4.7k</td><td class="num">145k</td><td class="num">$0.135*</td></tr>
 </tbody>
 </table></div>
       <p class="note">
@@ -631,12 +632,12 @@
 <div class="table-wrap"><table class="data compact">
 <thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
 <tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num">10.0 s · 3</td><td class="num best">9.6 s · 6</td><td class="num">13.4 s · 6</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">7.9 s · 3</td><td class="num">9.2 s · 6</td><td class="num">9.3 s · 7</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num best">7.9 s · 8</td><td class="num">8.6 s · 8</td><td class="num">10.9 s · 10</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">14.0 s · 3</td><td class="num">19.4 s · 6</td><td class="num">22.6 s · 7</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.0 s · 3</td><td class="num">19.9 s · 6</td><td class="num">24.4 s · 9</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">24.1 s · 3</td><td class="num">43.8 s · 7</td><td class="num">37.6 s · 7</td></tr>
+<tr><th scope="row">Opus 5.5</th><td class="num best">9.1 s · 3</td><td class="num">9.4 s · 6</td><td class="num">13.2 s · 6</td></tr>
+<tr><th scope="row">Sonnet 5.5</th><td class="num best">6.5 s · 3</td><td class="num">7.6 s · 6</td><td class="num">8.4 s · 7</td></tr>
+<tr><th scope="row">Haiku 5.5</th><td class="num best">8.5 s · 8</td><td class="num">9.1 s · 8</td><td class="num">15.6 s · 14</td></tr>
+<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">15.2 s · 3</td><td class="num">21.1 s · 6</td><td class="num">23.0 s · 7</td></tr>
+<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.7 s · 3</td><td class="num">21.5 s · 6</td><td class="num">27.4 s · 8</td></tr>
+<tr><th scope="row">Gemini 4 Neon</th><td class="num best">21.7 s · 3</td><td class="num">45.4 s · 7</td><td class="num">39.5 s · 7</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -646,12 +647,12 @@
 <div class="table-wrap"><table class="data compact">
 <thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
 <tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">14.1 s · 6</td><td class="num">17.0 s · 8</td><td class="num">17.6 s · 8</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num">15.7 s · 7</td><td class="num">29.1 s · 11</td><td class="num best">15.4 s · 8</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num">11.7 s · 11</td><td class="num">18.2 s · 11</td><td class="num best">11.5 s · 11</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num">23.4 s · 5</td><td class="num best">22.8 s · 8</td><td class="num">25.0 s · 9</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">18.1 s · 5</td><td class="num">25.0 s · 8</td><td class="num">28.5 s · 9</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">50.2 s · 6</td><td class="num">56.9 s · 9</td><td class="num">57.0 s · 9</td></tr>
+<tr><th scope="row">Opus 5.5</th><td class="num">16.7 s · 7</td><td class="num best">14.9 s · 8</td><td class="num">15.6 s · 8</td></tr>
+<tr><th scope="row">Sonnet 5.5</th><td class="num">17.7 s · 7</td><td class="num">19.3 s · 10</td><td class="num best">13.8 s · 9</td></tr>
+<tr><th scope="row">Haiku 5.5</th><td class="num">13.0 s · 10</td><td class="num">17.3 s · 11</td><td class="num best">12.9 s · 12</td></tr>
+<tr><th scope="row">GPT-6.2 Sol</th><td class="num">24.6 s · 5</td><td class="num">23.3 s · 8</td><td class="num best">22.9 s · 9</td></tr>
+<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">19.4 s · 5</td><td class="num">25.1 s · 8</td><td class="num">25.8 s · 9</td></tr>
+<tr><th scope="row">Gemini 4 Neon</th><td class="num best">45.0 s · 6</td><td class="num">60.8 s · 9</td><td class="num">62.3 s · 9</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -661,12 +662,12 @@
 <div class="table-wrap"><table class="data compact">
 <thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
 <tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num">22.0 s · 8</td><td class="num best">12.3 s · 8</td><td class="num">20.4 s · 8</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">10.6 s · 4</td><td class="num">35.9 s · 20</td><td class="num">14.1 s · 10</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num best">9.1 s · 8</td><td class="num">11.8 s · 11</td><td class="num">10.1 s · 10</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">20.1 s · 5</td><td class="num">23.0 s · 8</td><td class="num">24.3 s · 9</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">19.2 s · 5</td><td class="num">25.1 s · 8</td><td class="num">27.1 s · 9</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">35.5 s · 5</td><td class="num">50.7 s · 9</td><td class="num">57.2 s · 9</td></tr>
+<tr><th scope="row">Opus 5.5</th><td class="num best">11.3 s · 5</td><td class="num">11.3 s · 8</td><td class="num">15.5 s · 8</td></tr>
+<tr><th scope="row">Sonnet 5.5</th><td class="num">11.8 s · 6</td><td class="num">11.0 s · 10</td><td class="num best">9.8 s · 10</td></tr>
+<tr><th scope="row">Haiku 5.5</th><td class="num best">15.8 s · 13</td><td class="num">28.7 s · 23</td><td class="num">23.5 s · 25</td></tr>
+<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">20.8 s · 5</td><td class="num">23.0 s · 8</td><td class="num">25.6 s · 9</td></tr>
+<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">20.0 s · 5</td><td class="num">23.6 s · 8</td><td class="num">26.0 s · 9</td></tr>
+<tr><th scope="row">Gemini 4 Neon</th><td class="num best">30.2 s · 5</td><td class="num">49.8 s · 9</td><td class="num">50.8 s · 9</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -676,12 +677,12 @@
 <div class="table-wrap"><table class="data compact">
 <thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
 <tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">12.9 s · 4</td><td class="num">23.1 s · 5</td><td class="num">22.2 s · 5</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">9.0 s · 4</td><td class="num">19.6 s · 5</td><td class="num">23.9 s · 6</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num best">7.1 s · 4</td><td class="num">20.6 s · 9</td><td class="num">16.1 s · 13</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">17.6 s · 4</td><td class="num">24.1 s · 12</td><td class="num">26.0 s · 13</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.8 s · 4</td><td class="num">30.6 s · 12</td><td class="num">27.8 s · 13</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">27.8 s · 4</td><td class="num">85.1 s · 13</td><td class="num">47.0 s · 5</td></tr>
+<tr><th scope="row">Opus 5.5</th><td class="num best">12.1 s · 4</td><td class="num">26.3 s · 6</td><td class="num">25.4 s · 6</td></tr>
+<tr><th scope="row">Sonnet 5.5</th><td class="num best">7.5 s · 4</td><td class="num">16.0 s · 5</td><td class="num">19.1 s · 6</td></tr>
+<tr><th scope="row">Haiku 5.5</th><td class="num best">12.6 s · 13</td><td class="num">14.3 s · 5</td><td class="num">17.2 s · 13</td></tr>
+<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">18.4 s · 4</td><td class="num">26.1 s · 12</td><td class="num">27.1 s · 13</td></tr>
+<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">18.4 s · 4</td><td class="num">31.4 s · 12</td><td class="num">26.1 s · 13</td></tr>
+<tr><th scope="row">Gemini 4 Neon</th><td class="num best">28.5 s · 4</td><td class="num">93.3 s · 13</td><td class="num">48.1 s · 5</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -691,12 +692,12 @@
 <div class="table-wrap"><table class="data compact">
 <thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
 <tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">9.9 s · 6</td><td class="num">10.6 s · 6</td><td class="num">12.5 s · 5</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num best">9.3 s · 7</td><td class="num">9.5 s · 6</td><td class="num">9.7 s · 5</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num">8.2 s · 9</td><td class="num best">7.0 s · 6</td><td class="num">7.9 s · 6</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">17.8 s · 5</td><td class="num">18.5 s · 6</td><td class="num">17.8 s · 6</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">15.6 s · 5</td><td class="num">19.1 s · 5</td><td class="num">17.9 s · 6</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num">42.3 s · 6</td><td class="num">46.0 s · 6</td><td class="num best">36.9 s · 6</td></tr>
+<tr><th scope="row">Opus 5.5</th><td class="num best">9.5 s · 6</td><td class="num">11.4 s · 6</td><td class="num">10.6 s · 5</td></tr>
+<tr><th scope="row">Sonnet 5.5</th><td class="num best">7.2 s · 7</td><td class="num">7.9 s · 6</td><td class="num">7.6 s · 5</td></tr>
+<tr><th scope="row">Haiku 5.5</th><td class="num">7.9 s · 8</td><td class="num best">7.7 s · 6</td><td class="num">9.1 s · 7</td></tr>
+<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">18.5 s · 5</td><td class="num">19.8 s · 6</td><td class="num">20.2 s · 6</td></tr>
+<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">16.7 s · 5</td><td class="num">19.3 s · 6</td><td class="num">19.2 s · 6</td></tr>
+<tr><th scope="row">Gemini 4 Neon</th><td class="num">40.3 s · 6</td><td class="num">41.9 s · 6</td><td class="num best">36.9 s · 6</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -706,12 +707,12 @@
 <div class="table-wrap"><table class="data compact">
 <thead><tr><th scope="col">Model</th><th scope="col" class="num"><span class="dot s0" aria-hidden="true"></span>mcp-browser-dev-tools</th><th scope="col" class="num"><span class="dot s1" aria-hidden="true"></span>Playwright MCP</th><th scope="col" class="num"><span class="dot s2" aria-hidden="true"></span>Chrome DevTools MCP</th></tr></thead>
 <tbody>
-<tr><th scope="row">Opus 5.5</th><td class="num best">12.2 s · 5</td><td class="num">12.8 s · 5</td><td class="num">14.4 s · 4</td></tr>
-<tr><th scope="row">Sonnet 5.5</th><td class="num">8.8 s · 4</td><td class="num">7.5 s · 4</td><td class="num best">7.4 s · 4</td></tr>
-<tr><th scope="row">Haiku 5.5</th><td class="num">8.8 s · 7</td><td class="num best">6.1 s · 4</td><td class="num">6.8 s · 5</td></tr>
-<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">13.7 s · 3</td><td class="num">15.0 s · 4</td><td class="num">17.7 s · 5</td></tr>
-<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">12.7 s · 3</td><td class="num">17.2 s · 4</td><td class="num">17.3 s · 5</td></tr>
-<tr><th scope="row">Gemini 4 Neon</th><td class="num best">29.5 s · 4</td><td class="num">33.8 s · 5</td><td class="num">35.2 s · 6</td></tr>
+<tr><th scope="row">Opus 5.5</th><td class="num best">11.2 s · 5</td><td class="num">16.2 s · 5</td><td class="num">13.7 s · 5</td></tr>
+<tr><th scope="row">Sonnet 5.5</th><td class="num">7.2 s · 4</td><td class="num">7.3 s · 4</td><td class="num best">5.9 s · 4</td></tr>
+<tr><th scope="row">Haiku 5.5</th><td class="num">7.7 s · 6</td><td class="num">8.5 s · 4</td><td class="num best">7.6 s · 6</td></tr>
+<tr><th scope="row">GPT-6.2 Sol</th><td class="num best">15.8 s · 3</td><td class="num">19.3 s · 4</td><td class="num">19.8 s · 5</td></tr>
+<tr><th scope="row">GPT-6.1 Terra</th><td class="num best">13.8 s · 3</td><td class="num">16.1 s · 4</td><td class="num">17.9 s · 5</td></tr>
+<tr><th scope="row">Gemini 4 Neon</th><td class="num best">27.2 s · 4</td><td class="num">35.7 s · 5</td><td class="num">41.7 s · 6</td></tr>
 </tbody>
 </table></div>
 </section>
@@ -867,10 +868,10 @@
         </table>
       </div>
       <p class="note">
-        Versions: mcp-browser-dev-tools 0.5.3,
+        Versions: mcp-browser-dev-tools 0.5.8,
         Playwright MCP 0.0.86, Chrome DevTools MCP
         1.14.0, each with its default tool set. Claude
-        in Chrome as of 2026-11-28.
+        in Chrome as of 2026-11-29.
       </p>
 
       <h2 id="method">Method</h2>
@@ -910,7 +911,7 @@
         <li>
           <strong>Cost.</strong> What Claude Code reports; for GPT and Gemini
           models, an estimate from the providers' standard list prices on the
-          day. All 324 runs together: $15.58.
+          day. All 324 runs together: $15.79.
         </li>
       </ul>
       <p>
@@ -920,8 +921,8 @@
           ><code>bench/</code></a
         >; <code>node bench/run.mjs --server playwright-mcp</code> repeats a
         run. Every run's record is in
-        <a href="data/comparison-0.5.3.jsonl"><code>comparison-0.5.3.jsonl</code></a> (build
-        d1cbf04).
+        <a href="data/comparison-0.5.8.jsonl"><code>comparison-0.5.8.jsonl</code></a> (build
+        dc6b88d).
       </p>
 
       <footer>

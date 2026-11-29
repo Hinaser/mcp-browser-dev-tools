@@ -3,7 +3,7 @@
 [![npm version](https://img.shields.io/npm/v/mcp-browser-dev-tools?label=npm)](https://www.npmjs.com/package/mcp-browser-dev-tools)
 [![npm downloads](https://img.shields.io/npm/dm/mcp-browser-dev-tools)](https://www.npmjs.com/package/mcp-browser-dev-tools)
 
-An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox. Against Playwright MCP and Chrome DevTools MCP, on six browser tasks with six models, it took the fewest turns and the least time with every model ([comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)).
+An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox. Against Playwright MCP and Chrome DevTools MCP, on six browser tasks with six models, it took the least time with every model and the fewest turns with five of the six ([comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)).
 
 ## Quick Start
 
@@ -49,7 +49,7 @@ Your agent gets 46 browser tools over MCP: open or attach to tabs, click, type, 
 - **Right where you work.** It attaches to the browser you already use, with its logins, tabs, and extensions, and speaks to Chrome, Edge, and Firefox with the same tools.
 - **A debugger at hand.** Console messages with stack traces, network requests and HAR export, cookies and storage, and a one-call debug report.
 
-Against Playwright MCP and Chrome DevTools MCP, on the same tasks with six models, it took the fewest turns and the least time with every model and cost the least on average and with four of the six: see the [comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html).
+Against Playwright MCP and Chrome DevTools MCP, on the same tasks with six models, it took the least time with every model, the fewest turns with five of the six, and cost the least on average and with four of the six: see the [comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html).
 
 ## One Call, Start To Finish
 
@@ -191,7 +191,7 @@ Every setting, per-client examples, and how the server reuses or launches browse
 - `MCP_BROWSER_TOOLS` changes which tools are listed, not which can run: the others stay callable through `more_tools`.
 - The install commands use `@latest`, so a new release runs on the next start. To run only a version you have checked, pin it, such as `mcp-browser-dev-tools@0.5.8`.
 
-The server has no runtime dependencies and no install scripts, and npm releases are built by GitHub Actions from signed tags, with [provenance](https://docs.npmjs.com/generating-provenance-statements). To check it yourself before installing, give your coding agent this prompt:
+The server has no runtime dependencies and no install scripts, and npm releases are built by GitHub Actions from signed tags, with [provenance](https://docs.npmjs.com/generating-provenance-statements). We ran this check on our own releases and fixed what it found: see the [security review](https://hinaser.github.io/mcp-browser-dev-tools/security-review.html). To check it yourself before installing, give your coding agent this prompt:
 
 > Check https://github.com/Hinaser/mcp-browser-dev-tools for malicious or risky code before I install it. Look for network requests that leave this machine, data sent or saved outside the browser, downloaded code that gets run, and whether the npm package mcp-browser-dev-tools matches the source.
 
