@@ -76,6 +76,20 @@ test("resolveRelayOptions rejects non-loopback listen hosts by default", () => {
   );
 });
 
+test("resolveRelayOptions rejects non-loopback target hosts by default", () => {
+  assert.throws(
+    () => resolveRelayOptions({ "target-host": "203.0.113.7" }, { env: {} }),
+    /--target-host must be loopback/,
+  );
+  assert.equal(
+    resolveRelayOptions(
+      { "target-host": "203.0.113.7" },
+      { env: { MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1" } },
+    ).targetHost,
+    "203.0.113.7",
+  );
+});
+
 test("startTcpRelay wires the client and target sockets together", async () => {
   class FakeSocket extends EventEmitter {
     constructor() {

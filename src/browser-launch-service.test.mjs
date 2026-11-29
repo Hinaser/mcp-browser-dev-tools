@@ -33,6 +33,36 @@ test("resolveLaunchFamily requires browserFamily in auto mode", () => {
   );
 });
 
+test("launchBrowser refuses a switch passed as the url before touching anything", async () => {
+  let touched = false;
+  await assert.rejects(
+    launchBrowser(
+      {
+        config: loadConfig({}),
+        browserFamily: "chromium",
+        url: "--remote-debugging-address=0.0.0.0",
+        waitMs: 0,
+      },
+      {
+        execFileFn: async () => {
+          touched = true;
+          return { stdout: "" };
+        },
+        findBrowserExecutableFn: async () => {
+          touched = true;
+          return "/usr/bin/chromium";
+        },
+        spawnProcess: () => {
+          touched = true;
+          return { pid: 1, unref() {} };
+        },
+      },
+    ),
+    /absolute http, https, file, about, or data URL/,
+  );
+  assert.equal(touched, false);
+});
+
 test("launchBrowser launches a Chromium browser and returns a doctor report", async () => {
   let spawnOptions = null;
   let unrefCalled = false;

@@ -8,8 +8,16 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Security
+
+- `launch_browser` and `ensure_browser` accept only an absolute `http`, `https`, `file`, `about`, or `data` URL as `url`. The URL goes on the browser's command line, so a value such as `--remote-debugging-address=0.0.0.0` used to reach the browser as a switch, past the `unsafeArgs` gate and the loopback check on the debugging address.
+- Chromium endpoint discovery no longer follows redirects, and the debugger websocket the browser returns must be on this machine unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`. Before, a service answering on the local debugging port could point the server at another machine.
+- `relay` forwards only to a loopback `--target-host` unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`, as `--listen-host` already did.
+- The CI and publish workflows pin their actions to commits instead of movable version tags.
+
 ### Changed
 
+- The README's Safety section says what `upload_file`, `navigate`, saved files, and `MCP_BROWSER_TOOLS` can reach, and gives a prompt for checking the package before installing it.
 - The install commands in the README and docs use `mcp-browser-dev-tools@latest`. Without a version, `npx -y mcp-browser-dev-tools` uses an already installed copy, such as a global one, so an old `npm install -g` kept clients on that version.
 
 ## [0.5.4] - 2026-11-29
