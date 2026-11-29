@@ -23,6 +23,7 @@ This repository is structured as an npm CLI package with the package name `mcp-b
 11. Merge the release to `main`, then push a signed tag that matches the version, such as `git tag -s v0.5.4 -m v0.5.4 && git push origin v0.5.4`. The Publish workflow checks the tag against `package.json` and publishes to npm with provenance once the `npm-release` environment is approved; there is no manual `npm publish`. A prerelease version such as `0.0.1-beta.0` is published under its dist-tag, and a scoped package with `--access public`.
 12. Once npm serves the new version, publish it to the [Official MCP Registry](https://github.com/modelcontextprotocol/registry) from the repository root: `mcp-publisher login github` (as the `Hinaser` GitHub account, which owns the `io.github.Hinaser/` namespace), then `mcp-publisher publish`. The registry checks that the npm package's `mcpName` matches `name` in `server.json`, so the version it publishes must already be on npm.
 13. Once npm serves the new version, confirm that its files are the audited tarball's: unpack `npm pack mcp-browser-dev-tools@<version>` and the candidate, and compare them file by file.
+14. Create the GitHub Release for the tag, with the version's `CHANGELOG.md` section as its notes: `gh release create v<version> --verify-tag --title v<version> --notes-file <section>`. Releases are immutable once published (see [`docs/repository-settings.md`](docs/repository-settings.md)), so check the notes first.
 
 ## Notes
 
