@@ -58,7 +58,7 @@ test("launchBrowser refuses a switch passed as the url before touching anything"
         },
       },
     ),
-    /absolute http, https, file, about, or data URL/,
+    /absolute URL that starts with its scheme/,
   );
   assert.equal(touched, false);
 });

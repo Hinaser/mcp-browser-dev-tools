@@ -10,7 +10,7 @@ release history retroactively.
 
 ### Security
 
-- `launch_browser` and `ensure_browser` accept only an absolute `http`, `https`, `file`, `about`, or `data` URL as `url`. The URL goes on the browser's command line, so a value such as `--remote-debugging-address=0.0.0.0` used to reach the browser as a switch, past the `unsafeArgs` gate and the loopback check on the debugging address.
+- `launch_browser` and `ensure_browser` accept only an absolute URL that starts with its scheme, such as `https://…` or `about:blank`, as `url`. The URL goes on the browser's command line, so a value such as `--remote-debugging-address=0.0.0.0` used to reach the browser as a switch, past the `unsafeArgs` gate and the loopback check on the debugging address.
 - Chromium endpoint discovery no longer follows redirects, and the debugger websocket the browser returns must be on this machine unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`. Before, a service answering on the local debugging port could point the server at another machine.
 - `relay` forwards only to a loopback `--target-host` unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`, as `--listen-host` already did.
 - The CI and publish workflows pin their actions to commits instead of movable version tags.

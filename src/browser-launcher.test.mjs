@@ -13,12 +13,13 @@ test("buildBrowserLaunchArgs refuses a url the browser would read as a switch", 
       "--remote-debugging-address=0.0.0.0",
       "-new-instance",
       "/no-sandbox",
-      "localhost:3000",
+      " --flag",
       "javascript:alert(1)",
+      "example.com",
     ]) {
       assert.throws(
         () => buildBrowserLaunchArgs({ family, url }),
-        /absolute http, https, file, about, or data URL/,
+        /absolute URL that starts with its scheme/,
         `${family} ${url}`,
       );
     }
@@ -32,6 +33,9 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "file:///tmp/page.html",
     "about:blank",
     "data:text/html,<p>hi</p>",
+    "chrome://version",
+    "edge://settings",
+    "chrome-extension://abcdefghijklmnop/page.html",
   ]) {
     assert.doesNotThrow(() => assertLaunchUrl(url), url);
   }
