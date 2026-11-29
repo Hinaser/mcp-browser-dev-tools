@@ -6,6 +6,10 @@
 //   node bench/site.mjs --template bench/site-template.html --out docs/comparison.html \
 //     --data docs/data/comparison-2026-11-28.jsonl bench/results/comparison-2026-11-28/*.jsonl
 //
+// --extra names a published records file of a second, smaller round, such as
+// browser-use's server beside this one with the Claude models only, which
+// the template shows in a section of its own ({{extra-...}} markers).
+//
 // A model's number for a server is the average over the scenarios of each
 // scenario's median, as in PERFORMANCE.md; a server's headline number is the
 // average of its models' numbers, so every model counts the same.
@@ -23,6 +27,7 @@ const { values: options, positionals: files } = parseArgs({
     template: { type: "string" },
     out: { type: "string" },
     data: { type: "string" },
+    extra: { type: "string" },
   },
 });
 if (!options.template || !options.out || files.length === 0) {
@@ -45,14 +50,20 @@ const AGENTS = {
   agy: "Antigravity CLI",
 };
 
-const records = [];
-for (const file of files) {
-  for (const line of (await readFile(file, "utf8")).split("\n")) {
-    if (line.trim()) {
-      records.push(JSON.parse(line));
+async function readRecords(paths) {
+  const list = [];
+  for (const file of paths) {
+    for (const line of (await readFile(file, "utf8")).split("\n")) {
+      if (line.trim()) {
+        list.push(JSON.parse(line));
+      }
     }
   }
+  return list;
 }
+
+const records = await readRecords(files);
+const extra = options.extra ? await readRecords([options.extra]) : null;
 
 const servers = Object.keys(SERVERS).filter((name) =>
   records.some((record) => record.serverName === name),
@@ -60,7 +71,9 @@ const servers = Object.keys(SERVERS).filter((name) =>
 const models = Object.keys(MODELS).filter((model) =>
   records.some((record) => record.model === model),
 );
-const unknown = records.find((record) => !MODELS[record.model]);
+const unknown = [...records, ...(extra ?? [])].find(
+  (record) => !MODELS[record.model],
+);
 if (unknown) {
   throw new Error(`No display name for model ${unknown.model}`);
 }
@@ -187,7 +200,7 @@ function escape(text) {
   );
 }
 
-const serverIndex = (server) => servers.indexOf(server);
+const serverIndex = (server) => Object.keys(SERVERS).indexOf(server);
 const serverTitle = (server) => SERVERS[server].title;
 const serverVersion = (server) =>
   records.find((record) => record.serverName === server).serverVersion;
@@ -251,7 +264,7 @@ function modelTable() {
             first
               ? `<th scope="rowgroup" rowspan="${servers.length}">${escape(MODELS[model])}<span class="via">${escape(agent)}</span></th>`
               : ""
-          }<td><span class="dot s${i}" aria-hidden="true"></span>${escape(serverTitle(server))}</td><td class="num${entry.ok < entry.total ? " warn" : ""}">${entry.ok}/${entry.total}</td>${columns
+          }<td><span class="dot s${serverIndex(server)}" aria-hidden="true"></span>${escape(serverTitle(server))}</td><td class="num${entry.ok < entry.total ? " warn" : ""}">${entry.ok}/${entry.total}</td>${columns
             .map((key) => {
               const text =
                 key === "cost" && entry.estimated
@@ -277,8 +290,8 @@ function scenarioTables() {
     .map((scenario) => {
       const head = `<tr><th scope="col">Model</th>${servers
         .map(
-          (server, i) =>
-            `<th scope="col" class="num"><span class="dot s${i}" aria-hidden="true"></span>${escape(serverTitle(server))}</th>`,
+          (server) =>
+            `<th scope="col" class="num"><span class="dot s${serverIndex(server)}" aria-hidden="true"></span>${escape(serverTitle(server))}</th>`,
         )
         .join("")}</tr>`;
       const body = models
@@ -371,7 +384,7 @@ function chart(key, { title, unit, scale = 1, label }) {
       const v = values[m][s];
       const x = groupLeft + s * barWidth;
       parts.push(
-        `<rect class="bar s${s}" x="${(x + 2).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(barWidth - 4).toFixed(1)}" height="${Math.max(1, y(0) - y(v)).toFixed(1)}" rx="3"><title>${escape(`${MODELS[model]}, ${serverTitle(server)}: ${label(v)}`)}</title></rect>`,
+        `<rect class="bar s${serverIndex(server)}" x="${(x + 2).toFixed(1)}" y="${y(v).toFixed(1)}" width="${(barWidth - 4).toFixed(1)}" height="${Math.max(1, y(0) - y(v)).toFixed(1)}" rx="3"><title>${escape(`${MODELS[model]}, ${serverTitle(server)}: ${label(v)}`)}</title></rect>`,
         `<text class="value" x="${(x + barWidth / 2).toFixed(1)}" y="${(y(v) - 5).toFixed(1)}" text-anchor="middle">${label(v)}</text>`,
       );
     });
@@ -395,6 +408,7 @@ function barStrip({
   tick,
   labels,
   baseline,
+  series = servers,
 }) {
   const known = rows.flatMap((row) => present(row.values));
   if (known.length === 0) {
@@ -414,13 +428,13 @@ function barStrip({
   const height = plotBottom + 28;
   const x = (v) => left + ((v - lo) / (hi - lo)) * (width - left - right);
   // Servers with a bar in this chart; the baseline server has none.
-  const shown = servers.flatMap((_, s) =>
+  const shown = series.flatMap((_, s) =>
     rows.some((row) => row.values[s] !== null) ? [s] : [],
   );
   const description = rows
     .map(
       (row) =>
-        `${row.label}: ${servers
+        `${row.label}: ${series
           .flatMap((server, s) =>
             row.values[s] === null
               ? []
@@ -457,7 +471,7 @@ function barStrip({
       if (v !== null) {
         const from = Math.min(x(0), x(v));
         parts.push(
-          `<rect class="bar s${s}" x="${from.toFixed(1)}" y="${lane(s) - 4}" width="${Math.max(1, Math.abs(x(v) - x(0))).toFixed(1)}" height="8" rx="2"><title>${escape(`${row.label}, ${serverTitle(servers[s])}: ${row.text(v)}`)}</title></rect>`,
+          `<rect class="bar s${serverIndex(series[s])}" x="${from.toFixed(1)}" y="${lane(s) - 4}" width="${Math.max(1, Math.abs(x(v) - x(0))).toFixed(1)}" height="8" rx="2"><title>${escape(`${row.label}, ${serverTitle(series[s])}: ${row.text(v)}`)}</title></rect>`,
         );
       }
     });
@@ -601,7 +615,7 @@ const LISTING_TOOLS = new Set(["list_tabs", "list_pages", "browser_tabs"]);
 function findingsFirstCalls() {
   return `<ul class="openings">
 ${servers
-  .map((server, s) => {
+  .map((server) => {
     const runs = records.filter((record) => record.serverName === server);
     const counts = new Map();
     for (const run of runs) {
@@ -621,19 +635,109 @@ ${servers
     const otherwise = rest
       .map(([key, n]) => `${key.split(" ").join(" → ")} (${n})`)
       .join(", ");
-    return `<li><span class="opening-server"><span class="dot s${s}" aria-hidden="true"></span>${escape(serverTitle(server))}</span><span class="opening-calls">${calls}</span><span class="opening-count">${count} of ${runs.length} runs${otherwise ? `<span class="via">otherwise ${escape(otherwise)}</span>` : ""}</span></li>`;
+    return `<li><span class="opening-server"><span class="dot s${serverIndex(server)}" aria-hidden="true"></span>${escape(serverTitle(server))}</span><span class="opening-calls">${calls}</span><span class="opening-count">${count} of ${runs.length} runs${otherwise ? `<span class="via">otherwise ${escape(otherwise)}</span>` : ""}</span></li>`;
   })
   .join("\n")}
 </ul>`;
 }
 
-function legend() {
-  return `<ul class="legend">${servers
+function legend(list = servers) {
+  return `<ul class="legend">${list
     .map(
-      (server, i) =>
-        `<li><span class="dot s${i}" aria-hidden="true"></span>${escape(serverTitle(server))}</li>`,
+      (server) =>
+        `<li><span class="dot s${serverIndex(server)}" aria-hidden="true"></span>${escape(serverTitle(server))}</li>`,
     )
     .join("")}</ul>`;
+}
+
+// The second round's section: time and turns per model, and cost against the
+// first server, from the --extra records only.
+function extraFills() {
+  if (!extra) {
+    return {};
+  }
+  const list = Object.keys(SERVERS).filter((name) =>
+    extra.some((record) => record.serverName === name),
+  );
+  const extraModels = Object.keys(MODELS).filter((model) =>
+    extra.some((record) => record.model === model),
+  );
+  const extraScenarios = SCENARIOS.filter((scenario) =>
+    extra.some((record) => record.scenario === scenario.id),
+  );
+  const value = (model, server, key) =>
+    mean(
+      extraScenarios.map((scenario) =>
+        median(
+          extra
+            .filter(
+              (record) =>
+                record.model === model &&
+                record.serverName === server &&
+                record.scenario === scenario.id,
+            )
+            .map(METRICS[key].read),
+        ),
+      ),
+    );
+  const strip = (key, title, unit) =>
+    barStrip({
+      title,
+      unit,
+      series: list,
+      rows: extraModels.map((model) => ({
+        label: MODELS[model],
+        values: list.map((server) => value(model, server, key)),
+        text: (v) => v.toFixed(1),
+      })),
+      tick: (v) => `${v}`,
+      labels: () => [0],
+    });
+  const percent = (v) =>
+    `${v > 0 ? "+" : v < 0 ? "−" : ""}${Math.abs(v).toFixed(0)}%`;
+  const [base, ...others] = list;
+  const cost = barStrip({
+    title: `Cost per task compared with ${serverTitle(base)}`,
+    unit: "",
+    width: 560,
+    baseline: serverTitle(base),
+    series: list,
+    rows: extraModels.map((model) => {
+      const baseCost = value(model, base, "cost");
+      return {
+        label: MODELS[model],
+        values: list.map((server, s) =>
+          s === 0 || !(baseCost > 0) || value(model, server, "cost") === null
+            ? null
+            : (value(model, server, "cost") / baseCost - 1) * 100,
+        ),
+        text: percent,
+      };
+    }),
+    tick: (v) => (v === 0 ? "0" : percent(v)),
+    labels: (row) => row.values.flatMap((v, s) => (v === null ? [] : [s])),
+  });
+  return {
+    "extra-legend": legend(list),
+    "extra-models": `<div class="pair">
+${strip("wall", "Wall time per task", "seconds")}
+${strip("turns", "Model turns per task", "")}
+</div>`,
+    "extra-cost": cost,
+    "extra-runs": `${extra.length}`,
+    "extra-passed": `${extra.filter((record) => record.ok).length}`,
+    "extra-repeats": `${Math.max(...extra.map((record) => record.repeat))}`,
+    "extra-version": escape(
+      extra.find((record) => record.serverName === others[0]).serverVersion,
+    ),
+    "extra-dates": [
+      ...new Set(extra.map((record) => record.date.slice(0, 10))),
+    ].join(" to "),
+    "extra-total-cost": `$${extra
+      .reduce((total, run) => total + (run.costUsd ?? 0), 0)
+      .toFixed(2)}`,
+    "extra-data-file": escape(path.basename(options.extra)),
+  };
 }
 
 const dates = [...new Set(records.map((record) => record.date.slice(0, 10)))];
@@ -683,6 +787,7 @@ const fills = {
   "data-file": options.data
     ? escape(path.basename(options.data))
     : "results.jsonl",
+  ...extraFills(),
 };
 for (const server of servers) {
   const tools = toolDefinitions(server);
@@ -691,7 +796,11 @@ for (const server of servers) {
     `${tools.count} tools, ${tools.chars.toLocaleString("en-US")} characters`;
 }
 
-const template = await readFile(options.template, "utf8");
+// Without --extra, the parts of the template about the second round go.
+const template = (await readFile(options.template, "utf8")).replace(
+  extra ? /<!-- \/?extra -->/g : /<!-- extra -->[\s\S]*?<!-- \/extra -->/g,
+  "",
+);
 const page = template.replace(/\{\{([a-z:-]+)\}\}/g, (match, key) => {
   if (!(key in fills)) {
     throw new Error(`The template uses {{${key}}}, which has no value`);
