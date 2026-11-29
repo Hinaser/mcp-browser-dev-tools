@@ -19,9 +19,14 @@ function reportEndpoints(config) {
   return config.cdpBaseUrl;
 }
 
+// Only for an explicit doctor --url: one request, no redirects followed, and
+// a bounded wait, so a slow or redirecting site cannot hold the report up.
 async function probeUrl(url) {
   try {
-    const response = await fetch(url);
+    const response = await fetch(url, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(5_000),
+    });
     return {
       reachable: true,
       status: response.status,

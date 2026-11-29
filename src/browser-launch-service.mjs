@@ -41,15 +41,6 @@ function sleep(ms) {
   });
 }
 
-function isHttpLikeUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
-
 function normalizeFirefoxDoctorHost(value) {
   const host = typeof value === "string" ? value.trim() : "";
   if (!host || host === "0.0.0.0" || host === "::" || host === "[::]") {
@@ -720,10 +711,10 @@ export async function launchBrowser(
     doctorEnv.CDP_BASE_URL = result.endpoint;
   }
 
-  let report = await collectDoctorReportFn({
-    env: doctorEnv,
-    url: isHttpLikeUrl(targetUrl) ? targetUrl : null,
-  });
+  // The doctor report checks the browser's endpoint only. The browser loads
+  // the URL itself; requesting it from here too would hit the site again,
+  // outside the browser, once per retry.
+  let report = await collectDoctorReportFn({ env: doctorEnv });
 
   while (
     !report.browserStatus.available &&
@@ -737,10 +728,7 @@ export async function launchBrowser(
       });
     }
 
-    report = await collectDoctorReportFn({
-      env: doctorEnv,
-      url: isHttpLikeUrl(targetUrl) ? targetUrl : null,
-    });
+    report = await collectDoctorReportFn({ env: doctorEnv });
   }
 
   result.endpoint =

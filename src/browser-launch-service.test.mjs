@@ -112,7 +112,7 @@ test("launchBrowser launches a Chromium browser and returns a doctor report", as
   assert.equal(unrefCalled, true);
   assert.equal(collectedDoctorEnv.MCP_BROWSER_FAMILY, "chromium");
   assert.equal(collectedDoctorEnv.CDP_BASE_URL, "http://127.0.0.1:9222");
-  assert.equal(collectedDoctorUrl, "https://example.com/app");
+  assert.equal(collectedDoctorUrl, undefined);
   assert.equal(result.browserFamily, "chromium");
   assert.equal(result.pid, 4321);
   assert.equal(result.endpoint, "http://127.0.0.1:9222");

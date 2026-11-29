@@ -6,6 +6,13 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
+## [Unreleased]
+
+### Security
+
+- Launching a browser at an `http` or `https` URL no longer requests that URL from the server process as well. The startup check fetched it from Node, outside the browser, once per retry until the browser answered, so a link with side effects could be hit several times. The check now covers only the browser's debugging endpoint.
+- `doctor --url` makes one request that stops after 5 seconds and reports a redirect instead of following it.
+
 ## [0.5.5] - 2026-11-29
 
 Security fixes from two independent audits of 0.5.4, which found no
