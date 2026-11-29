@@ -2,6 +2,7 @@ import {
   requestedBrowserFamily,
   shouldCreateBrowserTab,
 } from "../browser-requests.mjs";
+import { CHANGE_NAVIGATION_MS } from "../action-changes.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "../package-info.mjs";
 import {
   emptyObjectSchema,
@@ -235,6 +236,7 @@ async function attachTab(server, { targetId, url }) {
     targetId ?? (await tabForUrl(server, url)),
   );
   server.lastAttachedSessionId = session.sessionId;
+  await waitForTabDocument(server, session);
   const settled = await settleAfterAttach(server, session.sessionId);
   try {
     const snapshot = await server.browserAdapter.snapshotPage(
@@ -249,6 +251,59 @@ async function attachTab(server, { targetId, url }) {
     };
   } catch (error) {
     return { ...session, snapshotError: error.message };
+  }
+}
+
+const DOCUMENT_POLL_MS = 50;
+// What a page state request can fail with while the document is replaced.
+const DOCUMENT_REPLACED = /context|navigat|destroyed/i;
+
+function withinMs(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("The page state did not arrive in time")),
+      Math.max(0, ms),
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// A tab opened a moment ago can still show its first, blank document while
+// its page loads. That load began before the attach, so the settle below
+// cannot see it and would find the blank page quiet, and the snapshot would
+// be empty. So first wait, for at most the navigation limit, until the
+// document has left about:blank for the tab's URL and is past loading. Any
+// error other than the document being replaced ends the wait; the snapshot
+// that follows reports it.
+async function waitForTabDocument(server, session) {
+  const expectsPage =
+    typeof session.url === "string" &&
+    session.url !== "" &&
+    session.url !== "about:blank";
+  const deadline =
+    Date.now() +
+    (server.stepRunner?.changeTracker?.navigationMs ?? CHANGE_NAVIGATION_MS);
+  for (;;) {
+    let state = null;
+    try {
+      state = await withinMs(
+        server.browserAdapter.getPageState(session.sessionId),
+        deadline - Date.now(),
+      );
+    } catch (error) {
+      if (!DOCUMENT_REPLACED.test(error?.message ?? "")) {
+        return;
+      }
+    }
+    const blank = expectsPage && state?.url === "about:blank";
+    if (
+      (state && !blank && state.readyState !== "loading") ||
+      Date.now() >= deadline
+    ) {
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, DOCUMENT_POLL_MS));
   }
 }
 

@@ -174,6 +174,116 @@ test("attach_tab returns the page's snapshot with the session", async () => {
   assert.equal("nodesMore" in result, false);
 });
 
+test("attach_tab waits for a new tab to leave its blank document", async () => {
+  const manager = createFakeManager();
+  manager.attachToTarget = async (targetId) => ({
+    sessionId: "session-2",
+    targetId,
+    url: "https://example.com/team",
+  });
+  const states = [
+    { url: "about:blank", readyState: "complete" },
+    { url: "https://example.com/team", readyState: "loading" },
+    { url: "https://example.com/team", readyState: "interactive" },
+  ];
+  let stateCalls = 0;
+  manager.getPageState = async () => {
+    stateCalls += 1;
+    if (stateCalls === 1) {
+      throw new Error("Execution context was destroyed");
+    }
+    return states[Math.min(stateCalls - 2, states.length - 1)];
+  };
+  let snapshotAfter = null;
+  const snapshotPage = manager.snapshotPage;
+  manager.snapshotPage = async (...args) => {
+    snapshotAfter = stateCalls;
+    return snapshotPage(...args);
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(result.sessionId, "session-2");
+  assert.ok(snapshotAfter >= 4, `snapshot after ${snapshotAfter} page states`);
+});
+
+test("attach_tab stops waiting on an error that is not a page load", async () => {
+  const manager = createFakeManager();
+  manager.attachToTarget = async (targetId) => ({
+    sessionId: "session-2",
+    targetId,
+    url: "https://example.com/team",
+  });
+  let stateCalls = 0;
+  manager.getPageState = async () => {
+    stateCalls += 1;
+    throw new Error("CDP session closed");
+  };
+  manager.snapshotPage = async () => {
+    throw new Error("CDP session closed");
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  const startedAt = Date.now();
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(stateCalls, 1);
+  assert.ok(Date.now() - startedAt < 1_000);
+  assert.equal(result.snapshotError, "CDP session closed");
+});
+
+test("attach_tab waits no longer than the navigation limit for the page state", async () => {
+  const manager = createFakeManager();
+  manager.attachToTarget = async (targetId) => ({
+    sessionId: "session-2",
+    targetId,
+    url: "https://example.com/team",
+  });
+  manager.getPageState = () => new Promise(() => {});
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+  server.changeTracker.navigationMs = 200;
+
+  const startedAt = Date.now();
+  const result = (await callTool(server, "attach_tab", { targetId: "tab-1" }))
+    .result.structuredContent;
+
+  assert.equal(result.sessionId, "session-2");
+  assert.ok(Date.now() - startedAt < 2_000);
+});
+
+test("attach_tab does not wait on a tab that is meant to be blank", async () => {
+  const manager = createFakeManager();
+  manager.attachToTarget = async (targetId) => ({
+    sessionId: "session-2",
+    targetId,
+    url: "about:blank",
+  });
+  let stateCalls = 0;
+  manager.getPageState = async () => {
+    stateCalls += 1;
+    return { url: "about:blank", readyState: "complete" };
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+
+  await callTool(server, "attach_tab", { targetId: "tab-1" });
+  assert.equal(stateCalls, 1);
+});
+
 test("attach_tab keeps the attach when the snapshot fails", async () => {
   const manager = createFakeManager();
   manager.snapshotPage = async () => {
@@ -268,6 +378,8 @@ test("a call without sessionId uses the tab attached last", async () => {
   const none = await callTool(server, "get_page_state", {});
   await callTool(server, "attach_tab", { targetId: "a" });
   await callTool(server, "attach_tab", { targetId: "b" });
+  // attach_tab reads the page state of the tab it attaches; count from here.
+  seen.length = 0;
   await callTool(server, "get_page_state", {});
   await callTool(server, "get_page_state", { sessionId: "session-a" });
   // With the tab attached last gone, the only one left is the default.
@@ -286,6 +398,7 @@ test("more_tools calls a tool without sessionId on the tab attached last", async
   });
 
   await callTool(server, "attach_tab", { targetId: "a" });
+  seen.length = 0;
   const response = await callTool(server, "more_tools", {
     name: "get_page_state",
     arguments: {},

@@ -6,7 +6,17 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
-## [0.5.6] - 2026-11-29
+## [0.5.7] - 2026-11-29
+
+0.5.6 was tagged but never reached npm: the tests the publish run starts
+with caught the `attach_tab` bug fixed here. 0.5.7 includes 0.5.6's
+changes, listed below it.
+
+### Fixed
+
+- `attach_tab` on a tab opened a moment ago could return an empty snapshot: the tab already showed its page's URL while its document was still the first, blank one, and the load had started before the attach, so the page looked settled. It now waits, for at most 10 seconds, until the document has left `about:blank` for the tab's URL and is past loading.
+
+## [0.5.6] - 2026-11-29 (not published)
 
 Fixes from a second round of audits, on 0.5.5. Launching no longer fetches
 the page from Node, and pages are not opened from `file://` unless
