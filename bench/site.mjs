@@ -3,7 +3,7 @@
 // with the measured numbers, tables, and charts, and copies the records to
 // --data so readers can check every number.
 //
-//   node bench/site.mjs --template bench/site-template.html --out docs/index.html \
+//   node bench/site.mjs --template bench/site-template.html --out docs/comparison.html \
 //     --data docs/data/comparison-2026-11-28.jsonl bench/results/comparison-2026-11-28/*.jsonl
 //
 // A model's number for a server is the average over the scenarios of each
