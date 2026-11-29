@@ -1893,3 +1893,20 @@ test("CdpSessionManager refuses file URLs before reaching the browser", async ()
   );
   assert.equal(sent, false);
 });
+
+test("CdpSessionManager refuses to attach to a tab already on a file URL", async () => {
+  const manager = new CdpSessionManager({ browserFamily: "chromium" });
+  manager.listTargets = async () => [
+    {
+      targetId: "local",
+      type: "page",
+      url: "file:///Users/me/notes.html",
+      webSocketDebuggerUrl: "ws://127.0.0.1:9222/devtools/page/local",
+    },
+  ];
+  await assert.rejects(
+    manager.attachToTarget("local"),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  assert.equal(manager.listSessions().length, 0);
+});

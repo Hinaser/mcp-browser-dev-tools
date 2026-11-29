@@ -1168,3 +1168,17 @@ test("FirefoxBidiSessionManager refuses file URLs before connecting", async () =
   );
   assert.equal(connected, false);
 });
+
+test("FirefoxBidiSessionManager refuses to attach to a tab already on a file URL", async () => {
+  const manager = new FirefoxBidiSessionManager({
+    browserFamily: "firefox",
+    firefoxBidiWsUrl: "ws://127.0.0.1:9",
+  });
+  manager.listTargets = async () => [
+    { targetId: "local", type: "page", url: "file:///Users/me/notes.html" },
+  ];
+  await assert.rejects(
+    manager.attachToTarget("local"),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+});

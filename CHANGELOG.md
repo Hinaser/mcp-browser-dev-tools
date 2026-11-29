@@ -6,6 +6,16 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
+## [Unreleased]
+
+### Security
+
+- `attach_tab` refuses a tab that is already on a `file://` page unless `MCP_BROWSER_ALLOW_FILE_URLS=1`, as opening one is. From such a tab, page script could move it to any other local file.
+
+### Changed
+
+- The README's Safety section recommends a dedicated profile through `MCP_BROWSER_USER_DATA_DIR`, and says that a working directory of `/` makes every file uploadable.
+
 ## [0.5.7] - 2026-11-29
 
 0.5.6 was tagged but never reached npm: the tests the publish run starts
