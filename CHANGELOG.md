@@ -6,7 +6,12 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
-## [Unreleased]
+## [0.5.5] - 2026-11-29
+
+Security fixes from two independent audits of 0.5.4, which found no
+malicious code and an npm package identical to its source. Upgrade if an
+agent can call `launch_browser` or `ensure_browser` with a URL it read
+from a web page.
 
 ### Security
 
@@ -18,6 +23,7 @@ release history retroactively.
 ### Changed
 
 - The README's Safety section says what `upload_file`, `navigate`, saved files, and `MCP_BROWSER_TOOLS` can reach, and gives a prompt for checking the package before installing it.
+- The package description and keywords call it an MCP server for browser use.
 - The install commands in the README and docs use `mcp-browser-dev-tools@latest`. Without a version, `npx -y mcp-browser-dev-tools` uses an already installed copy, such as a global one, so an old `npm install -g` kept clients on that version.
 
 ## [0.5.4] - 2026-11-29
