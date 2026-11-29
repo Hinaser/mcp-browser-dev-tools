@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents, on the published npm package, four times, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.5.8, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents five times, four on the published npm package and one on a release candidate, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.5.8, and what your agent will still report."
     />
     <style>
       :root {
@@ -227,7 +227,8 @@
         nothing else about the project, on the package as npm serves it. Every
         round found no malicious code. Each of the first three also found
         something worth fixing, and each fix shipped in the next release. The
-        fourth found nothing to fix.
+        fourth found nothing to fix, and so did the fifth, which ran on 0.5.9
+        before it was tagged.
       </p>
 
       <div class="prompt">
@@ -247,11 +248,12 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Four rounds</h2>
+      <h2>Five rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
-        never installed or run.
+        never installed or run. From 0.5.9 on, the round runs on the release
+        candidate, before the release is tagged.
       </p>
       <p>
         A tool that lets an agent act in your browser is risky by design, so
@@ -338,6 +340,30 @@
               <li>
                 Log files you opt in to are written with ordinary permissions,
                 not private ones. <span class="open">by design</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.5.9</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                The candidate's <code>package.json</code> differed from the
+                source: it was packed with pnpm, which rewrites that file, and
+                npm publishes it unchanged. The other 48 files matched.
+                Candidates are now packed with <code>npm pack</code>.
+                <span class="fixed">process fixed</span>
+              </li>
+              <li>
+                <code>record_trace</code> with <code>overwrite: true</code> can
+                replace any <code>.json</code> file the agent names.
+                <span class="open">by design</span>
+              </li>
+              <li>
+                The opt-in WSL relay can be reached by anything on the WSL
+                network adapter. <span class="open">by design</span>
               </li>
             </ul>
           </div>
@@ -463,7 +489,7 @@
               <td>The install commands use <code>@latest</code>.</td>
               <td>
                 Pin the version you checked, such as
-                <code>mcp-browser-dev-tools@0.5.8</code>.
+                <code>mcp-browser-dev-tools@0.5.9</code>.
               </td>
             </tr>
             <tr>
@@ -538,7 +564,8 @@
         install, import, or run either. The Claude agent could also fetch from
         GitHub and npm; Codex worked offline. Every finding was checked against
         the code before it was fixed, and every fix was reviewed before release.
-        The fixes are in the
+        Since 0.5.9, the npm package's files are compared with the audited
+        candidate's once npm serves the release. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
