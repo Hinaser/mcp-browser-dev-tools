@@ -26,6 +26,29 @@ function freePort() {
   });
 }
 
+// Stops Chrome and waits for it to exit, also when it already has.
+async function stopChrome(chrome) {
+  if (chrome.exitCode !== null || chrome.signalCode !== null) {
+    return;
+  }
+  const exited = new Promise((resolve) => {
+    chrome.once("exit", resolve);
+  });
+  chrome.kill();
+  await exited;
+}
+
+// Chrome's helper processes can still write to the profile for a moment after
+// the browser process exits, which fails a plain removal with ENOTEMPTY.
+function removeWorkDir(workDir) {
+  return rm(workDir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100,
+  });
+}
+
 // A throwaway headless Chrome with its own profile on a free port, never
 // a browser someone is using.
 async function startChrome(executable, port, profile) {
@@ -217,10 +240,9 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   });
   t.after(async () => {
     await manager.closeAll();
-    chrome.kill();
-    await new Promise((resolve) => chrome.once("exit", resolve));
+    await stopChrome(chrome);
     await pages.close();
-    await rm(workDir, { recursive: true, force: true });
+    await removeWorkDir(workDir);
   });
   const call = async (name, args) => {
     const response = await callTool(server, name, args);

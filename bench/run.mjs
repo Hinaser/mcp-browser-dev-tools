@@ -827,7 +827,13 @@ try {
 } finally {
   chrome.kill();
   await fixtures.close();
-  await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  // Chrome's helpers can still be writing to its profile just after kill().
+  await rm(workDir, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 100,
+  }).catch(() => {});
 }
 
 console.log(`results: ${path.relative(process.cwd(), outFile)}`);
