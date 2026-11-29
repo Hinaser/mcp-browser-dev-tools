@@ -120,7 +120,7 @@ relay listening on <windows-wsl-host-ip>:9223 -> 127.0.0.1:9222
 for WSL use: CDP_BASE_URL=http://<windows-wsl-host-ip>:9223
 ```
 
-`--wsl` binds the relay to the Windows WSL virtual interface instead of exposing it on every network interface.
+`--wsl` binds the relay to the Windows WSL virtual interface instead of exposing it on every network interface. The relay has no authentication: anything that can reach that interface and port can control the browser, so use it only on a machine you trust.
 
 ### Automatic Relay Bootstrap From WSL
 

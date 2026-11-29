@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [0.5.9] - 2026-11-29
 
+Audited before tagging, the first release to be: the README's check
+prompt, given to two agents with the release candidate, found no
+malicious code and nothing to fix.
+
 ### Fixed
 
 - `take_screenshot` with a `selector` in Chrome and Edge captured the wrong area on a scrolled page: the clip used the element's box relative to the viewport, which `Page.captureScreenshot` reads relative to the page, so the image showed the area above the element by the scroll offset. The clip now adds the page's scroll; the result's `clip` and `cssRect` stay in viewport pixels. Firefox was not affected.
