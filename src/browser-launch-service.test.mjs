@@ -63,6 +63,33 @@ test("launchBrowser refuses a switch passed as the url before touching anything"
   assert.equal(touched, false);
 });
 
+test("launchBrowser never sends the launch URL to the doctor check, retries included", async () => {
+  const doctorUrls = [];
+  let calls = 0;
+  const result = await launchBrowser(
+    {
+      config: loadConfig({}),
+      browserFamily: "chromium",
+      url: "https://example.com/one-time-link",
+      waitMs: 60_000,
+    },
+    {
+      execFileFn: async () => ({ stdout: "" }),
+      findBrowserExecutableFn: async () => "/usr/bin/chromium",
+      spawnProcess: () => ({ pid: 1, unref() {} }),
+      sleepFn: async () => {},
+      collectDoctorReportFn: async (options) => {
+        calls += 1;
+        doctorUrls.push(options.url);
+        return { browserStatus: { available: calls >= 3 } };
+      },
+    },
+  );
+  assert.equal(result.doctorReport.browserStatus.available, true);
+  assert.equal(calls, 3);
+  assert.deepEqual(doctorUrls, [undefined, undefined, undefined]);
+});
+
 test("launchBrowser launches a Chromium browser and returns a doctor report", async () => {
   let spawnOptions = null;
   let unrefCalled = false;

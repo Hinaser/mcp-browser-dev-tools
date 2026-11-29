@@ -45,3 +45,29 @@ test("doctor --url reports a redirect without following it", async () => {
     await close(destination);
   }
 });
+
+test("doctor --url gives up on a site that never answers", async () => {
+  let requests = 0;
+  const silent = createServer(() => {
+    requests += 1;
+  });
+  await listen(silent);
+
+  try {
+    const startedAt = Date.now();
+    const report = await collectDoctorReport({
+      env: {
+        MCP_BROWSER_FAMILY: "chromium",
+        CDP_BASE_URL: "http://127.0.0.1:9",
+      },
+      url: `http://127.0.0.1:${silent.address().port}/`,
+      urlTimeoutMs: 200,
+    });
+    assert.equal(report.targetUrl.reachable, false);
+    assert.ok(Date.now() - startedAt < 3_000);
+    assert.equal(requests, 1);
+  } finally {
+    silent.closeAllConnections();
+    await close(silent);
+  }
+});

@@ -21,11 +21,11 @@ function reportEndpoints(config) {
 
 // Only for an explicit doctor --url: one request, no redirects followed, and
 // a bounded wait, so a slow or redirecting site cannot hold the report up.
-async function probeUrl(url) {
+async function probeUrl(url, timeoutMs) {
   try {
     const response = await fetch(url, {
       redirect: "manual",
-      signal: AbortSignal.timeout(5_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     return {
       reachable: true,
@@ -44,6 +44,7 @@ async function probeUrl(url) {
 export async function collectDoctorReport({
   env = process.env,
   url = null,
+  urlTimeoutMs = 5_000,
 } = {}) {
   const config = loadConfig(env);
   const installedBrowsers = await detectInstalledBrowsers(env);
@@ -51,7 +52,7 @@ export async function collectDoctorReport({
 
   try {
     const browserStatus = await adapter.getBrowserStatus();
-    const targetUrl = url ? await probeUrl(url) : null;
+    const targetUrl = url ? await probeUrl(url, urlTimeoutMs) : null;
 
     return {
       platform: process.platform,
