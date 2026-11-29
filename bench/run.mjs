@@ -32,6 +32,7 @@ import {
   listTools,
   serverLaunch,
   serverVersion,
+  stopServer,
 } from "./servers.mjs";
 
 const REPO_ROOT = new URL("../", import.meta.url);
@@ -98,6 +99,11 @@ const agent = options.model.startsWith("gpt-")
   : options.model.startsWith("gemini-")
     ? "agy"
     : "claude";
+if (SERVERS[options.server]?.disallowedTools && agent !== "claude") {
+  throw new Error(
+    `${options.server} has tools a run must not call, which only Claude Code can withhold so far`,
+  );
+}
 if (!SERVERS[options.server]) {
   throw new Error(
     `Unknown server ${options.server}; expected one of ${Object.keys(SERVERS).join(", ")}`,
@@ -234,6 +240,10 @@ function runClaude({ prompt, mode, runDir, mcpConfigPath }) {
     "--allowedTools",
     `mcp__${SERVER_NAME}`,
     ...MODES[mode].args,
+    ...(SERVERS[options.server].disallowedTools ?? []).flatMap((tool) => [
+      "--disallowedTools",
+      `mcp__${SERVER_NAME}__${tool}`,
+    ]),
   ];
 
   return runAgent("claude", args, runDir);
@@ -667,9 +677,16 @@ const packageVersion = JSON.parse(
 
 // The tool definitions are listed once, before Chrome starts: their size is
 // recorded with every run, and agy needs their names to load them up front.
-const toolDefinitions = await listTools(
-  await serverLaunch(options.server, { cdpOrigin, timingLog: "/dev/null" }),
-);
+const listLaunch = await serverLaunch(options.server, {
+  cdpOrigin,
+  timingLog: "/dev/null",
+});
+let toolDefinitions;
+try {
+  toolDefinitions = await listTools(listLaunch);
+} finally {
+  await stopServer(options.server, listLaunch);
+}
 
 const fixtures = await startFixtureServer({
   fixturesDir: new URL("fixtures/", import.meta.url),
@@ -692,114 +709,118 @@ try {
           cdpOrigin,
           timingLog,
         });
-        const mcpConfigPath = path.join(runDir, "mcp.json");
-        await writeFile(
-          mcpConfigPath,
-          JSON.stringify({ mcpServers: { [SERVER_NAME]: launch } }),
-        );
-
-        const url = `${fixtures.origin}${scenario.path}?run=${run}`;
-        const targetId = await openTab(url);
-        await closeOtherTabs(targetId);
-        const prompt = scenarioPrompt(scenario, {
-          url,
-          hint: MODES[mode].hint,
-        });
-        const startedAt = Date.now();
-        const claude =
-          agent === "codex"
-            ? await runCodex({ prompt, runDir, launch })
-            : agent === "agy"
-              ? await runAgy({
-                  prompt,
-                  runDir,
-                  launch,
-                  toolNames: toolDefinitions.names,
-                })
-              : await runClaude({ prompt, mode, runDir, mcpConfigPath });
-        const wallMs = Date.now() - startedAt;
-        if (options.transcripts) {
-          await mkdir(options.transcripts, { recursive: true });
+        try {
+          const mcpConfigPath = path.join(runDir, "mcp.json");
           await writeFile(
-            path.join(
-              options.transcripts,
-              `${index}-${scenario.id}-${mode}-${repeat}.jsonl`,
-            ),
-            claude.stdout,
+            mcpConfigPath,
+            JSON.stringify({ mcpServers: { [SERVER_NAME]: launch } }),
           );
-        }
 
-        const { toolCalls, result, error, conversationId } =
-          agent === "codex"
-            ? parseCodexStream(claude.stdout)
-            : agent === "agy"
-              ? parseAgyStream(claude.stdout)
-              : parseStream(claude.stdout);
-        // agy keeps every conversation; this one is of no use to anyone.
-        if (conversationId) {
-          await runAgent(
-            "agy",
-            ["conversations", "clean", "--yes", conversationId],
-            runDir,
+          const url = `${fixtures.origin}${scenario.path}?run=${run}`;
+          const targetId = await openTab(url);
+          await closeOtherTabs(targetId);
+          const prompt = scenarioPrompt(scenario, {
+            url,
+            hint: MODES[mode].hint,
+          });
+          const startedAt = Date.now();
+          const claude =
+            agent === "codex"
+              ? await runCodex({ prompt, runDir, launch })
+              : agent === "agy"
+                ? await runAgy({
+                    prompt,
+                    runDir,
+                    launch,
+                    toolNames: toolDefinitions.names,
+                  })
+                : await runClaude({ prompt, mode, runDir, mcpConfigPath });
+          const wallMs = Date.now() - startedAt;
+          if (options.transcripts) {
+            await mkdir(options.transcripts, { recursive: true });
+            await writeFile(
+              path.join(
+                options.transcripts,
+                `${index}-${scenario.id}-${mode}-${repeat}.jsonl`,
+              ),
+              claude.stdout,
+            );
+          }
+
+          const { toolCalls, result, error, conversationId } =
+            agent === "codex"
+              ? parseCodexStream(claude.stdout)
+              : agent === "agy"
+                ? parseAgyStream(claude.stdout)
+                : parseStream(claude.stdout);
+          // agy keeps every conversation; this one is of no use to anyone.
+          if (conversationId) {
+            await runAgent(
+              "agy",
+              ["conversations", "clean", "--yes", conversationId],
+              runDir,
+            );
+          }
+          const reply = result?.result ?? "";
+          const verdict = result
+            ? scenario.check({ state: fixtures.state(run), reply })
+            : {
+                ok: false,
+                detail: `no result (exit ${claude.exitCode}): ${(error ?? claude.stderr).slice(0, 200)}`,
+              };
+          const usage = result?.usage ?? {};
+          const record = {
+            date: new Date(startedAt).toISOString(),
+            commit,
+            dirty,
+            packageVersion,
+            chrome: chromeVersion.Browser,
+            serverName: options.server,
+            serverVersion: serverVersion(options.server, packageVersion),
+            toolDefinitions: {
+              count: toolDefinitions.count,
+              chars: toolDefinitions.chars,
+            },
+            agent,
+            agentVersion,
+            model: options.model,
+            effort: options.effort,
+            scenario: scenario.id,
+            mode,
+            repeat,
+            ok: verdict.ok,
+            detail: verdict.detail,
+            wallMs,
+            durationMs: result?.duration_ms ?? null,
+            durationApiMs: result?.duration_api_ms ?? null,
+            numTurns: result?.num_turns ?? null,
+            costUsd:
+              agent === "claude"
+                ? (result?.total_cost_usd ?? null)
+                : result
+                  ? estimateCost(options.model, usage)
+                  : null,
+            ...(agent === "claude" ? {} : { costEstimated: true }),
+            tokens: {
+              input: usage.input_tokens ?? 0,
+              cacheCreation: usage.cache_creation_input_tokens ?? 0,
+              cacheRead: usage.cache_read_input_tokens ?? 0,
+              output: usage.output_tokens ?? 0,
+              ...(agent === "claude"
+                ? {}
+                : { reasoning: usage.reasoning_output_tokens ?? 0 }),
+            },
+            toolCalls,
+            server: await readTimingLog(timingLog),
+            reply: reply.slice(0, 200),
+          };
+          await appendFile(outFile, `${JSON.stringify(record)}\n`);
+          console.log(
+            `[${index}/${total}] ${scenario.id} ${mode} #${repeat}: ${record.ok ? "ok" : "FAIL"} ${(wallMs / 1000).toFixed(1)}s turns=${record.numTurns} calls=${Object.values(toolCalls).reduce((a, b) => a + b, 0)} ${record.detail}`,
           );
+        } finally {
+          await stopServer(options.server, launch);
         }
-        const reply = result?.result ?? "";
-        const verdict = result
-          ? scenario.check({ state: fixtures.state(run), reply })
-          : {
-              ok: false,
-              detail: `no result (exit ${claude.exitCode}): ${(error ?? claude.stderr).slice(0, 200)}`,
-            };
-        const usage = result?.usage ?? {};
-        const record = {
-          date: new Date(startedAt).toISOString(),
-          commit,
-          dirty,
-          packageVersion,
-          chrome: chromeVersion.Browser,
-          serverName: options.server,
-          serverVersion: serverVersion(options.server, packageVersion),
-          toolDefinitions: {
-            count: toolDefinitions.count,
-            chars: toolDefinitions.chars,
-          },
-          agent,
-          agentVersion,
-          model: options.model,
-          effort: options.effort,
-          scenario: scenario.id,
-          mode,
-          repeat,
-          ok: verdict.ok,
-          detail: verdict.detail,
-          wallMs,
-          durationMs: result?.duration_ms ?? null,
-          durationApiMs: result?.duration_api_ms ?? null,
-          numTurns: result?.num_turns ?? null,
-          costUsd:
-            agent === "claude"
-              ? (result?.total_cost_usd ?? null)
-              : result
-                ? estimateCost(options.model, usage)
-                : null,
-          ...(agent === "claude" ? {} : { costEstimated: true }),
-          tokens: {
-            input: usage.input_tokens ?? 0,
-            cacheCreation: usage.cache_creation_input_tokens ?? 0,
-            cacheRead: usage.cache_read_input_tokens ?? 0,
-            output: usage.output_tokens ?? 0,
-            ...(agent === "claude"
-              ? {}
-              : { reasoning: usage.reasoning_output_tokens ?? 0 }),
-          },
-          toolCalls,
-          server: await readTimingLog(timingLog),
-          reply: reply.slice(0, 200),
-        };
-        await appendFile(outFile, `${JSON.stringify(record)}\n`);
-        console.log(
-          `[${index}/${total}] ${scenario.id} ${mode} #${repeat}: ${record.ok ? "ok" : "FAIL"} ${(wallMs / 1000).toFixed(1)}s turns=${record.numTurns} calls=${Object.values(toolCalls).reduce((a, b) => a + b, 0)} ${record.detail}`,
-        );
       }
     }
   }
