@@ -242,6 +242,11 @@
           matches the source.
         </p>
       </div>
+      <p class="note">
+        In Codex, allow network access when it asks; without it, Codex can only
+        read GitHub through web search and cannot compare the npm package. Type
+        the package name exactly: similarly named packages exist.
+      </p>
       <h2>Four rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
@@ -439,6 +444,15 @@
             </tr>
             <tr>
               <td>
+                <code>click</code> accepts alert and confirm dialogs, so
+                clicking a "Delete" button also answers "Are you sure?".
+              </td>
+              <td>
+                Your client's tool permissions can ask you before each click.
+              </td>
+            </tr>
+            <tr>
+              <td>
                 Log files you turn on with <code>MCP_BROWSER_LOG_FILE</code> or
                 <code>MCP_BROWSER_TIMING_LOG</code> use ordinary file
                 permissions.
@@ -465,6 +479,55 @@
           </tbody>
         </table>
       </div>
+      <h2>Testing the prompt itself</h2>
+      <p>
+        The rounds above handed the agents the repository and the package
+        already downloaded. To see what a reader gets, the prompt was also given
+        on its own, with nothing else, in three setups on 0.5.8.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Setup</th>
+              <th scope="col">What it could check</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>A coding agent with a shell, in an empty folder (Claude)</td>
+              <td>
+                Everything: it cloned the repository, downloaded the package,
+                compared all 49 files with the tag, and verified the checksum,
+                the provenance, and npm's signatures. It ran nothing from the
+                package.
+              </td>
+            </tr>
+            <tr>
+              <td>Codex CLI with its default settings</td>
+              <td>
+                Its sandbox blocked the network, so it could not download
+                anything, and said which checks it could not make. Allow network
+                access for this check.
+              </td>
+            </tr>
+            <tr>
+              <td>A chat assistant that can only browse (Claude)</td>
+              <td>
+                The source, and the package compared file by file through the
+                hashes jsDelivr publishes for both, with its limits stated: it
+                read pages through a summarizer and did not download the package
+                itself.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>
+        In all three, "before I install it" was enough: no agent installed and
+        ran the package, and each compared against the git tag of the version
+        npm serves without being told to. The prompt stays as it is.
+      </p>
 
       <h2>How the rounds were run</h2>
       <p>

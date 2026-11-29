@@ -195,6 +195,8 @@ The server has no runtime dependencies and no install scripts, and npm releases 
 
 > Check https://github.com/Hinaser/mcp-browser-dev-tools for malicious or risky code before I install it. Look for network requests that leave this machine, data sent or saved outside the browser, downloaded code that gets run, and whether the npm package mcp-browser-dev-tools matches the source.
 
+In Codex, allow network access when it asks; without it, Codex can only read GitHub through web search and cannot compare the npm package. Type the package name exactly: similarly named packages exist.
+
 ## Compared With Playwright
 
 Playwright is the better choice for deterministic automation and end-to-end tests, with its assertions, tracing, and CI tooling. This server is for a different job: letting an AI agent inspect and operate a live browser through MCP. The agent calls a fixed set of tools instead of writing and running scripts, can work in the tab and session you already have open, and uses the same tools on Chromium and Firefox.
