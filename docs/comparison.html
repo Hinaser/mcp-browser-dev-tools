@@ -186,16 +186,22 @@
         stroke-width: 2;
       }
       details {
-        margin: 0 0 16px;
+        margin: 12px 0 16px;
         font-size: 0.95rem;
+        max-width: 46em;
       }
       summary {
         cursor: pointer;
         color: var(--link);
       }
+      details[open] {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 10px 16px 14px;
+      }
       details p {
-        color: var(--muted);
-        margin: 8px 0 0;
+        margin: 10px 0 0;
       }
       .share,
       .openings {
@@ -548,15 +554,26 @@
 </figure>
 </div>
       <details>
-        <summary>Why Haiku 5.5 took more turns</summary>
+        <summary>Details, and why Haiku 5.5 took more turns</summary>
         <p>
-          In all three of its <code>settings-login</code> runs, Chrome delivered
-          no input to the page after the login redirect. This server reported
-          it, and Haiku fell back to JavaScript: 10, 13, and 13 turns. In
-          <code>research</code>, two of its three runs opened the five articles
-          one by one instead of with <code>run_tabs</code>: 13 turns against 4.
-          Playwright MCP and Chrome DevTools MCP do not check whether input
-          arrives, so their records cannot show whether the same happened there.
+          Averaged over the models, a task took 16.8 s and 5.5 turns here,
+          against 23.4 s and 7.6 turns with Playwright MCP and 22.4 s and 8.3
+          turns with Chrome DevTools MCP. The gap is widest for the slowest
+          model: Gemini 4 Neon took 32.1 s against 54.5 s and 46.5 s. It is
+          narrowest for Sonnet 5.5: 9.6 s against 11.5 s and 10.8 s. Each bar is
+          the average over the six scenarios of each scenario's median run.
+        </p>
+        <p>
+          Haiku 5.5 took 9.7 turns here against 9.5 with Playwright MCP. In all
+          three of its <code>settings-login</code> runs, Chrome delivered no
+          input to the page after the login redirect. This server reported it,
+          and Haiku fell back to JavaScript: 10, 13, and 13 turns. In an earlier
+          run of this benchmark the same Chrome behavior hit two Opus 5.5 runs
+          of that task. In <code>research</code>, two of Haiku's three runs
+          opened the five articles one by one instead of with
+          <code>run_tabs</code>: 13 turns against 4. Playwright MCP and Chrome
+          DevTools MCP do not check whether input arrives, so their records
+          cannot show whether the same happened there.
         </p>
       </details>
 
@@ -657,6 +674,26 @@
         The bottom two take four to six calls with any server, which leaves
         little to batch.
       </p>
+      <details>
+        <summary>Details</summary>
+        <p>
+          Each bar is the average over the six models of the scenario's median
+          run. <code>research</code> took 16.2 s and 5.5 turns here, against
+          34.6 s and 8.8 turns with Playwright MCP and 27.2 s and 9.3 turns with
+          Chrome DevTools MCP, because agents opened the five articles together
+          with <code>run_tabs</code>. <code>signup</code> took 3.8 turns against
+          6.5 and 8.2, <code>payment-retry</code> 6.7 against 9.0 and 9.3, and
+          <code>settings-login</code> 6.5 against 11.0 and 11.7.
+        </p>
+        <p>
+          On the two shortest tasks the turns are level:
+          <code>board-archive</code> took 6.2 turns and 16.7 s here, against 6.0
+          turns and 18.0 s and 5.8 turns and 17.3 s;
+          <code>compact-layout</code> 4.2 turns and 13.8 s, against 4.3 turns
+          and 17.2 s and 5.2 turns and 17.8 s. The
+          <a href="#by-scenario">tables by scenario</a> below have every model.
+        </p>
+      </details>
 
       <h3>Agents batched without being asked</h3>
       <ul class="share">
@@ -671,6 +708,21 @@
         <code>run_tabs</code> reads several tabs at once; the others fill a
         whole form or run Playwright code.
       </p>
+      <details>
+        <summary>Details</summary>
+        <p>
+          No task prompt mentions batching; the server's instructions suggest
+          <code>run_steps</code>, and the agents chose when to use it. They used
+          it in 57 of 108 runs, and opened the five
+          <code>research</code> articles together with <code>run_tabs</code> in
+          16 of 18 runs. With the other servers, agents filled forms in one call
+          in 36 of 108 runs each, with Playwright MCP's
+          <code>browser_fill_form</code> and Chrome DevTools MCP's
+          <code>fill_form</code>. They used Playwright MCP's
+          <code>browser_run_code_unsafe</code>, which runs any Playwright code
+          and could batch anything, in only 4.
+        </p>
+      </details>
 
       <h3>Starting on the open page took one call</h3>
       <ul class="openings">
@@ -682,6 +734,17 @@
         <code>attach_tab</code> finds the tab by its URL and replies with the
         page's snapshot, so the next call can act.
       </p>
+      <details>
+        <summary>Details</summary>
+        <p>
+          Every task starts on a page that is already open. With this server,
+          the first call of every run was <code>attach_tab</code> with the tab's
+          URL, without listing the tabs first. With Playwright MCP the first
+          call was <code>browser_snapshot</code> in 104 of 108 runs. With Chrome
+          DevTools MCP, agents listed the pages first in 75 of 108 runs and then
+          took a snapshot, one call more before the first action.
+        </p>
+      </details>
 
       <h3>Cheapest on average and with four of the six models</h3>
       <figure class="chart strip">
@@ -727,6 +790,21 @@
         A bar left of the line costs less than mcp-browser-dev-tools with that
         model.
       </p>
+      <details>
+        <summary>Details</summary>
+        <p>
+          A task costs about forty times as much with Gemini 4 Neon as with
+          Haiku 5.5, so the chart compares each server with this one for the
+          same model. Averaged over the models, a task cost $0.042 here, $0.047
+          with Playwright MCP, and $0.053 with Chrome DevTools MCP. Against
+          Playwright MCP, Gemini 4 Neon cost 23% less here ($0.100 against
+          $0.129), GPT-6.1 Terra $0.015 against $0.016, GPT-6.2 Sol $0.0445
+          against $0.0451, and Haiku 5.5 $0.00256 against $0.00262. Playwright
+          MCP cost a little less with Opus 5.5 ($0.059 against $0.060) and
+          Sonnet 5.5 ($0.0278 against $0.0281). Costs for the GPT and Gemini
+          models are estimated from list prices.
+        </p>
+      </details>
 
       <h2 id="by-model">By model</h2>
       <p>
