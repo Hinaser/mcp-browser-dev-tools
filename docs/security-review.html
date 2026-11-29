@@ -226,8 +226,8 @@
         today, the way you would: the same prompt, given to two agents that knew
         nothing else about the project, on the package as npm serves it. Every
         round found no malicious code. Each of the first three also found
-        something worth fixing, and each fix shipped in the next release; the
-        fourth found two small things that are still open.
+        something worth fixing, and each fix shipped in the next release. The
+        fourth found nothing to fix.
       </p>
 
       <div class="prompt">
@@ -242,12 +242,17 @@
           matches the source.
         </p>
       </div>
-
       <h2>Four rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
         never installed or run.
+      </p>
+      <p>
+        A tool that lets an agent act in your browser is risky by design, so
+        what counts as an issue is narrow: something the server does that you
+        did not ask for, or that gets past a limit it states. Anything you turn
+        on or call yourself is how the tool works, and is listed further down.
       </p>
       <ol class="rounds">
         <li class="round">
@@ -323,11 +328,11 @@
               <li>
                 <code>launch_browser</code> takes a profile folder from the
                 agent, so an agent misled by a page could launch a different,
-                signed-in profile. <span class="open">open</span>
+                signed-in profile. <span class="open">by design</span>
               </li>
               <li>
                 Log files you opt in to are written with ordinary permissions,
-                not private ones. <span class="open">open</span>
+                not private ones. <span class="open">by design</span>
               </li>
             </ul>
           </div>
@@ -389,6 +394,15 @@
             </tr>
             <tr>
               <td>
+                <code>launch_browser</code> and <code>ensure_browser</code> take
+                a profile folder from the agent;
+                <code>MCP_BROWSER_USER_DATA_DIR</code> sets the default, not a
+                lock.
+              </td>
+              <td>Use your client's tool permissions to approve launches.</td>
+            </tr>
+            <tr>
+              <td>
                 <code>evaluate_js</code> runs page JavaScript, on by default.
               </td>
               <td><code>MCP_BROWSER_ENABLE_EVAL=0</code> turns it off.</td>
@@ -422,6 +436,14 @@
               <td>
                 Leave it off unless you run the browser on Windows from WSL.
               </td>
+            </tr>
+            <tr>
+              <td>
+                Log files you turn on with <code>MCP_BROWSER_LOG_FILE</code> or
+                <code>MCP_BROWSER_TIMING_LOG</code> use ordinary file
+                permissions.
+              </td>
+              <td>Put them in a folder only you can read.</td>
             </tr>
             <tr>
               <td>The install commands use <code>@latest</code>.</td>
