@@ -98,10 +98,11 @@
       </p>
       <p>
         Against Playwright MCP and Chrome DevTools MCP, on six browser tasks
-        with six models, it took the fewest turns and the least time with every
-        model: 5.2 turns and 16.9 s per task on average, against 7.6 turns and
-        23.4 s with Playwright MCP and 7.6 turns and 22.0 s with Chrome DevTools
-        MCP. <a href="comparison.html">The full comparison</a> has every run's
+        with six models, it took the least time with every model and the fewest
+        turns with five of the six: 16.8 s and 5.5 turns per task on average,
+        against 23.4 s and 7.6 turns with Playwright MCP and 22.4 s and 8.3
+        turns with Chrome DevTools MCP.
+        <a href="comparison.html">The full comparison</a> has every run's
         record.
       </p>
       <p class="links">
@@ -113,6 +114,17 @@
       <h2>Pages</h2>
       <!-- Newest first. Add a page as one more <li> at the top. -->
       <ul class="pages">
+        <li>
+          <a href="security-review.html"
+            >Is it safe to install? What your agent finds</a
+          >
+          <p>
+            The README's safety-check prompt, run by two coding agents on four
+            releases: what they found, what was fixed, and what they will still
+            report.
+          </p>
+          <p class="meta">Security review · 2026-11-29</p>
+        </li>
         <li>
           <a href="codex-instructions.html"
             >Codex shows the model your MCP server's instructions once per
@@ -131,7 +143,7 @@
             mcp-browser-dev-tools, Playwright MCP, and Chrome DevTools MCP.
             Time, turns, and cost, with every run's record.
           </p>
-          <p class="meta">Benchmark · runs of 2026-11-28</p>
+          <p class="meta">Benchmark · runs of 2026-11-29</p>
         </li>
       </ul>
     </main>

@@ -6,9 +6,9 @@ Seven models at medium effort ran the four [scenarios](#scenarios) 3 times each 
 
 ## Against other servers
 
-Six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running. The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has the latest run, against 0.5.3 (324 runs, all passed, $15.58): the per-model and per-scenario numbers, a feature comparison that includes Claude in Chrome, and every run's record (`docs/data/`).
+Six models (Opus 5.5, Sonnet 5.5, Haiku 5.5, GPT-6.2 Sol, GPT-6.1 Terra, Gemini 4 Neon) at medium effort ran the six scenarios 3 times each with this server, Playwright MCP 0.0.86, and Chrome DevTools MCP 1.14.0, the three servers at the same time for each model, with Chrome 158 and nothing else running. The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has the latest run, against 0.5.8 (324 runs, all passed, $15.79): the per-model and per-scenario numbers, a feature comparison that includes Claude in Chrome, and every run's record (`docs/data/`).
 
-The same benchmark was run against four releases in a row on 2026-11-28 and 29. Per task, the average over the models of each model's average over the scenarios of each scenario's median; in parentheses, Playwright MCP and Chrome DevTools MCP in the same run:
+The same benchmark was run against five releases on 2026-11-28 and 29. Per task, the average over the models of each model's average over the scenarios of each scenario's median; in parentheses, Playwright MCP and Chrome DevTools MCP in the same run:
 
 | This server | Wall time               | Turns          | Cost                    |
 | ----------- | ----------------------- | -------------- | ----------------------- |
@@ -16,11 +16,13 @@ The same benchmark was run against four releases in a row on 2026-11-28 and 29. 
 | 0.5.1       | 18.2 s (23.2 s, 23.0 s) | 5.1 (7.5, 7.8) | $0.045 ($0.046, $0.051) |
 | 0.5.2       | 17.5 s (23.7 s, 23.4 s) | 4.9 (7.5, 7.9) | $0.043 ($0.045, $0.053) |
 | 0.5.3       | 16.9 s (23.4 s, 22.0 s) | 5.2 (7.6, 7.6) | $0.040 ($0.048, $0.051) |
+| 0.5.8       | 16.8 s (23.4 s, 22.4 s) | 5.5 (7.6, 8.3) | $0.042 ($0.047, $0.053) |
 
 - **0.5.0** started every run with `list_tabs` and `attach_tab` and then read the page with `get_snapshot` or `read_text`, so the short tasks (`board-archive`, `compact-layout`) took 2 to 3 turns more than with the others, and Opus 5.5 was slower and more expensive here than with either.
 - **0.5.1**'s `attach_tab` by URL, which returns the page's snapshot, removed those calls: the fewest turns and the least time with every model. Playwright MCP still cost less with five of the six, because each call here carried a UUID session id and the model wrote more.
 - **0.5.2** lets agents leave `sessionId` out and keeps ids short. Opus 5.5, Sonnet 5.5, and GPT-6.1 Terra left it out of nearly every call after attaching; Haiku 5.5, GPT-6.2 Sol, and Gemini 4 Neon still passed it in most calls, now short. It is the cheapest on average, the same as Playwright MCP with Sonnet 5.5, and cheaper by 28% with Gemini 4 Neon, but Playwright MCP still costs less with Opus 5.5, Haiku 5.5, and the two GPT models. Through the Codex CLI this server's runs sent more uncached input: when the model lists the tools, the Codex CLI shows a server's instructions with every tool, so the listing carried the 1,095-character instructions once per tool ([write-up](https://hinaser.github.io/mcp-browser-dev-tools/codex-instructions.html)).
 - **0.5.3** cuts the instructions to two short sentences (127 characters) and moves the rest into the tool descriptions, and returns compact JSON. It is the cheapest on average and with four of the six models; with the GPT models it is now level with Playwright MCP, and Playwright MCP costs a little less with Opus 5.5 and Haiku 5.5. Sonnet 5.5's lead in this run comes from two of Playwright MCP's Sonnet runs of `settings-login`, which took 20 and 29 turns because clicks had no effect; in the same hour this server reported Chrome delivering no input in two Opus runs, which may or may not be the same cause.
+- **0.5.8** carries the security fixes of 0.5.5 to 0.5.8, which do not change how the tasks run. It takes the least time with every model and the fewest turns with five of the six. Haiku 5.5 took 9.7 turns against Playwright MCP's 9.5: in all three of its `settings-login` runs Chrome delivered no input after the login redirect, which this server reported and Haiku worked around with JavaScript, and two of its `research` runs read the articles one by one instead of with `run_tabs`. It is the cheapest on average and with four of the six; Playwright MCP costs a little less with Opus 5.5 and Sonnet 5.5.
 
 ## Model comparison
 

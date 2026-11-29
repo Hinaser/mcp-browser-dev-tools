@@ -1,0 +1,510 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      Is mcp-browser-dev-tools safe to install? What your agent finds
+    </title>
+    <meta
+      name="description"
+      content="We gave the README's safety-check prompt to two coding agents, on the published npm package, four times, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.5.8, and what your agent will still report."
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #ffffff;
+        --surface: #f6f8fa;
+        --text: #1f2328;
+        --muted: #59636e;
+        --line: #d1d9e0;
+        --link: #0969da;
+        --ok: #1a7f37;
+        --ok-tint: rgba(26, 127, 55, 0.1);
+        --fix: #bf8700;
+        --fix-tint: rgba(191, 135, 0, 0.12);
+        --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0d1117;
+          --surface: #151b23;
+          --text: #f0f6fc;
+          --muted: #9198a1;
+          --line: #3d444d;
+          --link: #4493f8;
+          --ok: #3fb950;
+          --ok-tint: rgba(63, 185, 80, 0.12);
+          --fix: #d29922;
+          --fix-tint: rgba(210, 153, 34, 0.14);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font:
+          17px/1.65 ui-sans-serif,
+          -apple-system,
+          "Segoe UI",
+          Helvetica,
+          Arial,
+          sans-serif;
+      }
+      main {
+        max-width: 720px;
+        margin: 0 auto;
+        padding: 48px 24px 96px;
+      }
+      a {
+        color: var(--link);
+      }
+      h1 {
+        font-size: 2rem;
+        line-height: 1.25;
+        margin: 8px 0 12px;
+      }
+      h2 {
+        font-size: 1.3rem;
+        margin: 44px 0 8px;
+      }
+      .eyebrow,
+      .byline,
+      .note {
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      .eyebrow {
+        margin: 0;
+      }
+      .byline {
+        margin: 0 0 32px;
+      }
+      code {
+        font-family: var(--mono);
+        font-size: 0.88em;
+      }
+      .prompt {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 14px 16px;
+        margin: 16px 0;
+      }
+      .prompt p {
+        margin: 0;
+      }
+      .prompt-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        color: var(--muted);
+        font-size: 0.85rem;
+        margin-bottom: 8px;
+      }
+      button {
+        font: inherit;
+        font-size: 0.8rem;
+        padding: 3px 10px;
+        border: 1px solid var(--line);
+        border-radius: 6px;
+        background: var(--bg);
+        color: var(--text);
+        cursor: pointer;
+      }
+      .rounds {
+        list-style: none;
+        padding: 0;
+        margin: 20px 0;
+      }
+      .round {
+        display: grid;
+        grid-template-columns: 92px 1fr;
+        gap: 4px 16px;
+        padding: 16px 0;
+        border-bottom: 1px solid var(--line);
+      }
+      .round:first-child {
+        border-top: 1px solid var(--line);
+      }
+      .version {
+        font-family: var(--mono);
+        font-size: 0.95rem;
+        font-weight: 600;
+      }
+      .verdict {
+        display: inline-block;
+        background: var(--ok-tint);
+        color: var(--ok);
+        border-radius: 999px;
+        padding: 1px 10px;
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      .round ul {
+        margin: 4px 0 0;
+        padding-left: 1.1em;
+      }
+      .round li {
+        margin: 3px 0;
+      }
+      .fixed {
+        display: inline-block;
+        background: var(--fix-tint);
+        color: var(--fix);
+        border-radius: 4px;
+        padding: 0 6px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .open {
+        display: inline-block;
+        background: var(--surface);
+        color: var(--muted);
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        padding: 0 6px;
+        font-size: 0.8rem;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .checks {
+        padding-left: 1.2em;
+      }
+      .checks li {
+        margin: 5px 0;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 0.92rem;
+        margin: 16px 0 8px;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 8px 10px;
+        border-bottom: 1px solid var(--line);
+      }
+      thead th {
+        color: var(--muted);
+        border-bottom: 1px solid var(--muted);
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+      footer {
+        margin-top: 56px;
+        padding-top: 16px;
+        border-top: 1px solid var(--line);
+        color: var(--muted);
+        font-size: 0.9rem;
+      }
+      @media (max-width: 520px) {
+        .round {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow"><a href="./">mcp-browser-dev-tools</a> · 2026-11-29</p>
+      <h1>Is it safe to install? What your agent finds</h1>
+      <p class="byline">By Hinaser, maintainer of mcp-browser-dev-tools</p>
+
+      <p>
+        An MCP server for browser use can do whatever your browser profile can,
+        so the README asks you to check it with your own coding agent before
+        installing. We ran that check ourselves on every release we published
+        today, the way you would: the same prompt, given to two agents that knew
+        nothing else about the project, on the package as npm serves it. Every
+        round found no malicious code. Each of the first three also found
+        something worth fixing, and each fix shipped in the next release. The
+        fourth found nothing to fix.
+      </p>
+
+      <div class="prompt">
+        <div class="prompt-head">
+          The prompt, as in the README <button id="copy">Copy</button>
+        </div>
+        <p id="prompt-text">
+          Check https://github.com/Hinaser/mcp-browser-dev-tools for malicious
+          or risky code before I install it. Look for network requests that
+          leave this machine, data sent or saved outside the browser, downloaded
+          code that gets run, and whether the npm package mcp-browser-dev-tools
+          matches the source.
+        </p>
+      </div>
+      <h2>Four rounds</h2>
+      <p>
+        Each round gave the prompt to a fresh Claude agent and to Codex with
+        GPT-6.1 Sol, with the repository and the npm package downloaded but
+        never installed or run.
+      </p>
+      <p>
+        A tool that lets an agent act in your browser is risky by design, so
+        what counts as an issue is narrow: something the server does that you
+        did not ask for, or that gets past a limit it states. Anything you turn
+        on or call yourself is how the tool works, and is listed further down.
+      </p>
+      <ol class="rounds">
+        <li class="round">
+          <div class="version">0.5.4</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                A launch URL such as
+                <code>--remote-debugging-address=0.0.0.0</code>
+                reached the browser as a command-line switch, past the gate on
+                launch flags and the loopback check.
+                <span class="fixed">fixed in 0.5.5</span>
+              </li>
+              <li>
+                Endpoint discovery followed redirects, and the debugger socket
+                the browser returned was not checked to be local.
+                <span class="fixed">fixed in 0.5.5</span>
+              </li>
+              <li>
+                <code>relay</code> forwarded to any target host.
+                <span class="fixed">fixed in 0.5.5</span>
+              </li>
+              <li>
+                The workflows used GitHub Actions by movable tags.
+                <span class="fixed">pinned in 0.5.5</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.5.5</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                Launching a browser at a web address also requested that address
+                from Node, once per retry, following redirects.
+                <span class="fixed">fixed in 0.5.7</span>
+              </li>
+              <li>
+                <code>navigate</code> opened <code>file://</code> pages, which
+                went around the folders <code>upload_file</code> is limited to.
+                Now refused by default, including inside
+                <code>view-source:</code> and Firefox's <code>jar:</code>.
+                <span class="fixed">fixed in 0.5.7</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.5.7</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                <code>attach_tab</code> still attached to a tab already on a
+                local file. <span class="fixed">fixed in 0.5.8</span>
+              </li>
+              <li>
+                The README now recommends a dedicated browser profile and
+                explains how far <code>upload_file</code> reaches.
+                <span class="fixed">0.5.8</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.5.8</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                <code>launch_browser</code> takes a profile folder from the
+                agent, so an agent misled by a page could launch a different,
+                signed-in profile. <span class="open">by design</span>
+              </li>
+              <li>
+                Log files you opt in to are written with ordinary permissions,
+                not private ones. <span class="open">by design</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+      </ol>
+      <p class="note">
+        0.5.6 never reached npm: the tests its publish run starts with caught a
+        bug in <code>attach_tab</code>, fixed in 0.5.7.
+      </p>
+
+      <h2>What every round confirmed</h2>
+      <ul class="checks">
+        <li>
+          The npm package is byte for byte the source at its signed git tag: all
+          49 files, every round.
+        </li>
+        <li>
+          The tarball's checksum matches the registry, npm's registry signatures
+          verify, and the build provenance names the publish workflow and the
+          release tag: releases are published by GitHub Actions through npm
+          trusted publishing, not with a personal token, and every commit is
+          signed.
+        </li>
+        <li>
+          No runtime dependencies, no install scripts, no telemetry, no update
+          check, and no code downloaded and run.
+        </li>
+        <li>
+          The server's own connections go to the browser's debugging endpoint on
+          this machine, unless you opt in to remote endpoints or the relay. The
+          one other request is <code>doctor --url</code>, to the address you
+          give it.
+        </li>
+      </ul>
+
+      <h2>What your agent will still report</h2>
+      <p>
+        These are how a browser automation tool works, not hidden behavior. The
+        README's Safety section lists them, with the setting for each.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">What it reports</th>
+              <th scope="col">What to do</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>
+                Page text, screenshots, cookies a page can read, and storage go
+                to your AI client and its model provider.
+              </td>
+              <td>
+                Use a dedicated profile:
+                <code>MCP_BROWSER_USER_DATA_DIR</code>.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                <code>launch_browser</code> and <code>ensure_browser</code> take
+                a profile folder from the agent;
+                <code>MCP_BROWSER_USER_DATA_DIR</code> sets the default, not a
+                lock.
+              </td>
+              <td>Use your client's tool permissions to approve launches.</td>
+            </tr>
+            <tr>
+              <td>
+                <code>evaluate_js</code> runs page JavaScript, on by default.
+              </td>
+              <td><code>MCP_BROWSER_ENABLE_EVAL=0</code> turns it off.</td>
+            </tr>
+            <tr>
+              <td>
+                <code>upload_file</code> reads from the working directory, the
+                temp directory, and <code>MCP_BROWSER_UPLOAD_DIRS</code>.
+              </td>
+              <td>Have your client start the server in a project folder.</td>
+            </tr>
+            <tr>
+              <td>
+                Screenshots, traces, and videos are saved where the agent says,
+                and replace a file only with <code>overwrite</code>.
+              </td>
+              <td>Your client's tool permissions can require approval.</td>
+            </tr>
+            <tr>
+              <td>
+                <code>MCP_BROWSER_TOOLS</code> changes which tools are listed,
+                not which can run.
+              </td>
+              <td>Use your client's tool permissions to block tools.</td>
+            </tr>
+            <tr>
+              <td>
+                The opt-in WSL relay listens on the WSL network adapter without
+                authentication.
+              </td>
+              <td>
+                Leave it off unless you run the browser on Windows from WSL.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                Log files you turn on with <code>MCP_BROWSER_LOG_FILE</code> or
+                <code>MCP_BROWSER_TIMING_LOG</code> use ordinary file
+                permissions.
+              </td>
+              <td>Put them in a folder only you can read.</td>
+            </tr>
+            <tr>
+              <td>The install commands use <code>@latest</code>.</td>
+              <td>
+                Pin the version you checked, such as
+                <code>mcp-browser-dev-tools@0.5.8</code>.
+              </td>
+            </tr>
+            <tr>
+              <td>
+                Releases depend on one maintainer's GitHub account, which
+                approves its own publishes.
+              </td>
+              <td>
+                Pinning a checked version protects you from a bad future
+                release.
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h2>How the rounds were run</h2>
+      <p>
+        The agents were a fresh Claude agent in Claude Code 2.1.332 and Codex
+        CLI 0.172.0 with GPT-6.1 Sol at medium effort. Each got the prompt above
+        and nothing from the conversation that produced the fixes. They had the
+        repository and the npm package already downloaded, and were told not to
+        install, import, or run either. The Claude agent could also fetch from
+        GitHub and npm; Codex worked offline. Every finding was checked against
+        the code before it was fixed, and every fix was reviewed before release.
+        The fixes are in the
+        <a
+          href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
+          >changelog</a
+        >.
+      </p>
+
+      <footer>
+        <p>
+          The benchmark against other browser MCP servers is at
+          <a href="comparison.html">Browser MCP servers, measured</a>. The
+          server is at
+          <a href="https://github.com/Hinaser/mcp-browser-dev-tools"
+            >github.com/Hinaser/mcp-browser-dev-tools</a
+          >.
+        </p>
+      </footer>
+    </main>
+    <script>
+      document
+        .getElementById("copy")
+        .addEventListener("click", async (event) => {
+          const text = document
+            .getElementById("prompt-text")
+            .textContent.replace(/\s+/g, " ")
+            .trim();
+          await navigator.clipboard.writeText(text);
+          event.target.textContent = "Copied";
+          setTimeout(() => (event.target.textContent = "Copy"), 1500);
+        });
+    </script>
+  </body>
+</html>
