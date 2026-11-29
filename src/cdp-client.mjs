@@ -1250,6 +1250,26 @@ export class CdpSession {
     };
   }
 
+  // How far the page is scrolled, in CSS pixels. Chromium before 92 has no
+  // cssLayoutViewport, and its layoutViewport is in device pixels, which
+  // differ at a browser zoom other than 100%; the page's own scrollX and
+  // scrollY are CSS pixels everywhere.
+  async pageScroll() {
+    const metrics = await this.send("Page.getLayoutMetrics");
+    if (metrics?.cssLayoutViewport) {
+      return {
+        x: metrics.cssLayoutViewport.pageX ?? 0,
+        y: metrics.cssLayoutViewport.pageY ?? 0,
+      };
+    }
+    const evaluated = await this.send("Runtime.evaluate", {
+      expression: "[scrollX, scrollY]",
+      returnByValue: true,
+    });
+    const [x, y] = evaluated?.result?.value ?? [];
+    return { x: Number(x) || 0, y: Number(y) || 0 };
+  }
+
   async takeScreenshot(format = "png", options = {}) {
     if (options.selector) {
       const inspected = await this.runPageAction({
@@ -1268,6 +1288,8 @@ export class CdpSession {
         };
       }
 
+      // The element's box, in viewport CSS pixels: what the result reports,
+      // so image pixels convert to the x, y that input tools take.
       const clip = {
         x: Math.max(inspected.node.box?.x ?? 0, 0),
         y: Math.max(inspected.node.box?.y ?? 0, 0),
@@ -1275,10 +1297,14 @@ export class CdpSession {
         height: Math.max(inspected.node.box?.height ?? 0, 1),
         scale: 1,
       };
+      // Page.captureScreenshot reads a clip in page coordinates, so on a
+      // scrolled page the viewport box would capture the area above the
+      // element by the scroll offset.
+      const scroll = await this.pageScroll();
 
       const screenshot = await this.send("Page.captureScreenshot", {
         format,
-        clip,
+        clip: { ...clip, x: clip.x + scroll.x, y: clip.y + scroll.y },
       });
 
       return formatScreenshotResult(screenshot.data, format, {

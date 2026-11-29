@@ -527,6 +527,81 @@ const pointerTarget = (payload) => ({
   node: { tagName: "BUTTON" },
 });
 
+test("CdpSession element screenshots clip in page coordinates on a scrolled page", async () => {
+  const { session, sentCommands } = createInputSession({
+    inspect: () => ({
+      found: true,
+      node: { box: { x: 20, y: 30, width: 200, height: 100 } },
+    }),
+  });
+  session.send = async (method, params) => {
+    sentCommands.push({ method, params });
+    if (method === "Page.getLayoutMetrics") {
+      return {
+        cssLayoutViewport: { pageX: 5, pageY: 400 },
+        layoutViewport: { pageX: 10, pageY: 800 },
+      };
+    }
+    if (method === "Page.captureScreenshot") {
+      return { data: "aGk=" };
+    }
+    return {};
+  };
+
+  const result = await session.takeScreenshot("png", { selector: "#card" });
+
+  const capture = sentCommands.find(
+    (command) => command.method === "Page.captureScreenshot",
+  );
+  // The page is scrolled 400 CSS pixels down: the clip moves with it.
+  assert.deepEqual(capture.params.clip, {
+    x: 25,
+    y: 430,
+    width: 200,
+    height: 100,
+    scale: 1,
+  });
+  // The result keeps the viewport box, which input coordinates use.
+  assert.deepEqual(result.clip, {
+    x: 20,
+    y: 30,
+    width: 200,
+    height: 100,
+    scale: 1,
+  });
+  assert.equal(result.scope, "element");
+});
+
+test("CdpSession element screenshots ask the page for its scroll on Chromium without CSS-pixel metrics", async () => {
+  const { session, sentCommands } = createInputSession({
+    inspect: () => ({
+      found: true,
+      node: { box: { x: 20, y: 30, width: 200, height: 100 } },
+    }),
+  });
+  session.send = async (method, params) => {
+    sentCommands.push({ method, params });
+    if (method === "Page.getLayoutMetrics") {
+      // Device pixels at 200% zoom: not to be used.
+      return { layoutViewport: { pageX: 10, pageY: 800 } };
+    }
+    if (method === "Runtime.evaluate") {
+      return { result: { value: [5, 400] } };
+    }
+    if (method === "Page.captureScreenshot") {
+      return { data: "aGk=" };
+    }
+    return {};
+  };
+
+  await session.takeScreenshot("png", { selector: "#card" });
+
+  const capture = sentCommands.find(
+    (command) => command.method === "Page.captureScreenshot",
+  );
+  assert.deepEqual([capture.params.clip.x, capture.params.clip.y], [25, 430]);
+});
+
 test("CdpSession click dispatches trusted mouse events at the element center", async () => {
   const { session, sentCommands } = createInputSession({
     pointer_target: pointerTarget,

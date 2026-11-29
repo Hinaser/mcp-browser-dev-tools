@@ -156,6 +156,20 @@ const SLOW_PAGE = `<!doctype html><html><head><title>Slow</title><style>
 </script></body></html>`;
 
 // Renders its content from a request made after the load event.
+// Two identical boxes, one at the top and one far down a tall page.
+const BOXES_PAGE = `<!doctype html><html><head><title>Boxes</title><style>
+  body { margin: 0; }
+  .spacer { height: 3200px; background: rgb(235, 235, 235); }
+  .box { position: absolute; left: 40px; width: 120px; height: 60px;
+    background: rgb(200, 30, 60); }
+  #top { top: 40px; }
+  #bottom { top: 2400px; }
+</style></head><body>
+  <div class="spacer"></div>
+  <div class="box" id="top"></div>
+  <div class="box" id="bottom"></div>
+</body></html>`;
+
 const APP_PAGE = `<!doctype html><html><head><title>App</title></head><body>
 <main id="app">Loading…</main>
 <script>
@@ -187,6 +201,7 @@ function startPages() {
     "/late": LATE_PAGE,
     "/slow-page": SLOW_PAGE,
     "/app": APP_PAGE,
+    "/boxes": BOXES_PAGE,
   };
   const server = http.createServer(async (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
@@ -629,6 +644,24 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         `settled in ${first.settledMs} ms`,
       );
       assert.equal("settledMs" in second, false);
+    },
+  );
+
+  await t.test(
+    "an element screenshot on a scrolled page shows the element",
+    async () => {
+      const sessionId = await open("/boxes");
+      const top = await call("take_screenshot", {
+        sessionId,
+        selector: "#top",
+      });
+      // Reaching #bottom scrolls the page about 2,000 pixels down.
+      const bottom = await call("take_screenshot", {
+        sessionId,
+        selector: "#bottom",
+      });
+      assert.ok(top.data, "the screenshot has its data");
+      assert.equal(bottom.data, top.data);
     },
   );
 
