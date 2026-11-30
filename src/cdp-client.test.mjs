@@ -506,7 +506,14 @@ function createInputSession(pageActions) {
 
   const sentCommands = [];
   const runActions = [];
+  // Asked once before the first input, and listed apart, so a test's
+  // commands are the input it sends.
+  const asFront = [];
   session.send = async (method, params) => {
+    if (method === "Emulation.setFocusEmulationEnabled") {
+      asFront.push(params);
+      return {};
+    }
     sentCommands.push({ method, params });
     return {};
   };
@@ -515,7 +522,7 @@ function createInputSession(pageActions) {
     return pageActions[payload.action](payload);
   };
 
-  return { session, sentCommands, runActions };
+  return { session, sentCommands, runActions, asFront };
 }
 
 const pointerTarget = (payload) => ({
@@ -703,6 +710,115 @@ test("CdpSession click arms an input probe and reports the element it aimed at",
   assert.equal(result.resent, undefined);
   // As it was before the click; what it turned into is in the changes.
   assert.equal(result.node.checked, true);
+});
+
+test("CdpSession asks the browser once, before the first input, to treat the tab as focused", async () => {
+  const { session } = createInputSession({
+    pointer_target: pointerTarget,
+  });
+  const sent = [];
+  session.send = async (method, params) => {
+    sent.push(
+      method === "Emulation.setFocusEmulationEnabled"
+        ? `focused: ${params.enabled}`
+        : params.type,
+    );
+    return {};
+  };
+
+  await session.click("button.cta");
+  await session.hover("button.cta");
+  await session.scroll({ selector: "button.cta", deltaY: 100 });
+
+  assert.deepEqual(sent, [
+    "focused: true",
+    "mouseMoved",
+    "mousePressed",
+    "mouseReleased",
+    "mouseMoved",
+    "mouseWheel",
+  ]);
+});
+
+test("CdpSession sends its input where the browser refuses to treat the tab as focused", async () => {
+  const { session } = createInputSession({
+    pointer_target: pointerTarget,
+  });
+  const sent = [];
+  session.send = async (method, params) => {
+    if (method === "Emulation.setFocusEmulationEnabled") {
+      throw new Error("'Emulation.setFocusEmulationEnabled' wasn't found");
+    }
+    sent.push(params?.type ?? method);
+    return {};
+  };
+
+  const result = await session.click("button.cta");
+
+  assert.equal(result.clicked, true);
+  assert.deepEqual(sent, ["mouseMoved", "mousePressed", "mouseReleased"]);
+});
+
+test("CdpSession asks again at the next input after the browser refused", async () => {
+  const { session } = createInputSession({
+    pointer_target: pointerTarget,
+  });
+  let asked = 0;
+  session.send = async (method) => {
+    if (method === "Emulation.setFocusEmulationEnabled") {
+      asked += 1;
+      if (asked === 1) {
+        throw new Error("Target crashed");
+      }
+    }
+    return {};
+  };
+
+  await session.hover("button.cta");
+  assert.equal(asked, 1);
+  // Refused: the next input asks again.
+  await session.hover("button.cta");
+  assert.equal(asked, 2);
+  // Accepted: not asked again.
+  await session.hover("button.cta");
+  assert.equal(asked, 2);
+});
+
+test("CdpSession does not wait for long on a browser that never says it treats the tab as focused", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { session } = createInputSession({
+    pointer_target: pointerTarget,
+  });
+  const sent = [];
+  let asked = 0;
+  let refuse;
+  session.send = (method, params) => {
+    if (method === "Emulation.setFocusEmulationEnabled") {
+      asked += 1;
+      return new Promise((resolve, reject) => {
+        refuse = reject;
+      });
+    }
+    sent.push(params?.type ?? method);
+    return Promise.resolve({});
+  };
+
+  const clicking = session.click("button.cta");
+  await Promise.resolve();
+  assert.deepEqual(sent, []);
+  t.mock.timers.tick(2000);
+  assert.equal((await clicking).clicked, true);
+  // Not asked, or waited for, again, also when the refusal comes late.
+  refuse(new Error("too late"));
+  await Promise.resolve();
+  assert.equal((await session.hover("button.cta")).hovered, true);
+  assert.equal(asked, 1);
+  assert.deepEqual(sent, [
+    "mouseMoved",
+    "mousePressed",
+    "mouseReleased",
+    "mouseMoved",
+  ]);
 });
 
 test("CdpSession click brings the tab to the front and resends a click the page never received", async () => {

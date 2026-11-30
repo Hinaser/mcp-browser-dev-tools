@@ -43,6 +43,17 @@ release history retroactively.
 
 ### Fixed
 
+- On Chromium, `click` and `drag` on a tab that is not in front. Chrome
+  moves the pointer there and drops the press, and the tool waited about
+  5 seconds and then reported the click as done: the delivery check took
+  the element being hovered for proof that the click had arrived. The
+  first input on a tab now asks the browser to treat the tab as focused
+  (`Emulation.setFocusEmulationEnabled`), until the tab is detached. Input
+  then arrives as it does in the tab in front and the tab stays where it
+  is, unless the input still does not arrive: the retry that brings the tab
+  to the front is as before. The page reads as visible and focused for as
+  long as the tab is attached. Hovering no longer counts as a click that arrived in a document
+  that was not shown when the click was aimed.
 - `ensure_browser` with a `url` opens the page once when it has to launch a
   browser. The URL was given to the launch and then opened again in a new
   tab, so the page loaded twice, in two tabs. The browser now starts on a

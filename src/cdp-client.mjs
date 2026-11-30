@@ -90,6 +90,9 @@ const VIDEO_GAP_WARN_S = 5;
 const ORPHANED_VIDEO_LIMIT = 8;
 // How long a click may take to open a file chooser.
 const FILE_CHOOSER_MS = 2000;
+// How long the first input on a tab waits for the browser to say it treats
+// the tab as focused.
+const ACT_AS_FRONT_MS = 2000;
 const DRAG_SESSION_MS = 30_000;
 
 function sleep(ms) {
@@ -532,6 +535,7 @@ export class CdpSession {
     this.frameSessions = new Map();
     this.frameContexts = new Map();
     this.frameKeys = new FrameKeys();
+    this.actingAsFront = null;
   }
 
   markClosed() {
@@ -1778,7 +1782,45 @@ export class CdpSession {
     }
   }
 
+  // Chrome does not deliver a press to a tab that is not in front: the
+  // pointer moves there, acknowledged seconds late, and the press and the
+  // release are acknowledged at once and dropped. Told to treat the tab as
+  // focused, it delivers input there as it does in the tab in front, and the
+  // page reads as visible and focused, without the tab coming to the front.
+  // Asked before the first input, and not again once the browser has said
+  // yes; it forgets when the session detaches. Where the browser refuses,
+  // input is sent as before, the delivery check tells when it did not
+  // arrive, and the next input asks again: a tab whose page had crashed
+  // refuses until it is loaded anew. A browser that does not answer in time
+  // is not asked again.
+  async actAsFront() {
+    const asking = (this.actingAsFront ??= new Promise((resolve) => {
+      let timedOut = false;
+      const timer = setTimeout(() => {
+        timedOut = true;
+        resolve(false);
+      }, ACT_AS_FRONT_MS);
+      timer.unref?.();
+      Promise.resolve()
+        .then(() =>
+          this.send("Emulation.setFocusEmulationEnabled", { enabled: true }),
+        )
+        .then(
+          () => resolve(true),
+          () => {
+            if (!timedOut && this.actingAsFront === asking) {
+              this.actingAsFront = null;
+            }
+            resolve(false);
+          },
+        )
+        .finally(() => clearTimeout(timer));
+    }));
+    return asking;
+  }
+
   async click(target, options = {}) {
+    await this.actAsFront();
     const token = crypto.randomUUID();
     const resolved = await this.resolvePointer(target, { inputProbe: token });
     if (!resolved.found) {
@@ -1813,6 +1855,7 @@ export class CdpSession {
   }
 
   async hover(target) {
+    await this.actAsFront();
     const resolved = await this.resolvePointer(target);
     if (!resolved.found) {
       return resolved;
@@ -1833,6 +1876,7 @@ export class CdpSession {
   // mouse input, so drags are intercepted: when the page starts one, Chrome
   // hands over its data and the drag finishes with drag events instead.
   async drag(from, to, options = {}) {
+    await this.actAsFront();
     const token = crypto.randomUUID();
     const source = await this.resolvePointer(from, { inputProbe: token });
     if (!source.found) {
@@ -1939,6 +1983,7 @@ export class CdpSession {
   }
 
   async type(selector, text, options = {}) {
+    await this.actAsFront();
     const token = crypto.randomUUID();
     const prepared = await this.runPageAction(
       {
@@ -2426,6 +2471,7 @@ export class CdpSession {
   }
 
   async pressKey(key, selector = null) {
+    await this.actAsFront();
     const events = buildCdpKeyEvents(key);
     const token = crypto.randomUUID();
     const focused = await this.runPageAction(
@@ -2462,6 +2508,7 @@ export class CdpSession {
   // inside the page.
   async scroll(options = {}) {
     if (wheelScroll(options)) {
+      await this.actAsFront();
       const target = options.selector ?? { x: options.x, y: options.y };
       const resolved = await this.resolvePointer(target);
       if (!resolved.found) {
