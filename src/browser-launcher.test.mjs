@@ -36,9 +36,17 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "chrome://version",
     "edge://settings",
     "chrome-extension://abcdefghijklmnop/page.html",
-    "blob:null/550e8400-e29b-41d4-a716-446655440000",
     "view-source:https://example.com",
     "moz-extension://0a1b2c3d/page.html",
+    "chrome://settings/passwords?search=x#top",
+    "view-source:chrome://version",
+    // What a page's own query or content holds is the page's business.
+    "https://regex101.com/?regex=\\d%2B",
+    "https://example.org/?value=%00",
+    'data:text/html,<script>console.log("a\\nb")</script>',
+    "http://user:pass@127.0.0.1:3000",
+    "http://[::1]:3000",
+    "https://münchen.de/",
   ]) {
     assert.doesNotThrow(() => assertLaunchUrl(url), url);
   }
@@ -60,6 +68,27 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
     "view-source:ile:///etc/passwd",
     "ttp://example.com",
     "mailto:someone@example.com",
+    // Chrome tries what it cannot read as a URL as a path under the
+    // working directory: with a folder named chrome:%00 there, this
+    // opened the file.
+    "chrome:%00/../../secret.txt",
+    "chrome-extension:%00/../../secret.txt",
+    "chrome:version",
+    "chrome://%00/../../secret.txt",
+    "edge:x/../../secret.txt",
+    "about:%00/../../secret.txt",
+    "about:blank/../../secret.txt",
+    "view-source:chrome:%00/../../secret.txt",
+    "https://example.com/\ttab",
+    // The wrappers other than one view-source: are not pages to start on.
+    "filesystem:https://example.com/../../secret.txt",
+    "filesystem:data:,/../../secret.txt",
+    "blob:https://example.com/0b1c2d3e",
+    "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "jar:file:///tmp/a.jar!/page.html",
+    "about:reader?url=https%3A%2F%2Fexample.com",
+    "read://https_example.com/?url=https%3A%2F%2Fexample.com",
+    "view-source:view-source:https://example.com",
     "view-source:C:\\Users\\me\\page.html",
     "view-source:view-source:view-source:view-source:view-source:about:blank",
   ]) {

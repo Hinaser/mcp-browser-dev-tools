@@ -44,12 +44,16 @@ change before 0.6.0.
   check now also looks inside `blob:`, `filesystem:`, Firefox's
   `about:reader?url=` and Edge's `read:`, and refuses more than four
   wrappers where it used to stop looking. Found by the release audit.
-- A browser is launched only on a URL whose scheme, inside `view-source:`
-  and the other wrappers, is one of `http`, `https`, `about`, `data`,
-  `blob`, `file`, `chrome`, `edge`, and the extension schemes. Firefox
-  corrects a mistyped scheme on its command line, so `ile:///etc/passwd`
-  opened that file. Other pages are opened with `navigate` once the browser
-  runs. Found by the release audit.
+- A browser is launched only on an `http`, `https`, `data` or `file` URL,
+  on one of its own pages written with a plain host, such as
+  `chrome://version`, or on an `about:` page such as `about:blank`, with at
+  most one `view-source:` in front and no control characters. A browser's
+  command line reads more leniently than a navigation: Firefox corrects a
+  mistyped scheme, so `ile:///etc/passwd` opened that file, and Chrome
+  tries what it cannot read as a URL as a path under the working
+  directory, so `chrome:%00/../../notes.txt` opened that file when a folder
+  named `chrome:%00` was there. Other pages are opened with `navigate` once
+  the browser runs. Found by the release audit.
 - With `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, the flags the launch sets
   itself are refused however they are written. `-remote-debugging-port=…`
   with one dash got past the check for `--remote-debugging-port`. Found by

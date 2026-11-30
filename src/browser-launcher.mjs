@@ -3,8 +3,6 @@ import os from "node:os";
 import path from "node:path";
 import { constants } from "node:fs";
 
-import { innermostPageUrl } from "./config.mjs";
-
 function splitPathEntries(value) {
   return value ? value.split(path.delimiter).filter(Boolean) : [];
 }
@@ -173,16 +171,17 @@ export async function detectInstalledBrowsers(env = process.env) {
 // The schemes a browser is started on. A launch URL goes on the browser's
 // command line, which reads more leniently than a navigation does: a value
 // such as --flag, -flag, or (on Windows) /flag is a switch, C:\page.html is
-// a file, and Firefox corrects a mistyped scheme, so ile:///etc/passwd is a
-// file too. Naming the schemes that are let through closes that kind of
-// spelling for good; anything else can be opened with navigate once the
-// browser runs.
+// a file, Firefox corrects a mistyped scheme, so ile:///etc/passwd is a
+// file too, and Chrome tries what it cannot read as a URL as a path under
+// the working directory, so chrome:%00/../../notes.txt opened that file
+// when a folder named chrome:%00 was there. Naming the schemes and shapes
+// that are let through closes that kind of spelling for good; anything else
+// can be opened with navigate once the browser runs.
 const LAUNCH_PROTOCOLS = new Set([
   "http:",
   "https:",
   "about:",
   "data:",
-  "blob:",
   "file:",
   "chrome:",
   "edge:",
@@ -190,23 +189,46 @@ const LAUNCH_PROTOCOLS = new Set([
   "moz-extension:",
 ]);
 
+// The browser's own pages, which a URL parser takes in any shape and the
+// browser does not: they must be written scheme://host with a plain host.
+const INTERNAL_PAGE_PROTOCOLS = new Set([
+  "chrome:",
+  "edge:",
+  "chrome-extension:",
+  "moz-extension:",
+]);
+
+function hasControlCharacter(text) {
+  return Array.from(text).some((character) => character.charCodeAt(0) < 0x20);
+}
+
 // Only an absolute URL that starts with its scheme gets on the command
 // line, so its first character is a letter and it can never carry a switch
 // past the unsafeArgs gate or the loopback check on the debugging address.
-// The scheme that counts is the innermost one, inside view-source: and the
-// like. Whether a file: URL may be opened is assertPageUrlAllowed's to say.
+// It may be wrapped in view-source: once, and in nothing else: the other
+// wrappers are not pages a browser is started on. Whether a file: URL may
+// be opened is assertPageUrlAllowed's to say.
 export function assertLaunchUrl(url) {
-  let protocol = null;
-  if (typeof url === "string" && /^[a-z][a-z0-9+.-]+:/i.test(url)) {
-    try {
-      ({ protocol } = innermostPageUrl(url));
-    } catch {
-      protocol = null;
+  let wellFormed = false;
+  if (typeof url === "string" && !hasControlCharacter(url)) {
+    const page = url.replace(/^view-source:/i, "");
+    let protocol = null;
+    if (/^[a-z][a-z0-9+.-]+:/i.test(page)) {
+      try {
+        ({ protocol } = new URL(page));
+      } catch {
+        protocol = null;
+      }
     }
+    wellFormed =
+      LAUNCH_PROTOCOLS.has(protocol) &&
+      (!INTERNAL_PAGE_PROTOCOLS.has(protocol) ||
+        /^[a-z-]+:\/\/[a-z0-9-]+([/?#]|$)/i.test(page)) &&
+      (protocol !== "about:" || /^about:[a-z-]+$/i.test(page));
   }
-  if (!LAUNCH_PROTOCOLS.has(protocol)) {
+  if (!wellFormed) {
     throw new Error(
-      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank; a browser is launched on http, https, about, data, blob, file, chrome, edge, and extension pages",
+      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank; a browser is launched on http, https, data, file, chrome, edge, and extension pages and on about: pages such as about:blank",
     );
   }
 }
