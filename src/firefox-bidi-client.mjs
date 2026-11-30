@@ -1170,6 +1170,7 @@ export class FirefoxBidiSessionManager {
       evaluate: (expression) => this.evaluate(sessionId, expression),
       options,
       onPoll: hooks.onPoll,
+      signal: hooks.signal,
     });
   }
 

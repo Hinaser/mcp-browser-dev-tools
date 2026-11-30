@@ -56,6 +56,7 @@ export function createBrowserDevToolsApp({
     output,
     errorOutput,
     logger,
+    onInputClosed: () => closeAndExit("stdin closed", 0),
   });
 
   let closing = false;

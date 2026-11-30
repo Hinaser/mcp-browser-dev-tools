@@ -1439,7 +1439,7 @@ test("a wait that is aborted reads nothing and ends its watch", async () => {
   server.browserAdapter.trackChanges = async (sessionId, phase, options) => {
     const result = await trackChanges(sessionId, phase, options);
     if (phase === "status") {
-      controller.abort();
+      controller.abort(new Error("the tab timed out"));
       return { document: "same", quietMs: 0 };
     }
     return result;

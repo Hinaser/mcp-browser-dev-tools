@@ -1,4 +1,5 @@
 import { CHANGE_REPORTING_TOOLS } from "./action-changes.mjs";
+import { stoppedError } from "./action-retry.mjs";
 import {
   HandlerSet,
   HandlerStop,
@@ -497,9 +498,10 @@ export class StepRunner {
       }
     }
     await this.stopWatching(context);
-    // run_tabs aborts the signal when a tab times out; read nothing more.
+    // The signal aborts when the call is cancelled, the client goes away,
+    // or run_tabs runs out of time for the tab; read nothing more.
     if (context.signal?.aborted) {
-      throw new Error("stopped: the tab timed out");
+      throw stoppedError(context.signal);
     }
     return {
       settledMs: Date.now() - startedAt,
@@ -600,7 +602,9 @@ export class StepRunner {
       const steps = await this.executeSteps(step.steps, context);
       if (context.signal?.aborted) {
         runs.push({ pass, steps });
-        return finish(false, false, { error: "stopped: the tab timed out" });
+        return finish(false, false, {
+          error: stoppedError(context.signal).message,
+        });
       }
       if (!steps.every((result) => result.ok)) {
         runs.push({ pass, steps });
@@ -648,7 +652,7 @@ export class StepRunner {
     // check; no branch is taken then.
     const stopped = () => ({
       ok: false,
-      error: "stopped: the tab timed out",
+      error: stoppedError(context.signal).message,
       result: { matched: false, branch: null, checked, steps: [] },
     });
     while (true) {
@@ -764,6 +768,11 @@ export class StepRunner {
           settled = { ...settled, ...(await this.settlePage(context)) };
         }
       }
+      // Told to stop while the handlers or the page were being waited for:
+      // the step does not start. Most tools would not notice the signal.
+      if (context.signal?.aborted) {
+        throw stoppedError(context.signal);
+      }
       // run_tabs prepares steps before it opens their tab, so the session
       // comes from the context rather than the prepared arguments.
       // The batch reports its changes once, at the end.
@@ -774,6 +783,7 @@ export class StepRunner {
             { ...step.args, sessionId: context.sessionId },
             {
               reportChanges: false,
+              signal: context.signal,
               ...(context.handlers
                 ? { onBlocked: () => this.checkHandlers(context) }
                 : {}),
@@ -864,12 +874,15 @@ export class StepRunner {
     }
   }
 
-  async runSteps(args) {
+  // options.signal aborts when the call is cancelled or the client goes
+  // away: no further step, retry or handler reaction starts.
+  async runSteps(args, options = {}) {
     const context = {
       sessionId: args.sessionId,
       continueOnError: args.continueOnError === true,
       images: [],
       count: 0,
+      signal: options.signal,
     };
     // Validate every step, including both branches of each if, first, so a
     // typo in a late step does not leave the page half-changed.
@@ -883,6 +896,7 @@ export class StepRunner {
         sessionId: args.sessionId,
         browserAdapter: this.browserAdapter,
         getTools: this.getTools,
+        signal: options.signal,
       });
     }
     // The handlers also get a look where no step is waiting: before the
@@ -962,7 +976,7 @@ export function runStepsTool(runner) {
         description: `Run session tools in order in one call; prefer it to separate calls for the actions you already know, such as every field of a form: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else, timeoutMs}, which branches on wait_for fields, checked once or until one holds within timeoutMs; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. A step that reads the page after an action or navigation first waits for the page to settle, so it needs no sleep.`,
         inputSchema: runStepsInputSchema(),
       },
-      handler: async (args) => runner.runSteps(args),
+      handler: async (args, options) => runner.runSteps(args, options),
       formatResult: asImageToolResult,
     },
   ];

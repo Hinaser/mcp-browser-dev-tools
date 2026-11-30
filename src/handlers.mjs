@@ -368,7 +368,8 @@ function isStaleRef(message) {
 // The handlers of one run_steps batch: what each has seen, and what they
 // did. check() takes one reading of the page and reacts to what is new.
 export class HandlerSet {
-  constructor({ handlers, sessionId, browserAdapter, getTools }) {
+  constructor({ handlers, sessionId, browserAdapter, getTools, signal }) {
+    this.signal = signal;
     this.sessionId = sessionId;
     this.browserAdapter = browserAdapter;
     this.getTools = getTools;
@@ -406,7 +407,7 @@ export class HandlerSet {
   // returns, and an error naming the handler when one of its steps fails.
   async check() {
     const active = this.entries.filter((entry) => !entry.off);
-    if (this.checking || active.length === 0) {
+    if (this.checking || active.length === 0 || this.signal?.aborted) {
       return false;
     }
     this.checking = true;
@@ -495,6 +496,11 @@ export class HandlerSet {
 
     let acted = false;
     for (const item of fresh) {
+      // Told to stop: nothing more is started, and what was not reacted to
+      // stays new.
+      if (this.signal?.aborted) {
+        break;
+      }
       seen.set(item.key, true);
       // An earlier reaction in this check may have changed the page.
       if (!(await this.isFresh(handler, item))) {
@@ -568,6 +574,9 @@ export class HandlerSet {
     // Once the reaction has acted on it, its own actions may have changed
     // its text, so it only has to be there still.
     const ensureItem = async () => {
+      if (this.signal?.aborted) {
+        throw new StaleItem();
+      }
       const ok = dispatched
         ? (await this.readItem(item, {})).found
         : await this.isFresh(handler, item);
@@ -623,6 +632,11 @@ export class HandlerSet {
           if (!fresh) {
             await ensureItem();
           }
+          // Told to stop, possibly while that check was being made: nothing
+          // more is sent.
+          if (this.signal?.aborted) {
+            throw new StaleItem();
+          }
           // The action retries while its element is missing or covered, and
           // only before it sends input; the item is checked again right
           // before each later try.
@@ -634,7 +648,11 @@ export class HandlerSet {
                 selector: scoped(item.ref, step.args.selector),
                 sessionId: this.sessionId,
               },
-              { reportChanges: false, beforeRetry: ensureItem },
+              {
+                reportChanges: false,
+                beforeRetry: ensureItem,
+                signal: this.signal,
+              },
             );
           fresh = false;
           if (result?.found === false) {
