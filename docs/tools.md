@@ -1,6 +1,6 @@
 # Tools
 
-The server has 46 tools and lists the 24 of the core set by default, plus `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first, by the tab's `url` or a `targetId`. Without a `sessionId`, a tool works on the tab attached last while it is still attached, else on the only attached tab; with none, or several and the last one gone, the call fails and says so. Session ids are short, such as `s4k2x9qa`.
+The server has 50 tools and lists 24 by default: the 23 of the core set, and `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first, by the tab's `url` or a `targetId`. Without a `sessionId`, a tool works on the tab attached last while it is still attached, else on the only attached tab; with none, or several and the last one gone, the call fails and says so. Session ids are short, such as `s4k2x9qa`.
 
 ## Tool Sets
 
@@ -517,7 +517,9 @@ What it costs: for input to arrive in a background tab, the browser is told to t
 
 **How it ends.** `unwatch { "name" }` ends it. So do 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab being closed or detached or the browser going away (`"tab"`, noticed within 5 seconds), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
 
-`list_watches` shows each watch's tab, state, queued events, the triggers a guard turned off (`off`), and the cursor of the last acknowledged event, which is the one to pull with after losing track. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
+`list_watches` shows each watch's tab, state, queued events, the triggers a guard turned off (`off`), and the cursor of the last acknowledged event, which is the one to pull with after losing track.
+
+To watch a page with no agent running, there is a command that prints the same events as JSON lines: see [The `watch` command](watch-command.md). Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
 
 ## Several Tabs At Once
 

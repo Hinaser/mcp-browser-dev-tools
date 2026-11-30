@@ -18,7 +18,7 @@ test("package.json lists every runtime module under src", async () => {
       (file) =>
         file.endsWith(".mjs") &&
         !file.endsWith(".test.mjs") &&
-        file !== "src/mcp-test-support.mjs",
+        !file.endsWith("-test-support.mjs"),
     );
   const missing = runtime.filter((file) => !pkg.files.includes(file));
   assert.deepEqual(missing, []);

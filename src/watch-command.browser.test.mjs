@@ -1,0 +1,235 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+import { findBrowserExecutable } from "./browser-launcher.mjs";
+import { CdpSessionManager } from "./cdp-client.mjs";
+import { loadConfig } from "./config.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const CLI = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+const INBOX = `<!doctype html><html><head><title>Inbox</title></head><body>
+<h1>Inbox</h1><div id="rows"></div>
+<script>
+  window.addRow = (text) => {
+    const row = document.createElement("p");
+    row.className = "row";
+    row.textContent = text;
+    document.getElementById("rows").append(row);
+  };
+  window.addDialog = (text) => {
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.innerHTML = "<p></p><button>Stay signed in</button>";
+    dialog.querySelector("p").textContent = text;
+    dialog.querySelector("button").onclick = () => {
+      window.stayed = (window.stayed || 0) + 1;
+      dialog.remove();
+    };
+    document.body.append(dialog);
+  };
+</script></body></html>`;
+
+// The command as a person runs it: a process of its own, against a
+// throwaway headless Chrome. Skipped without Chrome.
+test("the watch command watches a page in a real browser", async (t) => {
+  const executable = await findBrowserExecutable("chromium");
+  if (!executable) {
+    t.skip("needs Chrome");
+    return;
+  }
+  const workDir = await mkdtemp(path.join(tmpdir(), "watch-command-test-"));
+  const port = await freePort();
+  const chrome = spawn(
+    executable,
+    [
+      "--headless=new",
+      `--remote-debugging-port=${port}`,
+      `--user-data-dir=${path.join(workDir, "profile")}`,
+      "--no-first-run",
+      "--no-default-browser-check",
+      "about:blank",
+    ],
+    { stdio: "ignore" },
+  );
+  const site = http.createServer((request, response) => {
+    response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    response.end(INBOX);
+  });
+  await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${site.address().port}`;
+  const endpoint = `http://127.0.0.1:${port}`;
+  // A loaded CI runner has taken more than 10 s to start Chrome.
+  for (let attempt = 0; attempt < 300; attempt += 1) {
+    const answers = await fetch(`${endpoint}/json/version`).then(
+      (response) => response.ok,
+      () => false,
+    );
+    if (answers) {
+      break;
+    }
+    await sleep(100);
+  }
+  // The test's own look into the browser, as another program would have.
+  const manager = new CdpSessionManager(
+    loadConfig({ MCP_BROWSER_FAMILY: "chromium", CDP_BASE_URL: endpoint }),
+  );
+  t.after(async () => {
+    await manager.closeAll();
+    const exited = new Promise((resolve) => chrome.once("exit", resolve));
+    chrome.kill();
+    await exited;
+    await new Promise((resolve) => site.close(resolve));
+    await rm(workDir, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 100,
+    });
+  });
+
+  const watchTabs = async () =>
+    (await manager.listTargets()).filter((tab) => tab.url.includes("/inbox"));
+  // Runs the command; lines are what it has printed so far.
+  const run = (file, args) => {
+    const child = spawn(process.execPath, [CLI, "watch", file, ...args], {
+      env: { ...process.env, CDP_BASE_URL: endpoint, MCP_BROWSER_FAMILY: "" },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const lines = [];
+    let rest = "";
+    child.stdout.on("data", (chunk) => {
+      const parts = (rest + chunk).split("\n");
+      rest = parts.pop();
+      lines.push(...parts.map((line) => JSON.parse(line)));
+    });
+    let notices = "";
+    child.stderr.on("data", (chunk) => {
+      notices += chunk;
+    });
+    // Closed, not only exited: what it printed last has been read by then.
+    const exited = new Promise((resolve) => {
+      child.once("close", (code, signal) => resolve(signal ?? code));
+    });
+    const line = async (type) => {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const found = lines.find((candidate) => candidate.type === type);
+        if (found) {
+          return found;
+        }
+        await sleep(50);
+      }
+      throw new Error(
+        `no ${type} line; printed ${JSON.stringify(lines)}; said ${notices}`,
+      );
+    };
+    return { child, lines, exited, line, notices: () => notices };
+  };
+  const inWatchTab = async (expression) => {
+    const [tab] = await watchTabs();
+    const { sessionId } = await manager.attachToTarget(tab.targetId);
+    try {
+      return await manager.evaluate(sessionId, expression);
+    } finally {
+      await manager.detachSession(sessionId);
+    }
+  };
+
+  await t.test("--once prints the first new item and exits 0", async () => {
+    const file = path.join(workDir, "inbox.json");
+    await writeFile(
+      file,
+      JSON.stringify({
+        url: `${origin}/inbox`,
+        ready: { selector: "#rows", state: "present" },
+        triggers: [
+          {
+            name: "mail",
+            items: ".row",
+            fields: { text: {} },
+            where: { text: { includes: "invoice" } },
+          },
+        ],
+      }),
+    );
+    const watcher = run(file, ["--once", "--timeout", "40"]);
+    const armed = await watcher.line("armed");
+    assert.equal(armed.name, "inbox");
+    assert.equal(armed.origin, origin);
+    assert.equal((await watchTabs()).length, 1);
+
+    await inWatchTab(`addRow("newsletter"); addRow("invoice 42"); 1`);
+    assert.equal(await watcher.exited, 0);
+    assert.deepEqual(
+      watcher.lines.map(({ type }) => type),
+      ["armed", "event", "ended"],
+    );
+    assert.deepEqual(watcher.lines[1].fields, { text: "invoice 42" });
+    assert.equal(watcher.lines[2].reason, "stopped");
+    // It closed its tab, and its notices say nothing of the page.
+    assert.equal((await watchTabs()).length, 0);
+    assert.doesNotMatch(watcher.notices(), /invoice|127\.0\.0\.1|\.row/);
+  });
+
+  await t.test(
+    "with its content allowed, a watch file's steps act, and a signal stops it",
+    async () => {
+      const file = path.join(workDir, "session.json");
+      const text = JSON.stringify({
+        url: `${origin}/inbox?session`,
+        triggers: [
+          {
+            name: "session",
+            items: "[role=dialog]",
+            fields: { text: {} },
+            steps: [
+              { tool: "click", arguments: { selector: "text=Stay signed in" } },
+            ],
+          },
+        ],
+      });
+      await writeFile(file, text);
+
+      // Not allowed yet: it says how, and opens nothing.
+      const asking = run(file, []);
+      assert.equal(await asking.exited, 1);
+      const hash = createHash("sha256").update(text).digest("hex");
+      assert.match(asking.notices(), new RegExp(`--allow-steps ${hash}`));
+      assert.equal((await watchTabs()).length, 0);
+
+      const watcher = run(file, ["--allow-steps", hash]);
+      const armed = await watcher.line("armed");
+      assert.equal(armed.reactions, "act");
+      assert.equal(armed.urlPrefix, `${origin}/inbox`);
+      await inWatchTab(`addDialog("Your session is about to expire"); 1`);
+      const event = await watcher.line("event");
+      assert.equal(event.handled, true);
+      assert.equal((await inWatchTab("window.stayed")).result, 1);
+
+      watcher.child.kill("SIGTERM");
+      assert.equal(await watcher.exited, 0);
+      assert.equal(watcher.lines.at(-1).type, "ended");
+      assert.equal(watcher.lines.at(-1).reason, "stopped");
+      assert.equal((await watchTabs()).length, 0);
+    },
+  );
+});
