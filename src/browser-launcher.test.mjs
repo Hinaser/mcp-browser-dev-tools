@@ -36,6 +36,7 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "chrome://version",
     "edge://settings",
     "chrome-extension://abcdefghijklmnop/page.html",
+    "blob:null/550e8400-e29b-41d4-a716-446655440000",
   ]) {
     assert.doesNotThrow(() => assertLaunchUrl(url), url);
   }
@@ -50,6 +51,7 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
     "--remote-debugging-address=0.0.0.0",
     "/tmp/page.html",
     "view-source:javascript:alert(1)",
+    "about:READER?url=javascript:alert(1)",
     "view-source:C:\\Users\\me\\page.html",
     "view-source:view-source:view-source:view-source:view-source:about:blank",
   ]) {

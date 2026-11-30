@@ -155,6 +155,14 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
     () => assertPageUrlAllowed(wrap(4, "javascript:alert(1)"), loadConfig({})),
     /javascript: URLs are not opened/,
   );
+  assert.throws(
+    () =>
+      assertPageUrlAllowed(
+        "about:Reader?url=javascript:alert(1)",
+        loadConfig({}),
+      ),
+    /javascript: URLs are not opened/,
+  );
   for (const inner of ["file:///etc/passwd", "https://example.com"]) {
     assert.throws(
       () => assertPageUrlAllowed(wrap(5, inner), loadConfig({})),
@@ -167,6 +175,8 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
     "filesystem:file:///temporary/page.html",
     "about:reader?url=file%3A%2F%2F%2Fetc%2Fpasswd",
     "about:reader?url=view-source:file:///etc/passwd",
+    "about:READER?url=file:///etc/passwd",
+    "about:Reader?url=view-source:file:///etc/passwd",
     "jar:jar:file:///tmp/a.jar!/b.jar!/page.html",
   ]) {
     assert.throws(
@@ -177,6 +187,9 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
   }
   for (const url of [
     "blob:https://example.com/0b1c2d3e",
+    // A blob from a page with no origin of its own wraps nothing.
+    "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "view-source:blob:null/550e8400-e29b-41d4-a716-446655440000",
     "about:reader?url=https%3A%2F%2Fexample.com%2Farticle",
     "about:blank",
     "about:reader",

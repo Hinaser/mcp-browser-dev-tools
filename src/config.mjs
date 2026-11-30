@@ -46,11 +46,17 @@ export function innermostPageUrl(url) {
         "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank",
       );
     }
+    // A blob made by a page with no origin of its own, such as a data: page
+    // or a sandboxed frame, is blob:null/<id>: nothing is wrapped in it.
+    if (parsed.protocol === "blob:" && /^null\//i.test(parsed.pathname)) {
+      return parsed;
+    }
     if (WRAPPING_PROTOCOLS.has(parsed.protocol)) {
       current = parsed.href.slice(parsed.protocol.length);
     } else if (
       parsed.protocol === "about:" &&
-      parsed.pathname === "reader" &&
+      // Firefox takes the page's name in any case.
+      parsed.pathname.toLowerCase() === "reader" &&
       parsed.searchParams.has("url")
     ) {
       current = parsed.searchParams.get("url");
