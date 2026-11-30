@@ -344,8 +344,8 @@ export class MultiBrowserAdapter {
     return this.delegateSession(sessionId, "queryElements", [options]);
   }
 
-  readTriggers(sessionId, triggers) {
-    return this.delegateSession(sessionId, "readTriggers", [triggers]);
+  readTriggers(sessionId, triggers, options) {
+    return this.delegateSession(sessionId, "readTriggers", [triggers, options]);
   }
 
   readTriggerItem(sessionId, ref, query) {

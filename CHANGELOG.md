@@ -18,6 +18,11 @@ release history retroactively.
   covered, and between the polls of `wait_for` and of an `if` with
   `timeoutMs`.
 
+- `run_steps` has a `watch` step that waits for one of the batch's
+  handlers to return, so a batch can start something and wait for its
+  result in the same call while the other handlers deal with what gets in
+  the way: `{"tool":"watch","arguments":{"until":["done"]}}`.
+
 ### Fixed
 
 - The server exits when its client closes stdin. With a tab attached, the

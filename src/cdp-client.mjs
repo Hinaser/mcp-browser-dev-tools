@@ -1492,8 +1492,13 @@ export class CdpSession {
   }
 
   // What run_steps handlers look for, in the top document.
-  async readTriggers(triggers) {
-    return this.runSnapshotAction({ action: "triggers", triggers });
+  // With options.origin, a page of another origin is not read.
+  async readTriggers(triggers, options = {}) {
+    return this.runSnapshotAction({
+      action: "triggers",
+      triggers,
+      ...(options.origin ? { origin: options.origin } : {}),
+    });
   }
 
   // query: { trigger } for its fields and key now, { condition } for
@@ -3037,8 +3042,8 @@ export class CdpSessionManager {
     return this.getSession(sessionId).queryElements(options);
   }
 
-  async readTriggers(sessionId, triggers) {
-    return this.getSession(sessionId).readTriggers(triggers);
+  async readTriggers(sessionId, triggers, options) {
+    return this.getSession(sessionId).readTriggers(triggers, options);
   }
 
   async readTriggerItem(sessionId, ref, query) {

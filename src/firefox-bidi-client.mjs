@@ -2270,8 +2270,12 @@ export class FirefoxBidiSessionManager {
   }
 
   // What run_steps handlers look for, in the top document.
-  async readTriggers(sessionId, triggers) {
-    return this.runSnapshotAction(sessionId, { action: "triggers", triggers });
+  async readTriggers(sessionId, triggers, options = {}) {
+    return this.runSnapshotAction(sessionId, {
+      action: "triggers",
+      triggers,
+      ...(options.origin ? { origin: options.origin } : {}),
+    });
   }
 
   async readTriggerItem(sessionId, ref, query = {}) {

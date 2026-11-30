@@ -1682,7 +1682,9 @@ test("the default core tool set stays within its size budget", async () => {
     // run_steps, wait_for, and click. Raised from 17,400 for run_steps'
     // handlers (309 characters): one batch then survives a banner or a
     // dialog that would otherwise cost a failed call and another turn.
-    JSON.stringify(tools).length <= 17_700,
+    // And to 17,800 for the watch step (85 characters): a batch can then
+    // wait for its own result.
+    JSON.stringify(tools).length <= 17_800,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1709,8 +1711,9 @@ test("the tool definitions and instructions stay within their size budget", asyn
   ).result;
 
   assert.ok(
-    // Raised from 27,850 for run_steps' handlers, as above.
-    JSON.stringify(tools).length <= 28_150,
+    // Raised from 27,850 for run_steps' handlers and its watch step, as
+    // above.
+    JSON.stringify(tools).length <= 28_250,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.
