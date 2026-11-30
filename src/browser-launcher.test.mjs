@@ -37,6 +37,8 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "edge://settings",
     "chrome-extension://abcdefghijklmnop/page.html",
     "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "view-source:https://example.com",
+    "moz-extension://0a1b2c3d/page.html",
   ]) {
     assert.doesNotThrow(() => assertLaunchUrl(url), url);
   }
@@ -52,6 +54,12 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
     "/tmp/page.html",
     "view-source:javascript:alert(1)",
     "about:READER?url=javascript:alert(1)",
+    // Firefox corrects a mistyped scheme on its command line.
+    "ile:///etc/passwd",
+    "le:///etc/passwd",
+    "view-source:ile:///etc/passwd",
+    "ttp://example.com",
+    "mailto:someone@example.com",
     "view-source:C:\\Users\\me\\page.html",
     "view-source:view-source:view-source:view-source:view-source:about:blank",
   ]) {

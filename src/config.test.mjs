@@ -176,6 +176,13 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
     "about:reader?url=file%3A%2F%2F%2Fetc%2Fpasswd",
     "about:reader?url=view-source:file:///etc/passwd",
     "about:READER?url=file:///etc/passwd",
+    // Firefox corrects these to file: on its command line.
+    "ile:///etc/passwd",
+    "le:///etc/passwd",
+    "view-source:ile:///etc/passwd",
+    // Edge's reader.
+    "read:file:///etc/passwd",
+    "read://file_/?url=file%3A%2F%2F%2Fetc%2Fpasswd",
     "about:Reader?url=view-source:file:///etc/passwd",
     "jar:jar:file:///tmp/a.jar!/b.jar!/page.html",
   ]) {
@@ -187,6 +194,7 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
   }
   for (const url of [
     "blob:https://example.com/0b1c2d3e",
+    "read://https_example.com/?url=https%3A%2F%2Fexample.com%2Farticle",
     // A blob from a page with no origin of its own wraps nothing.
     "blob:null/550e8400-e29b-41d4-a716-446655440000",
     "view-source:blob:null/550e8400-e29b-41d4-a716-446655440000",

@@ -44,6 +44,11 @@ change before 0.6.0.
   check now also looks inside `blob:`, `filesystem:` and Firefox's
   `about:reader?url=`, and refuses more than four wrappers where it used to
   stop looking. Found by the release audit.
+- A browser is launched only on a URL whose scheme is one of `http`,
+  `https`, `about`, `data`, `blob`, `file`, `chrome`, `edge`, and the
+  extension schemes. Firefox corrects a mistyped scheme on its command
+  line, so `ile:///etc/passwd` opened that file. Found by the release
+  audit.
 - With `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, the flags the launch sets
   itself are refused however they are written. `-remote-debugging-port=…`
   with one dash got past the check for `--remote-debugging-port`. Found by

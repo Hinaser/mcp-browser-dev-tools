@@ -170,13 +170,31 @@ export async function detectInstalledBrowsers(env = process.env) {
   };
 }
 
-// The launch URL goes on the browser's command line, where a value such as
-// --flag, -flag, or (on Windows) /flag is read as a switch. Only an absolute
-// URL that starts with its scheme gets there, so its first character is a
-// letter and it can never carry a switch past the unsafeArgs gate or the
-// loopback check on the debugging address. A one-letter scheme is a Windows
-// drive, as in C:\page.html, which the browser would open as a local file;
-// that and javascript: are refused inside view-source: and the like too.
+// The schemes a browser is started on. A launch URL goes on the browser's
+// command line, which reads more leniently than a navigation does: a value
+// such as --flag, -flag, or (on Windows) /flag is a switch, C:\page.html is
+// a file, and Firefox corrects a mistyped scheme, so ile:///etc/passwd is a
+// file too. Naming the schemes that are let through closes that kind of
+// spelling for good; anything else can be opened with navigate once the
+// browser runs.
+const LAUNCH_PROTOCOLS = new Set([
+  "http:",
+  "https:",
+  "about:",
+  "data:",
+  "blob:",
+  "file:",
+  "chrome:",
+  "edge:",
+  "chrome-extension:",
+  "moz-extension:",
+]);
+
+// Only an absolute URL that starts with its scheme gets on the command
+// line, so its first character is a letter and it can never carry a switch
+// past the unsafeArgs gate or the loopback check on the debugging address.
+// The scheme that counts is the innermost one, inside view-source: and the
+// like. Whether a file: URL may be opened is assertPageUrlAllowed's to say.
 export function assertLaunchUrl(url) {
   let protocol = null;
   if (typeof url === "string" && /^[a-z][a-z0-9+.-]+:/i.test(url)) {
@@ -186,9 +204,9 @@ export function assertLaunchUrl(url) {
       protocol = null;
     }
   }
-  if (!protocol || protocol === "javascript:" || /^[a-z]:$/.test(protocol)) {
+  if (!LAUNCH_PROTOCOLS.has(protocol)) {
     throw new Error(
-      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank",
+      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank; a browser is launched on http, https, about, data, blob, file, chrome, edge, and extension pages",
     );
   }
 }

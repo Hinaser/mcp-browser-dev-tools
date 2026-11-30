@@ -60,6 +60,12 @@ export function innermostPageUrl(url) {
       parsed.searchParams.has("url")
     ) {
       current = parsed.searchParams.get("url");
+    } else if (parsed.protocol === "read:") {
+      // Edge's reader: read://https_example.com/?url=<the page>, or the
+      // page straight after the scheme.
+      current =
+        parsed.searchParams.get("url") ??
+        parsed.href.slice(parsed.protocol.length);
     } else {
       return parsed;
     }
@@ -70,9 +76,12 @@ export function innermostPageUrl(url) {
 }
 
 // A one-letter scheme is a Windows drive, as in C:\page.html: a local file
-// by another spelling.
+// by another spelling. So are ile: and le:, which Firefox takes for a
+// mistyped file: and corrects.
 export function isLocalFileProtocol(protocol) {
-  return protocol === "file:" || /^[a-z]:$/.test(protocol);
+  return (
+    ["file:", "ile:", "le:"].includes(protocol) || /^[a-z]:$/.test(protocol)
+  );
 }
 
 // Checks a URL the server is asked to open, or the URL of a tab it is asked
