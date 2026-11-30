@@ -499,33 +499,23 @@ test("a handler's action that was waiting on a check sends nothing after the wat
 });
 
 test("after a watch failed, its goal neither skips nor stops later steps", async () => {
-  // The goal shows up only after the wait has timed out.
-  let over = false;
-  const manager = watchedManager((name) =>
-    name === "done" && over ? [item("e1")] : [],
+  // The entry check and the wait's two readings see nothing; the goal is
+  // there from the fourth reading on, when the wait has timed out.
+  const manager = watchedManager((name, reading) =>
+    name === "done" && reading >= 4 ? [item("e1")] : [],
   );
   const clicks = [];
   manager.click = async (sessionId, target) => {
     clicks.push(target.selector ?? target);
     return { clicked: true };
   };
-  const readTriggers = manager.readTriggers;
-  manager.readTriggers = async (...args) => {
-    const reading = await readTriggers(...args);
-    return reading;
-  };
-  const server = createServer(manager);
-  const pending = callRunSteps(server, {
-    sessionId: "session-1",
+  const result = await run(manager, {
     continueOnError: true,
     steps: [watch({ timeoutMs: 300 }), click("#a"), click("#b")],
     handlers: [done],
   });
-  setTimeout(() => {
-    over = true;
-  }, 280);
-  const result = (await pending).result.structuredContent;
   assert.equal(result.steps[0].result.timedOut, true);
+  assert.equal(manager.readings, 3, "the goals are off after the wait");
   assert.deepEqual(clicks, ["#a", "#b"], JSON.stringify(result.steps));
   assert.equal(result.steps[1].skipped, undefined);
   assert.equal(result.stoppedByHandler, undefined);

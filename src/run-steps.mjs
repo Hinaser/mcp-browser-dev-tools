@@ -1046,10 +1046,15 @@ export class StepRunner {
           throw outcome;
         }
 
-        await sleep(
-          Math.max(0, Math.min(step.everyMs, deadline - Date.now())),
-          context.signal,
-        );
+        // When less than an interval is left, the wait ends with it and no
+        // further reading starts. Decided here, not by the clock after the
+        // sleep: a timer can fire a millisecond early.
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= step.everyMs) {
+          await sleep(Math.max(0, remainingMs), context.signal);
+          return context.signal?.aborted ? cancelled() : timedOut();
+        }
+        await sleep(step.everyMs, context.signal);
       }
     } finally {
       handlers.pinOrigin(null);
