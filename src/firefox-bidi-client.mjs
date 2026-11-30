@@ -1162,13 +1162,14 @@ export class FirefoxBidiSessionManager {
     };
   }
 
-  async waitFor(sessionId, options = {}) {
+  async waitFor(sessionId, options = {}, hooks = {}) {
     return waitForPageCondition({
       getPageState: () => this.getPageState(sessionId),
       inspectElement: (selector, options) =>
         this.inspectElement(sessionId, selector, options),
       evaluate: (expression) => this.evaluate(sessionId, expression),
       options,
+      onPoll: hooks.onPoll,
     });
   }
 
@@ -2265,6 +2266,19 @@ export class FirefoxBidiSessionManager {
       });
     }
     return this.runSnapshotAction(sessionId, { action: "query", ...options });
+  }
+
+  // What run_steps handlers look for, in the top document.
+  async readTriggers(sessionId, triggers) {
+    return this.runSnapshotAction(sessionId, { action: "triggers", triggers });
+  }
+
+  async readTriggerItem(sessionId, ref, query = {}) {
+    return this.runPageAction(this.getSession(sessionId), {
+      action: "trigger_item",
+      ref,
+      ...query,
+    });
   }
 
   // Counts trusted input from the start of every later document, and from

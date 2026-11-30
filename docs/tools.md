@@ -41,7 +41,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 |                     | `scroll`, `set_viewport`                                     | Scroll the page, an element into view, or with a real wheel at a point; override the viewport size.                                   |
 |                     | `set_dialog_answers`                                         | Chooses whether `confirm` and `prompt` dialogs are accepted or dismissed, and what a prompt returns.                                  |
 | Wait and batch      | `wait_for`                                                   | Waits for selector state, element text, URL, ready state, or a JavaScript expression, or for the first of several outcomes (`anyOf`). |
-|                     | `run_steps`                                                  | Runs up to 50 steps in one call, with `sleep`, `if`/`elseIf`/`else`, and `repeat … until`.                                            |
+|                     | `run_steps`                                                  | Runs up to 50 steps in one call, with `sleep`, `if`/`elseIf`/`else`, `repeat … until`, and `handlers` for what appears meanwhile.     |
 |                     | `run_tabs`                                                   | Runs step lists in up to 8 tabs at once, opening tabs for URLs, and returns every tab's results together.                             |
 | Inspect             | `get_page_state`                                             | URL, title, ready state, viewport, and scroll position.                                                                               |
 |                     | `get_snapshot`                                               | The visible headings and controls, one line each with a ref (`e12`) that any tool accepts as `ref=e12`.                               |
@@ -249,6 +249,72 @@ It runs `steps`, then checks `until` once, and runs the steps again until it hol
 A condition can also give `expression`, JavaScript evaluated in the page's main world, which holds when its result is truthy; a returned promise is awaited first. For example, `{ "expression": "document.querySelectorAll('.row').length >= 20" }` waits for a list to fill, and `{ "expression": "window.appReady === true" }` waits for an app's own readiness flag. An expression that throws fails the wait or step at once with the error instead of waiting out the timeout, so use optional chaining (`?.`) where an element may not exist yet. Each evaluation must settle within the wait's remaining time, or within 5000ms in `if` and `repeat`. Like `evaluate_js`, `expression` is removed from every condition when `MCP_BROWSER_ENABLE_EVAL=0`.
 
 Text conditions compare the element's full visible text with whitespace collapsed; `textExcludes` never holds for a missing element. The text reported back in results is clipped to 400 characters.
+
+### Handlers: what may appear meanwhile
+
+A cookie banner, a survey, or a "your session is about to expire" dialog can appear in the middle of a batch and cover the next button. `handlers` tells `run_steps` what to do about them without ending the batch or spending a model turn:
+
+```json
+{
+  "steps": [
+    {
+      "tool": "type",
+      "arguments": { "selector": "name=Email", "text": "ada@example.com" }
+    },
+    { "tool": "click", "arguments": { "selector": "text=Create account" } }
+  ],
+  "handlers": [
+    {
+      "name": "cookies",
+      "items": "role=dialog",
+      "steps": [
+        {
+          "tool": "if",
+          "arguments": {
+            "condition": { "textIncludes": "cookies" },
+            "then": [
+              {
+                "tool": "click",
+                "arguments": { "selector": "text=Reject all" }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+A handler fires when a rendered element matching its `items` selector appears that it has not acted on. Its `steps` then decide:
+
+- **Handle:** an action runs (the banner is closed), and the batch goes on.
+- **Ignore:** the steps finish without an action, as when no `if` branch matches. The element is left alone and the batch goes on; if it covers the next action, that action fails as it would without handlers.
+- **Return:** a `return` step stops the batch and hands back what it read: `{ "tool": "return", "arguments": { "read": { "message": { "selector": "p" } }, "value": { "kind": "payment" } } }`. A handler with no `steps` returns as soon as it fires.
+
+Handlers are checked where the batch waits anyway: before the first step and after the last, before each step, each time an action finds its element missing or covered, before each look at the conditions of an `if` and at a `repeat`'s `until`, and between the polls of a `wait_for`. A dialog that is already there when the batch starts fires too, and when a handler acted, the check looks again (up to 3 times), since closing one overlay can uncover another. The time handlers take does not count against the timeout of the action, `wait_for`, or `if` that was waiting.
+
+A handler's steps are a short list of their own: `if` (without `timeoutMs`), `click`, `hover`, `type`, `select`, and `return`. Every selector in them is looked for inside the matched element, and a condition, a `return` field, or an action with no selector applies to that element itself, so a handler cannot act on the rest of the page. Its actions take no `x`, `y`, or `timeoutMs`. Conditions take `selector`, `state` (`visible`, `hidden`, `present`), `textEquals`, `textIncludes`, and `textExcludes`, and are checked without scrolling.
+
+Nothing is sent to an element that is no longer what the handler saw. Before a handler's first action, and before a `return`, the server checks that the element is still in the page, still passes `where`, and still has its key; before each retry of an action it checks again. If not, nothing is clicked, the result counts it as `stale`, and the handler may fire for it again. After a handler's own first action the element only has to be there still, since acting on it may change its text; when it is gone by then, as a closed dialog is, the handler counts as having handled it. The page's own scripts and the person at the browser can still change the page between that check and the input.
+
+| Field      | Meaning                                                                                                                                                                                                                                                                                                | Default          |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- |
+| `name`     | Names the handler in the result. Lowercase letters, digits, `.`, `_`, `-`; unique in the list.                                                                                                                                                                                                         | required         |
+| `items`    | Selector for the elements to react to, in the top document.                                                                                                                                                                                                                                            | required         |
+| `fields`   | Named values read from each element: `{ "from": { "selector": "[email]", "attr": "email" } }`. Without `selector` the element itself, otherwise the first match inside it; without `attr` its text with whitespace collapsed. Password fields give no value. Values come back cut at 2,000 characters. | `{ "text": {} }` |
+| `where`    | Keeps only elements whose fields pass: `{ "text": { "includes": "expire" } }` (`equals`, `includes`, on the whole value). The others are not counted at all.                                                                                                                                           | none             |
+| `key`      | Field names that tell one element from another, or `"presence"` when any matching element is the same thing (the first one is acted on). Use `"presence"` when the text holds a countdown or a counter; an element with no value for a key field is left out.                                          | all fields       |
+| `existing` | `"fire"`: elements present at the first check fire. `"baseline"`: they are only remembered.                                                                                                                                                                                                            | `"fire"`         |
+| `refire`   | `"onReturn"`: fires again when the element comes back after being gone. `"never"`: once.                                                                                                                                                                                                               | `"onReturn"`     |
+
+After a navigation the new page starts afresh: a banner that looks the same as the last page's fires again unless `refire` is `"never"`.
+
+The result reports what the handlers did, leaving out what is empty: `handled` (`{ "cookies": 1 }`), `ignored` and `stale` counts, and `handlerFaults`. After a `return` the result has `ok: false`, `stoppedByHandler` (`name`, the element's `fields`, and `returned`), and no `page` field, and no later step runs even with `continueOnError`. A handler step that fails makes the waiting step fail with an error naming the handler, which stops the batch unless `continueOnError` is true; at the checks before the first step and after the last it is reported in `handlerFaults` as `steps-failed`.
+
+Guards that report a fault in `handlerFaults`: more than 5 new elements in one check (`burst`: the key is probably unstable), 10 runs within 10 minutes (`max-runs`: its steps bring its own trigger back), and a bad `items` selector or elements that all lack a key field (`invalid-items`); each of these turns the handler off for the rest of the batch. More than 500 matching elements is reported once as `item-limit`: only the first 500 are read. At most 5 handlers, each with at most 20 steps and `if` nested 3 deep. Handlers belong to `run_steps`; `run_tabs` does not take them.
+
+`set_dialog_answers` is the same idea for the browser's own `alert`, `confirm`, and `prompt` dialogs, which are not elements in the page.
 
 ## Several Tabs At Once
 

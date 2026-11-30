@@ -1,4 +1,10 @@
 import { CHANGE_REPORTING_TOOLS } from "./action-changes.mjs";
+import {
+  HandlerSet,
+  HandlerStop,
+  handlersProperty,
+  prepareHandlers,
+} from "./handlers.mjs";
 import { parseFrameRef } from "./page-context.mjs";
 import { validateValue } from "./json-schema.mjs";
 import { checkPageCondition, normalizeWaitForOptions } from "./wait-for.mjs";
@@ -37,6 +43,9 @@ export const MAX_SLEEP_MS = 30_000;
 export const MAX_IF_TIMEOUT_MS = 30_000;
 
 export const IF_POLL_INTERVAL_MS = 100;
+
+// Most readings one handler check takes while handlers keep acting.
+export const MAX_HANDLER_ROUNDS = 3;
 
 export function sleepStepSchema() {
   return {
@@ -147,6 +156,7 @@ export function runStepsInputSchema() {
         type: "boolean",
         description: "Default false.",
       },
+      handlers: handlersProperty(),
     },
     required: ["sessionId", "steps"],
     additionalProperties: false,
@@ -505,6 +515,31 @@ export class StepRunner {
     await Promise.all(watches.map((watch) => this.changeTracker.stop(watch)));
   }
 
+  // Lets the batch's handlers react to what has appeared on the page. It
+  // runs where a step waits anyway: before each tool step, each time an
+  // action finds its element missing or covered, and between the polls of a
+  // wait_for and of an if with timeoutMs. Returns whether a handler acted;
+  // throws HandlerStop when one returns.
+  async checkHandlers(context) {
+    if (!context.handlers || context.signal?.aborted) {
+      return false;
+    }
+    // Closing one overlay can uncover another, so look again after acting.
+    let acted = false;
+    for (let round = 0; round < MAX_HANDLER_ROUNDS; round += 1) {
+      if (!(await context.handlers.check())) {
+        break;
+      }
+      acted = true;
+    }
+    if (acted && context.settles) {
+      // What the handler did leaves the page reacting, as an action does.
+      await this.watchPage(context);
+      context.settling = { ...context.settling, endedAt: Date.now() };
+    }
+    return acted;
+  }
+
   // settle is false for an if that polls with timeoutMs: like wait_for, it
   // watches for its condition from the start, and a wait for the page
   // first could let a state it is looking for come and go unseen.
@@ -564,8 +599,12 @@ export class StepRunner {
 
       let until;
       try {
+        await this.checkHandlers(context);
         until = await this.checkStepCondition(step.until, context);
       } catch (error) {
+        if (error instanceof HandlerStop) {
+          throw error;
+        }
         runs.push({ pass, steps });
         return finish(false, false, {
           error: `until check failed: ${error.message}`,
@@ -588,6 +627,7 @@ export class StepRunner {
   // else runs only once the time is up.
   async runIfStep(step, context) {
     const startedAt = Date.now();
+    let handlerMs = 0;
     let attempts = 0;
     let checked = [];
     let selected = null;
@@ -603,6 +643,11 @@ export class StepRunner {
     while (true) {
       attempts += 1;
       checked = [];
+      // Before every look at the conditions, the first one included. What
+      // the handlers take is not time spent waiting for a condition.
+      const checkStartedAt = Date.now();
+      await this.checkHandlers(context);
+      handlerMs += Date.now() - checkStartedAt;
       for (const branch of step.branches) {
         let check;
         try {
@@ -629,7 +674,7 @@ export class StepRunner {
         }
       }
 
-      const remainingMs = startedAt + step.timeoutMs - Date.now();
+      const remainingMs = startedAt + handlerMs + step.timeoutMs - Date.now();
       if (selected || remainingMs <= 0) {
         break;
       }
@@ -669,9 +714,14 @@ export class StepRunner {
     let result;
     let settled = null;
     if (step.tool === "sleep") {
+      await this.checkHandlers(context);
       await sleep(step.args.ms, context.signal);
       result = { sleptMs: step.args.ms };
     } else {
+      const reads = READING_TOOLS.has(step.tool);
+      if (!reads) {
+        await this.checkHandlers(context);
+      }
       const settles = leavesPageSettling(step);
       const navigates = isNavigationStep(step);
       let since;
@@ -689,8 +739,14 @@ export class StepRunner {
         // leaves the page to settle for a later step. since stays, when a
         // navigation before this step has not been waited for yet.
         context.settling = { ...context.settling, endedAt: Date.now() };
-      } else if (READING_TOOLS.has(step.tool)) {
+      } else if (reads) {
+        // A step that reads the page first waits for it to settle; what
+        // appeared meanwhile is dealt with after that, and the page is left
+        // to settle again when a handler acted.
         settled = await this.settlePage(context);
+        if (await this.checkHandlers(context)) {
+          settled = { ...settled, ...(await this.settlePage(context)) };
+        }
       }
       // run_tabs prepares steps before it opens their tab, so the session
       // comes from the context rather than the prepared arguments.
@@ -700,7 +756,12 @@ export class StepRunner {
           .get(step.tool)
           .handler(
             { ...step.args, sessionId: context.sessionId },
-            { reportChanges: false },
+            {
+              reportChanges: false,
+              ...(context.handlers
+                ? { onBlocked: () => this.checkHandlers(context) }
+                : {}),
+            },
           );
       } catch (error) {
         // A navigation that failed, say by timing out on the load, may
@@ -738,7 +799,8 @@ export class StepRunner {
     const results = [];
     for (const [index, step] of steps.entries()) {
       // run_tabs aborts the signal when a tab times out; start nothing more.
-      if (context.signal?.aborted) {
+      // Nor after a handler returned, at any depth.
+      if (context.signal?.aborted || context.stopped) {
         break;
       }
       const startedAt = Date.now();
@@ -746,6 +808,9 @@ export class StepRunner {
       try {
         entry = await this.runStep(step, context);
       } catch (error) {
+        if (error instanceof HandlerStop) {
+          context.stopped ??= { name: error.handler, ...error.detail };
+        }
         entry = { ok: false, error: error.message };
       }
 
@@ -755,7 +820,7 @@ export class StepRunner {
         durationMs: Date.now() - startedAt,
         ...entry,
       });
-      if (!entry.ok && !context.continueOnError) {
+      if (context.stopped || (!entry.ok && !context.continueOnError)) {
         break;
       }
     }
@@ -793,22 +858,60 @@ export class StepRunner {
     // Validate every step, including both branches of each if, first, so a
     // typo in a late step does not leave the page half-changed.
     const steps = this.prepareSteps(args.steps, context, "arguments.steps", 0);
-    const baseline =
-      this.changeTracker && containsChangeReportingStep(steps)
-        ? await this.changeTracker.begin(args.sessionId, batchFrame(steps))
-        : null;
+    if (args.handlers?.length) {
+      context.handlers = new HandlerSet({
+        handlers: prepareHandlers(args.handlers, {
+          getTools: this.getTools,
+          sessionId: args.sessionId,
+        }),
+        sessionId: args.sessionId,
+        browserAdapter: this.browserAdapter,
+        getTools: this.getTools,
+      });
+    }
+    // The handlers also get a look where no step is waiting: before the
+    // first step, so that what is already there is dealt with or taken as
+    // the baseline, and after the last, for what the last step brought up.
+    // A handler that fails there has no step to fail; it is reported.
+    const checkAtBoundary = async () => {
+      if (!context.handlers || context.stopped) {
+        return;
+      }
+      try {
+        await this.checkHandlers(context);
+      } catch (error) {
+        if (error instanceof HandlerStop) {
+          context.stopped = { name: error.handler, ...error.detail };
+        } else {
+          context.handlers.noteFailure(error.message);
+        }
+      }
+    };
     context.settles = this.readsPage(steps);
-    let results;
+    let baseline;
+    let results = [];
     try {
-      results = await this.executeSteps(steps, context);
+      await checkAtBoundary();
+      baseline =
+        this.changeTracker && containsChangeReportingStep(steps)
+          ? await this.changeTracker.begin(args.sessionId, batchFrame(steps))
+          : null;
+      if (!context.stopped) {
+        results = await this.executeSteps(steps, context);
+      }
     } finally {
       await this.stopWatching(context);
     }
-    const ok =
-      results.length === steps.length && results.every((result) => result.ok);
     const changes = baseline
       ? { changes: await this.changeTracker.settle(baseline) }
       : {};
+    // No step reads the page after this, so nothing is left watching it.
+    context.settles = false;
+    await checkAtBoundary();
+    const ok =
+      !context.stopped &&
+      results.length === steps.length &&
+      results.every((result) => result.ok);
 
     return {
       value: {
@@ -817,8 +920,14 @@ export class StepRunner {
         ranSteps: results.length,
         skippedSteps: steps.length - results.length,
         steps: results,
+        ...context.handlers?.summary(),
+        // A handler's return is a stop it was written to make, so the
+        // page's controls are not added as they are after a failure.
+        ...(context.stopped ? { stoppedByHandler: context.stopped } : {}),
         ...changes,
-        ...(ok ? {} : await this.describePageAfterFailure(args.sessionId)),
+        ...(ok || context.stopped
+          ? {}
+          : await this.describePageAfterFailure(args.sessionId)),
       },
       images: context.images,
     };

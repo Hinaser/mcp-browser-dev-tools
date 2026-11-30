@@ -197,21 +197,25 @@ export function stateTools(server) {
         validate: (args) => {
           normalizeWaitForOptions(args);
         },
-        handler: async (args) =>
-          server.browserAdapter.waitFor(args.sessionId, {
-            selector: args.selector,
-            state: args.state,
-            url: args.url,
-            urlIncludes: args.urlIncludes,
-            readyState: args.readyState,
-            textEquals: args.textEquals,
-            textIncludes: args.textIncludes,
-            textExcludes: args.textExcludes,
-            expression: args.expression,
-            anyOf: args.anyOf,
-            timeoutMs: args.timeoutMs,
-            pollIntervalMs: args.pollIntervalMs,
-          }),
+        handler: async (args, options) =>
+          server.browserAdapter.waitFor(
+            args.sessionId,
+            {
+              selector: args.selector,
+              state: args.state,
+              url: args.url,
+              urlIncludes: args.urlIncludes,
+              readyState: args.readyState,
+              textEquals: args.textEquals,
+              textIncludes: args.textIncludes,
+              textExcludes: args.textExcludes,
+              expression: args.expression,
+              anyOf: args.anyOf,
+              timeoutMs: args.timeoutMs,
+              pollIntervalMs: args.pollIntervalMs,
+            },
+            { onPoll: options?.onBlocked },
+          ),
       },
     ],
     [

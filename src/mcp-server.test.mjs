@@ -1679,8 +1679,10 @@ test("the default core tool set stays within its size budget", async () => {
   assert.ok(
     // Raised from 17,200 when most of the server instructions (1,095
     // characters, now 127) moved into the descriptions of attach_tab,
-    // run_steps, wait_for, and click.
-    JSON.stringify(tools).length <= 17_400,
+    // run_steps, wait_for, and click. Raised from 17,400 for run_steps'
+    // handlers (309 characters): one batch then survives a banner or a
+    // dialog that would otherwise cost a failed call and another turn.
+    JSON.stringify(tools).length <= 17_700,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1707,7 +1709,8 @@ test("the tool definitions and instructions stay within their size budget", asyn
   ).result;
 
   assert.ok(
-    JSON.stringify(tools).length <= 27_850,
+    // Raised from 27,850 for run_steps' handlers, as above.
+    JSON.stringify(tools).length <= 28_150,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

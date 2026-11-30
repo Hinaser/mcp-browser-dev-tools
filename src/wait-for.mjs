@@ -530,16 +530,21 @@ function describeCondition(condition) {
   };
 }
 
+// onPoll runs after each check that did not match, before the next one:
+// run_steps handlers use it to clear what is in the way meanwhile.
 export async function waitForPageCondition({
   getPageState,
   inspectElement,
   evaluate,
   options,
+  onPoll = null,
 }) {
   const normalized = normalizeWaitForOptions(options);
   const startedAt = Date.now();
   let attempts = 0;
   let lastCheck = null;
+  // Time spent in onPoll is not time spent waiting for the condition.
+  let hookMs = 0;
 
   while (true) {
     attempts += 1;
@@ -551,7 +556,7 @@ export async function waitForPageCondition({
         inspectElement,
         evaluate,
         normalized,
-        deadline: startedAt + normalized.timeoutMs,
+        deadline: startedAt + hookMs + normalized.timeoutMs,
       });
     } catch (error) {
       // An expression cut off by the deadline after earlier polls completed
@@ -598,10 +603,15 @@ export async function waitForPageCondition({
       };
     }
 
-    if (Date.now() - startedAt >= normalized.timeoutMs) {
+    if (Date.now() - startedAt - hookMs >= normalized.timeoutMs) {
       throw new Error(buildTimeoutMessage(normalized, check));
     }
 
+    if (onPoll) {
+      const hookStartedAt = Date.now();
+      await onPoll();
+      hookMs += Date.now() - hookStartedAt;
+    }
     await sleep(normalized.pollIntervalMs);
   }
 }

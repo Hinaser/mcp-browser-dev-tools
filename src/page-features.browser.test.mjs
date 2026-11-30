@@ -195,6 +195,48 @@ const LATE_PAGE = `<!doctype html><html><head><title>Late</title></head><body>
   }, 50);
 </script></body></html>`;
 
+// A form whose Save button gets covered by a cookie dialog: at load with
+// ?banner, at the first keystroke with ?late. ?toast shows a dialog that
+// covers nothing, and Pay brings an error dialog 200 ms later.
+const GUARDED_PAGE = `<!doctype html><html><head><title>Guarded</title><style>
+  body { margin: 0; font: 16px/1.2 sans-serif; }
+  .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); }
+  .overlay > div { margin: 80px auto; width: 300px; background: #fff; padding: 16px; }
+  .toast { position: fixed; right: 8px; bottom: 8px; background: #eee; padding: 8px; }
+</style></head><body>
+<input aria-label="Name" id="name"><button id="save">Save</button>
+<button id="pay">Pay</button><p id="status"></p>
+<script>
+  function dialog(label, text, button, className) {
+    const element = document.createElement("div");
+    element.setAttribute("role", "dialog");
+    element.setAttribute("aria-label", label);
+    element.className = className;
+    element.innerHTML = "<div><p></p></div>";
+    element.querySelector("p").textContent = text;
+    if (button) {
+      const close = document.createElement("button");
+      close.textContent = button;
+      close.onclick = () => element.remove();
+      element.firstChild.append(close);
+    }
+    document.body.append(element);
+  }
+  const params = new URLSearchParams(location.search);
+  const cookies = () => dialog("Cookies", "We use cookies", "Reject all", "overlay");
+  if (params.has("banner")) cookies();
+  if (params.has("toast")) dialog("News", "A new version is out", null, "toast");
+  if (params.has("late")) {
+    document.getElementById("name").addEventListener("input", cookies, { once: true });
+  }
+  document.getElementById("save").onclick = () => {
+    document.getElementById("status").textContent = "Saved";
+  };
+  document.getElementById("pay").onclick = () => {
+    setTimeout(() => dialog("Error", "Payment failed: card declined", null, "toast"), 200);
+  };
+</script></body></html>`;
+
 function startPages() {
   const pages = {
     "/team": TEAM_PAGE,
@@ -202,6 +244,7 @@ function startPages() {
     "/slow-page": SLOW_PAGE,
     "/app": APP_PAGE,
     "/boxes": BOXES_PAGE,
+    "/guarded": GUARDED_PAGE,
   };
   const server = http.createServer(async (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
@@ -662,6 +705,187 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       });
       assert.ok(top.data, "the screenshot has its data");
       assert.equal(bottom.data, top.data);
+    },
+  );
+
+  const rejectCookies = {
+    name: "cookies",
+    items: "role=dialog",
+    steps: [
+      {
+        tool: "if",
+        arguments: {
+          condition: { textIncludes: "cookies" },
+          then: [{ tool: "click", arguments: { selector: "text=Reject all" } }],
+        },
+      },
+    ],
+  };
+  const save = [
+    { tool: "type", arguments: { selector: "name=Name", text: "Ada" } },
+    { tool: "click", arguments: { selector: "#save" } },
+    { tool: "read_text", arguments: { selector: "#status" } },
+  ];
+
+  await t.test(
+    "a handler clears a dialog that covers the next action",
+    async () => {
+      const guarded = await call("run_steps", {
+        sessionId: await open("/guarded?late"),
+        steps: save,
+        handlers: [rejectCookies],
+      });
+      assert.equal(guarded.ok, true, JSON.stringify(guarded.steps));
+      assert.deepEqual(guarded.handled, { cookies: 1 });
+      assert.match(JSON.stringify(guarded.steps[2].result), /Saved/);
+      assert.equal(guarded.stoppedByHandler, undefined);
+
+      // The same batch without the handler fails on the covered button.
+      const bare = await call("run_steps", {
+        sessionId: await open("/guarded?late"),
+        steps: save,
+      });
+      assert.equal(bare.ok, false);
+      assert.equal(bare.steps[1].ok, false);
+    },
+  );
+
+  await t.test(
+    "a handler acts on a dialog that is there when the batch starts",
+    async () => {
+      const result = await call("run_steps", {
+        sessionId: await open("/guarded?banner"),
+        steps: [{ tool: "click", arguments: { selector: "#save" } }],
+        handlers: [rejectCookies],
+      });
+      assert.equal(result.ok, true, JSON.stringify(result.steps));
+      assert.deepEqual(result.handled, { cookies: 1 });
+      // The click was not held up: the dialog went before it was tried.
+      assert.equal(result.steps[0].result.waitedMs, undefined);
+    },
+  );
+
+  await t.test(
+    "a handler leaves alone a dialog it does not expect",
+    async () => {
+      const sessionId = await open("/guarded?toast");
+      const result = await call("run_steps", {
+        sessionId,
+        steps: save,
+        handlers: [rejectCookies],
+      });
+      assert.equal(result.ok, true, JSON.stringify(result.steps));
+      assert.equal(result.handled, undefined);
+      assert.equal(result.ignored, 1);
+      assert.equal(
+        await evaluate(
+          sessionId,
+          'document.querySelectorAll("[role=dialog]").length',
+        ),
+        1,
+      );
+    },
+  );
+
+  await t.test(
+    "a handler's return stops the batch with what it read",
+    async () => {
+      const startedAt = Date.now();
+      const result = await call("run_steps", {
+        sessionId: await open("/guarded"),
+        steps: [
+          { tool: "click", arguments: { selector: "#pay" } },
+          {
+            tool: "wait_for",
+            arguments: { selector: "#done", timeoutMs: 8000 },
+          },
+          { tool: "click", arguments: { selector: "#save" } },
+        ],
+        handlers: [
+          {
+            name: "errors",
+            items: "role=dialog",
+            where: { text: { includes: "Payment failed" } },
+            steps: [
+              {
+                tool: "return",
+                arguments: {
+                  read: {
+                    message: { selector: "p" },
+                    label: { attr: "aria-label" },
+                  },
+                  value: { kind: "payment" },
+                },
+              },
+            ],
+          },
+        ],
+      });
+      assert.ok(
+        Date.now() - startedAt < 4000,
+        "the wait ended with the return",
+      );
+      assert.equal(result.ok, false);
+      assert.equal(result.ranSteps, 2);
+      assert.deepEqual(result.stoppedByHandler, {
+        name: "errors",
+        fields: { text: "Payment failed: card declined" },
+        returned: {
+          message: "Payment failed: card declined",
+          label: "Error",
+          kind: "payment",
+        },
+      });
+      // A stop a handler was written to make is not described as a failure.
+      assert.equal(result.page, undefined);
+    },
+  );
+
+  await t.test("a handler sees what the last step brought up", async () => {
+    const result = await call("run_steps", {
+      sessionId: await open("/guarded"),
+      steps: [{ tool: "click", arguments: { selector: "#pay" } }],
+      handlers: [
+        {
+          name: "errors",
+          items: "role=dialog",
+          key: "presence",
+          steps: [
+            {
+              tool: "if",
+              arguments: {
+                condition: { selector: "p", textIncludes: "declined" },
+                then: [{ tool: "return", arguments: {} }],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    assert.equal(result.steps[0].ok, true);
+    assert.equal(result.ok, false);
+    assert.deepEqual(result.stoppedByHandler, {
+      name: "errors",
+      fields: { text: "Payment failed: card declined" },
+      returned: {},
+    });
+  });
+
+  await t.test(
+    "a handler without steps stops the batch when it fires",
+    async () => {
+      const result = await call("run_steps", {
+        sessionId: await open("/guarded?toast"),
+        steps: save,
+        handlers: [{ name: "news", items: "role=dialog", key: "presence" }],
+      });
+      assert.equal(result.ok, false);
+      // The toast is there before the first step.
+      assert.equal(result.ranSteps, 0);
+      assert.deepEqual(result.stoppedByHandler, {
+        name: "news",
+        fields: { text: "A new version is out" },
+      });
     },
   );
 

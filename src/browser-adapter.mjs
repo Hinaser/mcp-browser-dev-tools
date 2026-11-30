@@ -244,8 +244,8 @@ export class MultiBrowserAdapter {
     ]);
   }
 
-  waitFor(sessionId, options) {
-    return this.delegateSession(sessionId, "waitFor", [options]);
+  waitFor(sessionId, options, hooks) {
+    return this.delegateSession(sessionId, "waitFor", [options, hooks]);
   }
 
   navigate(sessionId, url, options) {
@@ -342,6 +342,14 @@ export class MultiBrowserAdapter {
 
   queryElements(sessionId, options) {
     return this.delegateSession(sessionId, "queryElements", [options]);
+  }
+
+  readTriggers(sessionId, triggers) {
+    return this.delegateSession(sessionId, "readTriggers", [triggers]);
+  }
+
+  readTriggerItem(sessionId, ref, query) {
+    return this.delegateSession(sessionId, "readTriggerItem", [ref, query]);
   }
 
   snapshotControls(sessionId) {
