@@ -23,7 +23,7 @@ export function isLoopbackHost(value) {
 const WRAPPING_PROTOCOLS = new Set(["view-source:", "jar:"]);
 
 export function assertPageUrlAllowed(url, config) {
-  if (config?.allowFileUrls || typeof url !== "string") {
+  if (typeof url !== "string") {
     return;
   }
   let current = url;
@@ -38,7 +38,19 @@ export function assertPageUrlAllowed(url, config) {
       current = parsed.href.slice(parsed.protocol.length);
       continue;
     }
-    if (parsed.protocol === "file:") {
+    // Navigating to one runs its script in the page, with evaluate_js
+    // turned off too.
+    if (parsed.protocol === "javascript:") {
+      throw new Error(
+        "javascript: URLs are not opened; evaluate_js runs script in the page",
+      );
+    }
+    // A one-letter scheme is a Windows drive, as in C:\\page.html: a local
+    // file by another spelling.
+    if (
+      !config?.allowFileUrls &&
+      (parsed.protocol === "file:" || /^[a-z]:$/.test(parsed.protocol))
+    ) {
       throw new Error(
         "file:// URLs are not opened unless MCP_BROWSER_ALLOW_FILE_URLS=1",
       );

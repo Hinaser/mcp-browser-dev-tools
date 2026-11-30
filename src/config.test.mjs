@@ -86,6 +86,40 @@ test("assertPageUrlAllowed refuses file URLs unless they are allowed", () => {
   }
 });
 
+test("assertPageUrlAllowed treats a Windows drive path as a local file", () => {
+  for (const url of ["C:\\Users\\me\\page.html", "c:/Users/me/page.html"]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+      url,
+    );
+    assert.doesNotThrow(() =>
+      assertPageUrlAllowed(
+        url,
+        loadConfig({ MCP_BROWSER_ALLOW_FILE_URLS: "1" }),
+      ),
+    );
+  }
+});
+
+test("assertPageUrlAllowed never opens a javascript: URL", () => {
+  for (const url of [
+    "javascript:void(document.title='ran')",
+    "JavaScript:alert(1)",
+    " javascript:alert(1)",
+    "java\tscript:alert(1)",
+    "view-source:javascript:alert(1)",
+  ]) {
+    for (const env of [{}, { MCP_BROWSER_ALLOW_FILE_URLS: "1" }]) {
+      assert.throws(
+        () => assertPageUrlAllowed(url, loadConfig(env)),
+        /javascript: URLs are not opened/,
+        url,
+      );
+    }
+  }
+});
+
 test("isLoopbackHost accepts loopback hostnames only", () => {
   assert.equal(isLoopbackHost("127.0.0.1"), true);
   assert.equal(isLoopbackHost("localhost"), true);

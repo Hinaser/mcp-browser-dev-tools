@@ -30,6 +30,16 @@ change before 0.6.0.
 
 ### Fixed
 
+- On Windows, `tasklist.exe` is run by its full path. A program named
+  without a directory is looked for in the working directory first there,
+  so a `tasklist.exe` in the folder the client started the server in would
+  have been run when a browser was launched. Found by the release audit.
+- A Windows drive path such as `C:\\page.html` is refused as a launch URL
+  and treated as a local file elsewhere. It passed for a URL with the
+  scheme `c:`, and the browser opened the file, past the `file://` guard.
+  Found by the release audit.
+- `javascript:` URLs are refused by `navigate` and `new_tab`. One ran its
+  script in the page even with `MCP_BROWSER_ENABLE_EVAL=0`.
 - The server exits when its client closes stdin. With a tab attached, the
   open browser connection used to keep the process running after the
   client had gone.

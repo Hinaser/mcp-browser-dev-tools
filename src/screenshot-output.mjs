@@ -24,7 +24,8 @@ export function screenshotFileExtensions(browserFamily) {
 }
 
 // Only image extensions are accepted, so a screenshot path can never replace
-// a config file or script.
+// a config file or script. (A trace is written the same way to a .json path,
+// and with overwrite it can replace a .json file.)
 export function screenshotTarget(args, browserFamily) {
   const output = args.output ?? (args.path === undefined ? "data" : "file");
   if (output !== "file") {

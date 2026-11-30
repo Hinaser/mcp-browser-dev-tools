@@ -581,3 +581,26 @@ test("findProfileProcesses cannot tell from WSL", async () => {
   );
   assert.deepEqual(opened, []);
 });
+
+test("on Windows the process list is taken with tasklist by its full path", async () => {
+  const { collectRunningProcesses, windowsTasklistPath } =
+    await import("./browser-launch-service.mjs");
+  const ran = [];
+  const execFileFn = async (command) => {
+    ran.push(command);
+    return { stdout: "" };
+  };
+  // A bare name would be looked for in the working directory first, which
+  // is the folder the client started the server in.
+  await collectRunningProcesses("win32", {
+    execFileFn,
+    env: { SystemRoot: "D:\\Win" },
+  });
+  assert.deepEqual(ran, ["D:\\Win\\System32\\tasklist.exe"]);
+  assert.equal(windowsTasklistPath({}), "C:\\Windows\\System32\\tasklist.exe");
+
+  // Under WSL the lookup is Linux's, through PATH alone.
+  ran.length = 0;
+  await collectRunningProcesses("wsl", { execFileFn, env: {} });
+  assert.deepEqual(ran, ["ps", "tasklist.exe"]);
+});

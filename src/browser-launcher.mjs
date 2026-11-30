@@ -172,7 +172,8 @@ export async function detectInstalledBrowsers(env = process.env) {
 // --flag, -flag, or (on Windows) /flag is read as a switch. Only an absolute
 // URL that starts with its scheme gets there, so its first character is a
 // letter and it can never carry a switch past the unsafeArgs gate or the
-// loopback check on the debugging address.
+// loopback check on the debugging address. A one-letter scheme is a Windows
+// drive, as in C:\\page.html, which the browser would open as a local file.
 export function assertLaunchUrl(url) {
   let protocol;
   try {
@@ -182,7 +183,7 @@ export function assertLaunchUrl(url) {
   }
   if (
     typeof url !== "string" ||
-    !/^[a-z][a-z0-9+.-]*:/i.test(url) ||
+    !/^[a-z][a-z0-9+.-]+:/i.test(url) ||
     !protocol ||
     protocol === "javascript:"
   ) {

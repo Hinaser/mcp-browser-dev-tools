@@ -41,6 +41,19 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
   }
 });
 
+test("assertLaunchUrl refuses a Windows path, which the browser would open as a file", () => {
+  for (const url of [
+    "C:\\Users\\me\\page.html",
+    "c:/Users/me/page.html",
+    "D:page.html",
+    "javascript:alert(1)",
+    "--remote-debugging-address=0.0.0.0",
+    "/tmp/page.html",
+  ]) {
+    assert.throws(() => assertLaunchUrl(url), /absolute URL/, url);
+  }
+});
+
 test("getBrowserCandidates includes WSL Chrome paths for Chromium", () => {
   const candidates = getBrowserCandidates(
     "chromium",

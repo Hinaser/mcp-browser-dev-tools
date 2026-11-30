@@ -358,9 +358,21 @@ function parseTasklistProcessList(stdout) {
     .filter(Boolean);
 }
 
-async function collectRunningProcesses(
+// On Windows a program named without a directory is looked for in the
+// working directory before PATH, and the working directory is whatever
+// folder the client started the server in. tasklist is therefore run by its
+// full path there. Under WSL the lookup is Linux's, through PATH alone.
+export function windowsTasklistPath(env = process.env) {
+  return path.win32.join(
+    env.SystemRoot || env.windir || "C:\\Windows",
+    "System32",
+    "tasklist.exe",
+  );
+}
+
+export async function collectRunningProcesses(
   platform,
-  { execFileFn = execFileAsync } = {},
+  { execFileFn = execFileAsync, env = process.env } = {},
 ) {
   const sources = [];
   const entries = [];
@@ -382,7 +394,7 @@ async function collectRunningProcesses(
   if (platform === "win32") {
     await runSource(
       "tasklist",
-      "tasklist.exe",
+      windowsTasklistPath(env),
       ["/fo", "csv", "/nh"],
       parseTasklistProcessList,
     );
@@ -411,7 +423,10 @@ async function detectRunningBrowserProcess(
   { env = process.env, execFileFn = execFileAsync } = {},
 ) {
   const platform = detectRuntimePlatform(env);
-  const processList = await collectRunningProcesses(platform, { execFileFn });
+  const processList = await collectRunningProcesses(platform, {
+    execFileFn,
+    env,
+  });
   const matchers = browserProcessMatchers(family);
   const matches = processList.entries.filter((entry) =>
     matchers.includes(entry),
