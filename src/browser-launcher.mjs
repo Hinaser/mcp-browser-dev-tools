@@ -186,49 +186,70 @@ const LAUNCH_PROTOCOLS = new Set([
   "chrome:",
   "edge:",
   "chrome-extension:",
-  "moz-extension:",
 ]);
 
 // The browser's own pages, which a URL parser takes in any shape and the
-// browser does not: they must be written scheme://host with a plain host.
+// browser does not: they must be written scheme://host, and the host a
+// word such as version or an extension's id. Chrome reads a host that
+// starts with a digit as an address, and one it cannot read, such as 08,
+// makes the whole argument a path again.
 const INTERNAL_PAGE_PROTOCOLS = new Set([
   "chrome:",
   "edge:",
   "chrome-extension:",
-  "moz-extension:",
 ]);
 
+const INTERNAL_PAGE_SHAPE =
+  /^[a-z-]+:\/\/[a-z][a-z0-9]*(-[a-z0-9]+)*([/?#]|$)/i;
+
+// C0 controls, DEL, and the C1 controls.
 function hasControlCharacter(text) {
-  return Array.from(text).some((character) => character.charCodeAt(0) < 0x20);
+  return Array.from(text).some((character) => {
+    const code = character.charCodeAt(0);
+    return code < 0x20 || (code >= 0x7f && code <= 0x9f);
+  });
+}
+
+// Web addresses may be written with any letters: the browser turns them
+// into their ASCII form. Its other URLs it reads as written, and Chrome
+// takes one with a letter outside ASCII, such as data:text/html,é, for a
+// path.
+const INTERNATIONAL_PROTOCOLS = new Set(["http:", "https:", "file:"]);
+
+function isAscii(text) {
+  return Array.from(text).every((character) => character.charCodeAt(0) < 0x7f);
 }
 
 // Only an absolute URL that starts with its scheme gets on the command
 // line, so its first character is a letter and it can never carry a switch
 // past the unsafeArgs gate or the loopback check on the debugging address.
-// It may be wrapped in view-source: once, and in nothing else: the other
-// wrappers are not pages a browser is started on. Whether a file: URL may
-// be opened is assertPageUrlAllowed's to say.
+// No wrapper is taken, view-source: included: Chrome reads what follows it
+// less carefully than the page alone. Whether a file: URL may be opened is
+// assertPageUrlAllowed's to say.
 export function assertLaunchUrl(url) {
   let wellFormed = false;
-  if (typeof url === "string" && !hasControlCharacter(url)) {
-    const page = url.replace(/^view-source:/i, "");
-    let protocol = null;
-    if (/^[a-z][a-z0-9+.-]+:/i.test(page)) {
-      try {
-        ({ protocol } = new URL(page));
-      } catch {
-        protocol = null;
-      }
+  if (
+    typeof url === "string" &&
+    !hasControlCharacter(url) &&
+    /^[a-z][a-z0-9+.-]+:/i.test(url)
+  ) {
+    let protocol;
+    try {
+      ({ protocol } = new URL(url));
+    } catch {
+      protocol = null;
     }
     wellFormed =
       LAUNCH_PROTOCOLS.has(protocol) &&
+      (INTERNATIONAL_PROTOCOLS.has(protocol) || isAscii(url)) &&
       (!INTERNAL_PAGE_PROTOCOLS.has(protocol) ||
-        /^[a-z-]+:\/\/[a-z0-9-]+([/?#]|$)/i.test(page)) &&
-      (protocol !== "about:" || /^about:[a-z-]+$/i.test(page));
+        INTERNAL_PAGE_SHAPE.test(url)) &&
+      // An about: page by its name, with a part of it after # at most.
+      (protocol !== "about:" || /^about:[a-z-]+(#.*)?$/i.test(url));
   }
   if (!wellFormed) {
     throw new Error(
-      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank; a browser is launched on http, https, data, file, chrome, edge, and extension pages and on about: pages such as about:blank",
+      "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank; a browser is launched on http, https, data, file, chrome://, edge:// and chrome-extension:// pages and on about: pages such as about:blank",
     );
   }
 }

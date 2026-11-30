@@ -81,7 +81,9 @@ To make every launch use the same profile, set `MCP_BROWSER_USER_DATA_DIR` in th
 
 If the agent launches Chrome or Edge without `userDataDir`, the broker checks whether the same browser family is already running. If it is, the broker automatically creates a temporary profile directory before launching so the new debug flags are not swallowed by the already-running profile.
 
-Typical temporary profile locations:
+That automatic profile is a new folder in the system temp directory, named `mcp-browser-dev-tools-<browser>-` and a random suffix, and the server does not delete it. `upload_file` can read the temp directory, so treat what the agent signs in to there accordingly.
+
+If you would rather name a profile yourself, typical locations are:
 
 - Windows broker: `%TEMP%\\mcp-browser-dev-tools-edge` or PowerShell `$env:TEMP\\mcp-browser-dev-tools-edge`
 - macOS broker: `$HOME/Library/Caches/mcp-browser-dev-tools-profile`

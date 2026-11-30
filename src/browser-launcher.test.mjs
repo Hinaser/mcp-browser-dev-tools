@@ -36,10 +36,11 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "chrome://version",
     "edge://settings",
     "chrome-extension://abcdefghijklmnop/page.html",
-    "view-source:https://example.com",
-    "moz-extension://0a1b2c3d/page.html",
+    "about:preferences#privacy",
+    "about:debugging#/runtime/this-firefox",
+    "chrome://new-tab-page/",
+    "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
     "chrome://settings/passwords?search=x#top",
-    "view-source:chrome://version",
     // What a page's own query or content holds is the page's business.
     "https://regex101.com/?regex=\\d%2B",
     "https://example.org/?value=%00",
@@ -47,6 +48,8 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "http://user:pass@127.0.0.1:3000",
     "http://[::1]:3000",
     "https://münchen.de/",
+    "https://example.com/straße?q=é#é",
+    "data:text/html,<p>caf%C3%A9 au lait</p>",
   ]) {
     assert.doesNotThrow(() => assertLaunchUrl(url), url);
   }
@@ -79,6 +82,27 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
     "about:%00/../../secret.txt",
     "about:blank/../../secret.txt",
     "view-source:chrome:%00/../../secret.txt",
+    // Chrome reads a host that starts with a digit as an address, and one
+    // it cannot read makes the argument a path: these opened the file.
+    "chrome://08/../../../secret.txt",
+    "chrome://4294967296/../../../secret.txt",
+    "chrome://0x100000000/../../../secret.txt",
+    "chrome://1.2.3.4.5/../../../secret.txt",
+    "chrome-extension://08/../../../secret.txt",
+    "chrome://xn--a/../../../secret.txt",
+    "chrome://a--b/",
+    "chrome://a-/",
+    "moz-extension://0a1b2c3d/page.html",
+    "about:blank?x",
+    "https://example.com/\u007fdel",
+    // Chrome takes a data: URL with a letter outside ASCII for a path:
+    // these opened the file.
+    "data:é/../../../secret.txt",
+    "data:text/html;charset=utf-8,é",
+    "DATA:a\u00a0b",
+    "about:blank#é",
+    "chrome://version/é",
+    "https://example.com/\u0085c1",
     "https://example.com/\ttab",
     // The wrappers other than one view-source: are not pages to start on.
     "filesystem:https://example.com/../../secret.txt",
@@ -89,6 +113,11 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
     "about:reader?url=https%3A%2F%2Fexample.com",
     "read://https_example.com/?url=https%3A%2F%2Fexample.com",
     "view-source:view-source:https://example.com",
+    // Not even one view-source: with a letter outside ASCII behind it,
+    // Chrome took the whole argument for a path and opened the file.
+    "view-source:https://example.com",
+    "view-source:https://example.com/é/../../../secret.txt",
+    "view-source:chrome://version",
     "view-source:C:\\Users\\me\\page.html",
     "view-source:view-source:view-source:view-source:view-source:about:blank",
   ]) {
