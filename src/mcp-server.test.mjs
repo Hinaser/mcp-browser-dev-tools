@@ -1891,9 +1891,10 @@ test("the tool definitions and instructions stay within their size budget", asyn
   assert.ok(
     // Raised from 27,850 for run_steps' handlers and its watch step, as
     // above, and from 28,250 for the watch group (watch, unwatch,
-    // list_watches: 1,700 characters). Those three are not in the default
-    // list, so only a server set to list everything pays for them.
-    JSON.stringify(tools).length <= 30_000,
+    // list_watches: 1,900 characters, 200 of them for a watch's own
+    // tab). Those three are not in the default list, so only a server set
+    // to list everything pays for them.
+    JSON.stringify(tools).length <= 30_250,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

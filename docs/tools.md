@@ -445,15 +445,36 @@ Every event has `seq` and `at`. `fields` and `returned` are page text: treat the
 
 **Triggers** are the handlers of `run_steps` above, with two differences. `existing` defaults to `"baseline"`: use `"fire"` to get what is already there as the first events. And `steps` may hold only `if` and `return`: they decide whether an item is reported and what is returned with it, and nothing in a tool watch clicks or types. A trigger without `steps` reports every new item with its `fields`.
 
-**`ready`** takes the fields of `wait_for` (not `expression`) and is waited for before the baseline is read, up to `readyTimeoutMs` (default 10000). Give it whenever the items may not have rendered yet: a list read empty becomes the baseline, and everything in it is then new.
+**`ready`** takes the fields of `wait_for` (not `expression`) and is waited for before the baseline is read, up to `readyTimeoutMs` (default 10000). It is checked as `wait_for` checks it, so a `selector` is scrolled into view. Give it whenever the items may not have rendered yet: a list read empty becomes the baseline, and everything in it is then new.
 
 **An item's key is its identity.** After a reload, or a move to another page of the site, an item with a key that was seen before does not fire again, and a page read while it still renders does not make everything new: a key counts as gone only once it was seen in the current document and then is not. With the default `refire`, a key that was gone and comes back fires again.
 
-**The watch stays with its tab and its origin.** It reads the tab it was armed on, wherever you attach meanwhile, and only while that tab is on the origin it was armed on. Elsewhere it reads nothing (`list_watches` shows `"away"`) and goes on when the tab is back. It follows the tab to other pages of the same origin, with the triggers' selectors as the only filter.
+**The watch stays with its tab and its origin.** It reads the tab it was armed on, wherever you attach meanwhile, and only while that tab is on the origin it was armed on. Elsewhere it reads nothing (`list_watches` shows `"away"`) and goes on when the tab is back. It follows the tab to other pages of the same origin, with the triggers' selectors as the only filter, unless you give `urlPrefix`: an `http:` or `https:` URL with no query or fragment, on that origin. The watch then reads only pages at or under its path, by whole segments: `https://mail.example/mail/u/0` takes `/mail/u/0` and `/mail/u/0/inbox`, and not `/mail/u/01`. The page itself checks the origin and the path before anything is read.
+
+**A tab of its own.** A watch on an attached tab shares it with you: navigate it elsewhere and the watch is away. With `"tab": "own"` and a `url`, the watch opens a tab for itself, in the background, and reads it while you work in other tabs:
+
+```json
+{
+  "name": "inbox",
+  "tab": "own",
+  "url": "https://mail.example/mail/u/0/",
+  "urlPrefix": "https://mail.example/mail/u/0",
+  "ready": { "selector": "table.inbox tr" },
+  "triggers": [{ "name": "mail", "items": "table.inbox tr" }]
+}
+```
+
+- The tab does not come to the front. Arming waits for it to load, up to `readyTimeoutMs` (default 10000), then for `ready`.
+- It must end up where it was sent: on the origin of `urlPrefix` when given, else of `url`, and inside `urlPrefix`. If a redirect took it elsewhere, to a sign-in page say, arming fails and names where it ended up; sign in there in a tab of the same browser, or arm with the URL the site really uses.
+- `url` must be `http:` or `https:`. With a server in `auto` mode give `browserFamily`, as for `new_tab`.
+- The reply has the tab's `sessionId` and `targetId`. You can name that session in other tools, to take a screenshot of what the watch sees, say. A tool called without `sessionId` never lands on a watch's tab.
+- The watch closes its tab when it ends, however it ends, and closes no other tab. `unwatch` says `"tabClosed": true` when the browser confirmed it. When the server exits it closes these tabs first, waiting up to 2 seconds; a server that is killed leaves them open as ordinary tabs.
+- At most 5 watches have a tab of their own.
+- A browser slows the timers of a tab that is not in front, so a change there can be noticed up to a second late. Whether Chrome freezes a background tab that a debugger is attached to has not been settled; a watch cannot tell a frozen page from a quiet one.
 
 **When it reads.** On Chromium, when the page says it changed (the signal of the `watch` step above), at most four times a second, and once a minute besides. On Firefox, every two seconds, and arming says so with `wakeups: false`.
 
-**How it ends.** `unwatch { "name" }` ends it. So do 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab or the browser going away (`"tab"`), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
+**How it ends.** `unwatch { "name" }` ends it. So do 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab being closed or detached or the browser going away (`"tab"`, noticed within 5 seconds), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
 
 `list_watches` shows each watch's tab, state, queued events, and the cursor of the last acknowledged event, which is the one to pull with after losing track. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
 

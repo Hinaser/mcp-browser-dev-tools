@@ -1688,7 +1688,9 @@ export class CdpSession {
     return this.runSnapshotAction({
       action: "triggers",
       triggers,
+      // The pin: the page checks it before it reads anything.
       ...(options.origin ? { origin: options.origin } : {}),
+      ...(options.urlPrefix ? { urlPrefix: options.urlPrefix } : {}),
     });
   }
 
@@ -2930,18 +2932,23 @@ export class CdpSessionManager {
     );
   }
 
-  async createTab(url = "about:blank") {
+  // With background, the tab does not come to the front or take the focus
+  // from the one in front.
+  async createTab(url = "about:blank", { background = false } = {}) {
     const targetUrl =
       typeof url === "string" && url.trim() ? url.trim() : "about:blank";
     assertPageUrlAllowed(targetUrl, this.config);
     const result = await this.sendBrowserCommand("Target.createTarget", {
       url: targetUrl,
+      ...(background ? { background: true } : {}),
     });
     const targetId = result.targetId;
     if (!targetId) {
       throw new Error("Browser did not return a target id for the new tab");
     }
-    const target = (await this.listTargets()).find(
+    // The tab exists from here on: a listing that fails must not lose its
+    // id, or nobody could close it.
+    const target = (await this.listTargets().catch(() => [])).find(
       (candidate) => candidate.targetId === targetId,
     );
 

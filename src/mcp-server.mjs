@@ -428,7 +428,7 @@ export class McpBrowserDevToolsServer {
     }
     this.inputClosed = true;
     // Nobody is left to pull: the watches end with the client.
-    this.watches?.closeAll();
+    void this.watches?.closeAll();
     for (const controller of this.inflight.values()) {
       controller.abort(new Error("the client disconnected"));
     }
@@ -539,7 +539,14 @@ export class McpBrowserDevToolsServer {
   }
 
   defaultSessionId() {
-    const sessions = this.browserAdapter.listSessions();
+    // A tab a watch opened for itself is never the one a tool lands on by
+    // default.
+    const sessions = this.browserAdapter
+      .listSessions()
+      .filter(
+        (session) =>
+          !this.watches?.ownsSession(session.sessionId, session.targetId),
+      );
     if (
       this.lastAttachedSessionId &&
       sessions.some(

@@ -235,7 +235,11 @@ async function attachTab(server, { targetId, url }) {
   const session = await server.browserAdapter.attachToTarget(
     targetId ?? (await tabForUrl(server, url)),
   );
-  server.lastAttachedSessionId = session.sessionId;
+  // A session on a tab a watch opened for itself is never the default one,
+  // so attaching to it leaves the default where it was.
+  if (!server.watches?.ownsSession(session.sessionId, session.targetId)) {
+    server.lastAttachedSessionId = session.sessionId;
+  }
   await waitForTabDocument(server, session);
   const settled = await settleAfterAttach(server, session.sessionId);
   try {

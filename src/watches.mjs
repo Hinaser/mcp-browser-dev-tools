@@ -19,6 +19,17 @@ export const WATCH_LIMITS = {
   // Live watches, those being armed included, and ended ones still kept.
   watches: 20,
   ended: 20,
+  // Of the live ones, those with a tab of their own; how long opening one
+  // may take, and how long the server's exit waits for them to close.
+  ownTabs: 5,
+  openTabMs: 15_000,
+  closeTabsMs: 2000,
+  // How long the place of a tab is held that had not opened when arming
+  // gave up on it. (It is closed whenever it does open.)
+  lateTabMs: 60_000,
+  // How often a watch looks whether its session is still there, which
+  // costs the browser nothing.
+  aliveCheckMs: 5000,
   // Unacknowledged events, their JSON in bytes, and one event's.
   queueEvents: 100,
   queueBytes: 256 * 1024,
@@ -68,7 +79,36 @@ const ARM_FIELDS = [
   "ready",
   "readyTimeoutMs",
   "sessionId",
+  "url",
+  "urlPrefix",
+  "browserFamily",
 ];
+
+const MAX_URL_PREFIX = 2000;
+
+function webUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether url is on prefix's origin and at or under its path: /mail/u/0
+// takes /mail/u/0 and /mail/u/0/inbox, and not /mail/u/01. The page makes
+// the same check before a reading (outsidePin in page-script.mjs).
+export function withinUrlPrefix(url, prefix) {
+  const at = webUrl(url);
+  const under = webUrl(prefix);
+  if (!at || !under || at.origin !== under.origin) {
+    return false;
+  }
+  const base = under.pathname.endsWith("/")
+    ? under.pathname
+    : `${under.pathname}/`;
+  return at.pathname === under.pathname || at.pathname.startsWith(base);
+}
 const PULL_FIELDS = ["since", "timeoutMs"];
 
 function assertObservingSteps(steps, path) {
@@ -121,8 +161,79 @@ export class WatchRegistry {
     this.limits = { ...WATCH_LIMITS, ...limits };
     this.byName = new Map();
     this.byInstance = new Map();
-    // Names being armed: each holds a place among the live watches.
+    // Names being armed: each holds a place among the live watches. Those
+    // of them that open a tab of their own, and what cancels each.
     this.arming = new Set();
+    this.armingOwn = new Set();
+    this.armingControllers = new Set();
+    // The sessions of the tabs watches opened for themselves, and the
+    // closing of such tabs that is under way.
+    this.ownSessions = new Set();
+    this.ownTargets = new Set();
+    this.closingTabs = new Set();
+    // Set when the server is going away: nothing more is armed.
+    this.closed = false;
+  }
+
+  // Whether the session is on a tab a watch opened for itself, its own or
+  // one attached to that tab later: never the default session of a tool.
+  ownsSession(sessionId, targetId) {
+    return (
+      this.ownSessions.has(sessionId) ||
+      (targetId !== undefined && this.ownTargets.has(targetId))
+    );
+  }
+
+  // The tabs watches have open or are opening, those still being closed
+  // included: a place is free again once its tab is gone.
+  ownTabCount() {
+    let own = this.armingOwn.size + this.closingTabs.size;
+    for (const watch of this.byName.values()) {
+      if (watch.state !== "ended" && watch.own) {
+        own += 1;
+      }
+    }
+    return own;
+  }
+
+  // Closes a tab a watch opened, once: by the id the browser gave for it
+  // when it was opened, and no other tab. Resolves to whether the browser
+  // said it closed.
+  closeOwnTab(own, sessionId) {
+    if (!own.closing) {
+      const closing = Promise.resolve()
+        .then(() => this.browserAdapter.closeTarget(own.targetId))
+        .then(
+          () => true,
+          // Closed already, or the browser is gone.
+          () => false,
+        )
+        .then((closed) => {
+          this.closingTabs.delete(closing);
+          // A tab the browser would not close is still there, and still
+          // not one for a tool without a session to land on.
+          if (closed) {
+            this.ownSessions.delete(sessionId);
+            this.ownTargets.delete(own.targetId);
+          }
+          return closed;
+        });
+      own.closing = closing;
+      this.closingTabs.add(closing);
+    }
+    return own.closing;
+  }
+
+  // A promise's answer, or fallback when it takes longer than limitMs.
+  within(work, limitMs, fallback) {
+    let timer;
+    return Promise.race([
+      work,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(fallback), limitMs);
+        timer.unref?.();
+      }),
+    ]).finally(() => clearTimeout(timer));
   }
 
   liveCount() {
@@ -148,12 +259,44 @@ export class WatchRegistry {
     if (typeof args.name !== "string" || !NAME_PATTERN.test(args.name)) {
       throw new Error("name must be 1 to 40 characters of a-z, 0-9, - and _");
     }
-    if (args.tab !== "attached") {
-      throw new Error(
-        args.tab === "own"
-          ? 'tab "own" (a tab the watch opens for itself) is not in this beta; attach the tab and use "attached"'
-          : 'tab must be "attached"',
-      );
+    if (args.tab !== "attached" && args.tab !== "own") {
+      throw new Error('tab must be "attached" or "own"');
+    }
+    let own = null;
+    if (args.tab === "own") {
+      if (args.sessionId !== undefined) {
+        throw new Error(
+          'tab "own" opens a tab of its own and takes url, not sessionId',
+        );
+      }
+      if (typeof args.url !== "string" || !webUrl(args.url)) {
+        throw new Error(
+          'tab "own" needs url, an http: or https: URL for the watch to open',
+        );
+      }
+      own = { url: args.url, browserFamily: args.browserFamily ?? null };
+    } else {
+      for (const field of ["url", "browserFamily"]) {
+        if (args[field] !== undefined) {
+          throw new Error(
+            `${field} belongs to tab "own"; an attached tab is watched where it is`,
+          );
+        }
+      }
+    }
+    let urlPrefix = null;
+    if (args.urlPrefix !== undefined) {
+      const prefix =
+        typeof args.urlPrefix === "string" &&
+        args.urlPrefix.length <= MAX_URL_PREFIX
+          ? webUrl(args.urlPrefix)
+          : null;
+      if (!prefix || /[?#]/.test(args.urlPrefix)) {
+        throw new Error(
+          `urlPrefix must be an http: or https: URL of at most ${MAX_URL_PREFIX} characters, with no query or fragment: the pages at or under its path are watched`,
+        );
+      }
+      urlPrefix = `${prefix.origin}${prefix.pathname}`;
     }
     if (!Array.isArray(args.triggers) || args.triggers.length === 0) {
       throw new Error("triggers must list at least one trigger");
@@ -176,21 +319,27 @@ export class WatchRegistry {
       { getTools: this.getTools, sessionId, path: "arguments.triggers" },
     );
     let ready = null;
-    let readyAfterDefaults = null;
+    const readyTimeoutMs = args.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     if (args.ready !== undefined) {
-      const readyTimeoutMs = args.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
       ready = { ...args.ready, timeoutMs: readyTimeoutMs };
-      readyAfterDefaults = normalizeWaitForOptions(ready, "ready");
-    } else if (args.readyTimeoutMs !== undefined) {
+    } else if (!own && args.readyTimeoutMs !== undefined) {
       throw new Error("readyTimeoutMs needs ready");
     }
+    const readyAfterDefaults = ready
+      ? normalizeWaitForOptions(ready, "ready")
+      : null;
     return {
       triggers,
       ready,
+      // A tab of its own is waited for until it has loaded, ready or not.
+      loadTimeoutMs: readyTimeoutMs,
+      own,
+      urlPrefix,
       // The arguments after defaults: two calls that mean the same watch
       // compare equal however they were written.
       definition: JSON.stringify({
-        sessionId,
+        ...(own ? { own, readyTimeoutMs } : { sessionId }),
+        urlPrefix,
         triggers,
         ready: readyAfterDefaults,
       }),
@@ -203,6 +352,8 @@ export class WatchRegistry {
       cursor: this.cursor(watch, watch.acked),
       sessionId: watch.sessionId,
       origin: watch.origin,
+      ...(watch.own ? { tab: "own", targetId: watch.own.targetId } : {}),
+      ...(watch.urlPrefix ? { urlPrefix: watch.urlPrefix } : {}),
       ...(watch.wakeups ? {} : { wakeups: false }),
     };
   }
@@ -212,9 +363,13 @@ export class WatchRegistry {
   }
 
   async arm(args, { signal } = {}) {
-    const sessionId = args.sessionId;
-    const { triggers, ready, definition } = this.prepare(args, sessionId);
+    let sessionId = args.sessionId;
+    const { triggers, ready, loadTimeoutMs, own, urlPrefix, definition } =
+      this.prepare(args, sessionId);
     const name = args.name;
+    if (this.closed) {
+      throw new Error("the server is shutting down");
+    }
     if (this.arming.has(name)) {
       throw new Error(`a watch named ${name} is being armed`);
     }
@@ -233,10 +388,22 @@ export class WatchRegistry {
       );
     }
 
+    if (own && this.ownTabCount() >= this.limits.ownTabs) {
+      throw new Error(
+        `${this.limits.ownTabs} watches have a tab of their own, the most a server opens; unwatch one first`,
+      );
+    }
+
     this.arming.add(name);
+    if (own) {
+      this.armingOwn.add(name);
+    }
     // Aborted when the watch ends, and while arming when the call is
-    // cancelled: no reading starts after that.
+    // cancelled or the server goes away: no reading starts after that.
     const controller = new AbortController();
+    this.armingControllers.add(controller);
+    // The tab opened for this watch, once there is one.
+    let ownTab = null;
     const onCancel = () => controller.abort();
     signal?.addEventListener("abort", onCancel, { once: true });
     if (signal?.aborted) {
@@ -280,7 +447,9 @@ export class WatchRegistry {
           controller.signal.removeEventListener("abort", onAbort);
         });
       };
-      const originOf = async () => {
+      // Where the tab is: its origin, or null for a page without one of
+      // its own, and its URL.
+      const whereIsIt = async () => {
         const page = await bounded(
           Promise.resolve().then(() =>
             this.browserAdapter.getPageState(sessionId),
@@ -290,17 +459,138 @@ export class WatchRegistry {
         );
         try {
           const { origin } = new URL(page.url);
-          return origin && origin !== "null" ? origin : null;
+          return {
+            origin: origin && origin !== "null" ? origin : null,
+            url: page.url,
+          };
         } catch {
-          return null;
+          return { origin: null, url: String(page.url ?? "") };
         }
       };
-      const origin = await originOf();
-      stopIfCancelled();
-      if (!origin) {
-        throw new Error(
-          "the tab is on a page without an origin of its own, such as about:blank; a watch is pinned to its tab's origin, so open the page first",
+      const waitFor = (condition, what) =>
+        // The wait has its own timeout; this one is for a page that stops
+        // answering in the middle of it.
+        bounded(
+          Promise.resolve().then(() =>
+            this.browserAdapter.waitFor(sessionId, condition, {
+              signal: controller.signal,
+            }),
+          ),
+          condition.timeoutMs + this.limits.readySlackMs,
+          what,
         );
+      // The origin the watch is pinned to, and whether the tab is on a page
+      // of the pin: the origin, and with urlPrefix a path at or under it.
+      let origin = null;
+      const inside = (where) =>
+        where.origin === origin &&
+        (!urlPrefix || withinUrlPrefix(where.url, urlPrefix));
+
+      if (own) {
+        // A tab of its own, opened blank and in the background: it does
+        // not come to the front, and its id is known before anything can
+        // fail, so that it can be closed. One that opens after arming gave
+        // up on it is closed too.
+        const opening = Promise.resolve().then(() =>
+          this.browserAdapter.createTab("about:blank", {
+            browserFamily: own.browserFamily,
+            background: true,
+          }),
+        );
+        let tab;
+        try {
+          tab = await bounded(
+            opening,
+            this.limits.openTabMs,
+            "the tab did not open",
+          );
+        } catch (error) {
+          // Counted like any tab being closed until the browser has
+          // answered, so that its place is not given away and the
+          // server's exit waits for it.
+          const late = opening
+            .then((opened) => {
+              // The watch's from the moment its id is known, until closed.
+              this.ownTargets.add(opened.targetId);
+              return this.browserAdapter
+                .closeTarget(opened.targetId)
+                .then(() => this.ownTargets.delete(opened.targetId));
+            })
+            .catch(() => {});
+          const held = this.within(late, this.limits.lateTabMs).finally(() =>
+            this.closingTabs.delete(held),
+          );
+          this.closingTabs.add(held);
+          throw error;
+        }
+        ownTab = { targetId: tab.targetId, closing: null };
+        this.ownTargets.add(tab.targetId);
+        const session = await bounded(
+          Promise.resolve().then(() =>
+            this.browserAdapter.attachToTarget(tab.targetId),
+          ),
+          this.limits.openTabMs,
+          "the tab could not be attached",
+        );
+        sessionId = session.sessionId;
+        this.ownSessions.add(sessionId);
+        // The page is asked for and its load waited for, as one request:
+        // a wait of its own could take the blank page it starts on for
+        // the page that has loaded.
+        await bounded(
+          Promise.resolve().then(() =>
+            this.browserAdapter.navigate(sessionId, own.url, {
+              waitUntil: "complete",
+              timeoutMs: loadTimeoutMs,
+            }),
+          ),
+          loadTimeoutMs,
+          "the page did not load",
+        );
+        stopIfCancelled();
+        // It must have ended up where it was sent: on the origin of url,
+        // or of urlPrefix when that is given. A redirect elsewhere, to a
+        // sign-in page say, is for the caller to see and decide about.
+        origin = new URL(urlPrefix ?? own.url).origin;
+        const landed = await whereIsIt();
+        stopIfCancelled();
+        if (!inside(landed)) {
+          throw new Error(
+            `the tab ended up at ${landed.url || "a page without a URL"}, ${landed.origin === origin ? "outside urlPrefix" : `not on ${origin}`}; a redirect, or a sign-in page`,
+          );
+        }
+      } else {
+        // An attached tab is pinned to where it is now.
+        const here = await whereIsIt();
+        stopIfCancelled();
+        origin = here.origin;
+        if (!origin) {
+          throw new Error(
+            "the tab is on a page without an origin of its own, such as about:blank; a watch is pinned to its tab's origin, so open the page first",
+          );
+        }
+        if (urlPrefix && new URL(urlPrefix).origin !== origin) {
+          throw new Error(`urlPrefix must be on the tab's origin, ${origin}`);
+        }
+        if (!inside(here)) {
+          throw new Error(`the tab is at ${here.url}, outside urlPrefix`);
+        }
+      }
+      // Asked wherever arming has waited: the tab must still be on a page
+      // of the pin.
+      const stillInside = async () => {
+        const where = await whereIsIt();
+        stopIfCancelled();
+        if (!inside(where)) {
+          throw new Error(
+            `the tab left ${urlPrefix ?? origin} while the watch was being armed`,
+          );
+        }
+      };
+      if (ready) {
+        await waitFor(ready, "ready did not hold");
+        stopIfCancelled();
+        await stillInside();
       }
 
       watch = {
@@ -309,6 +599,8 @@ export class WatchRegistry {
         definition,
         sessionId,
         origin,
+        urlPrefix,
+        own: ownTab,
         armedAt: new Date().toISOString(),
         state: "arming",
         away: false,
@@ -349,29 +641,7 @@ export class WatchRegistry {
         onFault: ({ name: trigger, ...detail }) =>
           this.enqueue(watch, { fault: { trigger, ...detail } }),
       });
-      watch.set.pinOrigin(origin);
-
-      if (ready) {
-        // The wait has its own timeout; this one is for a page that stops
-        // answering in the middle of it.
-        await bounded(
-          Promise.resolve().then(() =>
-            this.browserAdapter.waitFor(sessionId, ready, {
-              signal: controller.signal,
-            }),
-          ),
-          ready.timeoutMs + this.limits.readySlackMs,
-          "ready did not hold",
-        );
-        stopIfCancelled();
-        const now = await originOf();
-        stopIfCancelled();
-        if (now !== origin) {
-          throw new Error(
-            `the tab left ${origin} while the watch was being armed`,
-          );
-        }
-      }
+      watch.set.pinOrigin(origin, urlPrefix);
 
       // The first reading: the baseline, and the events of triggers whose
       // existing is "fire".
@@ -387,12 +657,7 @@ export class WatchRegistry {
       // An item read the page refused because the tab had just left looks
       // like an item that went away, so where the tab is now is asked once
       // more: a watch is not armed on a tab that is somewhere else.
-      if ((await originOf()) !== origin) {
-        throw new Error(
-          `the tab left ${origin} while the watch was being armed`,
-        );
-      }
-      stopIfCancelled();
+      await stillInside();
       // A guard that turned a trigger off, not one that only noted
       // something.
       const off = watch.set.faults.find(
@@ -421,19 +686,30 @@ export class WatchRegistry {
       watch.renewTimer = this.every(this.limits.signalRenewMs, () =>
         this.renewSignal(watch),
       );
+      // A tab that was closed or detached is noticed without waiting for
+      // the next reading to fail.
+      watch.aliveTimer = this.every(this.limits.aliveCheckMs, () => {
+        if (watch.state === "watching" && !this.sessionAlive(watch)) {
+          this.end(watch, "tab");
+        }
+      });
       this.plan(watch);
       return { armed: true, ...this.describe(watch) };
     } catch (error) {
       // Nothing is left of a watch that was not armed: no reading, no page
-      // signal.
+      // signal, and not the tab it opened.
       controller.abort();
       if (watch) {
         this.stop(watch);
+      } else if (ownTab) {
+        void this.closeOwnTab(ownTab, sessionId);
       }
       throw error;
     } finally {
       signal?.removeEventListener("abort", onCancel);
       this.arming.delete(name);
+      this.armingOwn.delete(name);
+      this.armingControllers.delete(controller);
     }
   }
 
@@ -771,9 +1047,13 @@ export class WatchRegistry {
     clearTimeout(watch.lookTimer);
     clearTimeout(watch.idleTimer);
     clearInterval(watch.renewTimer);
+    clearInterval(watch.aliveTimer);
     const changeWatch = watch.changeWatch;
     watch.changeWatch = null;
     void changeWatch?.stop().catch(() => {});
+    if (watch.own) {
+      void this.closeOwnTab(watch.own, watch.sessionId);
+    }
   }
 
   // A watch that ends by itself: its last event says why, and it is kept
@@ -842,6 +1122,23 @@ export class WatchRegistry {
     return { unwatched: true, name, unread };
   }
 
+  // unwatch, for the tool: a watch with a tab of its own also says whether
+  // the browser closed it.
+  async unwatchAndClose(name) {
+    const watch = this.byName.get(name);
+    const result = this.unwatch(name);
+    return watch?.own
+      ? {
+          ...result,
+          tabClosed: await this.within(
+            watch.own.closing,
+            this.limits.closeTabsMs,
+            false,
+          ),
+        }
+      : result;
+  }
+
   list() {
     return {
       watches: [...this.byName.values()].map((watch) => ({
@@ -853,6 +1150,8 @@ export class WatchRegistry {
         cursor: this.cursor(watch, watch.acked),
         state:
           watch.state === "ended" ? "ended" : watch.away ? "away" : "watching",
+        ...(watch.own ? { tab: "own", targetId: watch.own.targetId } : {}),
+        ...(watch.urlPrefix ? { urlPrefix: watch.urlPrefix } : {}),
         ignored: watch.set.ignored,
         stale: watch.set.stale,
         ...(watch.wakeups || watch.state === "ended" ? {} : { wakeups: false }),
@@ -860,10 +1159,27 @@ export class WatchRegistry {
     };
   }
 
-  // The server is going away.
+  // The server is going away: nothing more is armed, every watch ends,
+  // and so does an arming under way. Resolves when the tabs watches opened
+  // are closed, those of the armings included, or after closeTabsMs,
+  // whichever is first; the browser connections can be closed after that.
   closeAll() {
+    this.closed = true;
+    for (const controller of this.armingControllers) {
+      controller.abort();
+    }
     for (const watch of [...this.byName.values()]) {
       this.remove(watch, "the server is shutting down");
     }
+    const drained = (async () => {
+      // An arming that was cancelled closes its tab a moment later.
+      while (this.armingOwn.size > 0 || this.closingTabs.size > 0) {
+        await Promise.allSettled([...this.closingTabs]);
+        await new Promise((resolve) => {
+          setTimeout(resolve, 5).unref?.();
+        });
+      }
+    })();
+    return this.within(drained, this.limits.closeTabsMs, undefined);
   }
 }

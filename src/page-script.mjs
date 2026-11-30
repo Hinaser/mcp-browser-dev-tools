@@ -2567,13 +2567,37 @@ export function pageScript(payload) {
   // key (the first in document order), each with a ref the server acts
   // through. truncated says that more elements matched than were read, so
   // a key missing from the list is not known to be gone.
-  function readTriggers() {
-    // Pinned to an origin, a page of another is not read at all.
+  // Whether this page is one the reading is pinned to: its origin, and
+  // with urlPrefix the start of its URL.
+  function outsidePin() {
     if (payload.origin && location.origin !== payload.origin) {
+      return true;
+    }
+    if (!payload.urlPrefix) {
+      return false;
+    }
+    // At or under the prefix's path, by whole segments: /mail/u/0 takes
+    // /mail/u/0/inbox and not /mail/u/01. The server sends the prefix as
+    // its origin followed by its path, so it is taken apart as text here.
+    const origin = location.origin;
+    const prefix = payload.urlPrefix;
+    if (prefix.slice(0, origin.length + 1) !== origin + "/") {
+      return true;
+    }
+    const path = prefix.slice(origin.length);
+    const base = path.charAt(path.length - 1) === "/" ? path : path + "/";
+    const here = location.pathname;
+    return !(here === path || here.slice(0, base.length) === base);
+  }
+
+  function readTriggers() {
+    // Pinned, a page outside the pin is not read at all.
+    if (outsidePin()) {
       return {
         browserFamily: payload.browserFamily,
         documentId: documentId(),
         origin: location.origin,
+        outside: true,
         triggers: [],
       };
     }
@@ -2628,8 +2652,8 @@ export function pageScript(payload) {
   // and key by the trigger given. With a condition, whether it holds for
   // the item, or for the first element its selector finds inside the item.
   function readTriggerItem() {
-    // Pinned to an origin, nothing of a page of another is read.
-    if (payload.origin && location.origin !== payload.origin) {
+    // Pinned, nothing of a page outside the pin is read.
+    if (outsidePin()) {
       return { browserFamily: payload.browserFamily, found: false };
     }
     const { element } = resolveRef(payload.ref);
