@@ -8,6 +8,18 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The `watch` step of `run_steps` looks at the page when the page says it
+  may have changed, on Chromium, instead of only every `everyMs`: after a
+  change to its elements, a new document, or a move inside the page. A goal
+  is seen within a few tenths of a second of appearing, and a long wait on
+  a quiet page costs one look a second, as before, as the fallback. The
+  signal says only that something changed; it comes from a script in a
+  world of its own that the page cannot see, and is removed when the step
+  ends. On Firefox the step looks on `everyMs` alone and says so with
+  `wakeups: false` in its result.
+
 ### Fixed
 
 - `ensure_browser` with a `url` opens the page once when it has to launch a

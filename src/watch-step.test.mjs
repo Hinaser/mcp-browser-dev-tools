@@ -614,3 +614,237 @@ test("an item check that does not answer is bounded and ends on a cancel", async
   assert.equal(await pending, false);
   assert.equal(set.stopped, true);
 });
+
+// A page that says when it changed: signal() is what the browser would
+// call.
+function signalling(manager) {
+  const state = { signal: () => {}, started: 0, stopped: 0 };
+  manager.watchChanges = async (sessionId, onChange) => {
+    state.started += 1;
+    state.signal = onChange;
+    return {
+      stop: async () => {
+        state.stopped += 1;
+      },
+    };
+  };
+  return state;
+}
+
+test("a watch looks as soon as the page says it changed", async () => {
+  let there = false;
+  const manager = watchedManager((name) =>
+    name === "done" && there ? [item("e1")] : [],
+  );
+  const page = signalling(manager);
+  setTimeout(() => {
+    there = true;
+    page.signal();
+  }, 120);
+  const startedAt = Date.now();
+  // With no signal the next look would come after five seconds, too late.
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 3000, everyMs: 5000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  assert.ok(Date.now() - startedAt < 1500, `took ${Date.now() - startedAt}ms`);
+  assert.equal(result.steps[0].result.goal.name, "done");
+  assert.equal(result.steps[0].result.wakeups, undefined);
+  assert.equal(page.started, 1);
+  assert.equal(page.stopped, 1, "the signal is taken out when the wait ends");
+});
+
+test("a page that keeps changing is still looked at only so often", async () => {
+  const manager = watchedManager(() => []);
+  const page = signalling(manager);
+  const noise = setInterval(() => page.signal(), 20);
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 1000, everyMs: 1000 })],
+    handlers: [done],
+  });
+  clearInterval(noise);
+  assert.equal(result.steps[0].result.timedOut, true);
+  // The entry check, then at most one look every 250 ms for a second.
+  assert.ok(
+    manager.readings >= 4 && manager.readings <= 7,
+    `${manager.readings} readings`,
+  );
+  assert.equal(page.stopped, 1);
+});
+
+test("a change in the last stretch of a wait is still looked at", async () => {
+  let there = false;
+  const manager = watchedManager((name) =>
+    name === "done" && there ? [item("e1")] : [],
+  );
+  const page = signalling(manager);
+  // Looks at 0 and 500 ms; the page changes at 550, with 50 ms left.
+  setTimeout(() => {
+    there = true;
+    page.signal();
+  }, 550);
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 900, everyMs: 500 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  assert.equal(result.steps[0].result.goal.name, "done");
+});
+
+test("without a change signal the watch says so and reads on its interval", async () => {
+  // A browser that gives none, and one whose signal cannot be installed.
+  for (const watchChanges of [
+    async () => null,
+    async () => {
+      throw new Error("Page.createIsolatedWorld failed");
+    },
+  ]) {
+    const manager = watchedManager((name, reading) =>
+      name === "done" && reading >= 3 ? [item("e1")] : [],
+    );
+    manager.watchChanges = watchChanges;
+    const result = await run(manager, {
+      steps: [watch({ timeoutMs: 3000, everyMs: 250 })],
+      handlers: [done],
+    });
+    assert.equal(result.ok, true, JSON.stringify(result.steps));
+    assert.equal(result.steps[0].result.wakeups, false);
+  }
+});
+
+test("a change signal that comes after the wait is over is taken out again", async () => {
+  const manager = watchedManager(() => []);
+  let stopped = 0;
+  let install;
+  manager.watchChanges = () =>
+    new Promise((resolve) => {
+      install = () =>
+        resolve({
+          stop: async () => {
+            stopped += 1;
+          },
+        });
+    });
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 300, everyMs: 250 })],
+    handlers: [done],
+  });
+  assert.equal(result.steps[0].result.timedOut, true);
+  install();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(stopped, 1);
+});
+
+test("a change signal that is slow to install does not hold up the first look", async () => {
+  const manager = watchedManager((name) =>
+    name === "done" ? [item("e1")] : [],
+  );
+  // Never installed: the goal is there all along.
+  manager.watchChanges = () => new Promise(() => {});
+  const startedAt = Date.now();
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 2000, everyMs: 1000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  assert.ok(Date.now() - startedAt < 500, `took ${Date.now() - startedAt}ms`);
+});
+
+test("a change signal that cannot be taken out does not hold the result", async () => {
+  const manager = watchedManager((name, reading) =>
+    name === "done" && reading >= 2 ? [item("e1")] : [],
+  );
+  let options;
+  manager.watchChanges = async (sessionId, onChange, given) => {
+    options = given;
+    return { stop: () => new Promise(() => {}) };
+  };
+  const startedAt = Date.now();
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 3000, everyMs: 250 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  // The look, then a second for the removal and no longer.
+  assert.ok(Date.now() - startedAt < 2500, `took ${Date.now() - startedAt}ms`);
+  // The signal is told how long it may live in the page: the wait's time
+  // and a little more.
+  assert.ok(options.lifeMs > 3000 && options.lifeMs <= 8000, options.lifeMs);
+});
+
+test("a look the page asked for does not put off the interval's", async () => {
+  // The goal appears at 900 ms in a way that causes no signal, such as in
+  // a shadow root. Without the signal it is seen at 1000 ms, and with a
+  // signal at 700 ms for something else it still is.
+  const startedAt = Date.now();
+  const manager = watchedManager((name) =>
+    name === "done" && Date.now() - startedAt >= 900 ? [item("e1")] : [],
+  );
+  const page = signalling(manager);
+  setTimeout(() => page.signal(), 700);
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 1500, everyMs: 1000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  assert.ok(
+    result.steps[0].result.waitedMs < 1300,
+    result.steps[0].result.waitedMs,
+  );
+});
+
+test("every way a wait without a signal ends says it had none", async () => {
+  // The tab goes to another site during the wait.
+  const manager = watchedManager((name, reading) => {
+    if (reading >= 2) {
+      manager.origin = "https://elsewhere.example";
+    }
+    return [];
+  });
+  manager.watchChanges = async () => null;
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 3000, everyMs: 250 })],
+    handlers: [done],
+  });
+  const step = result.steps[0];
+  assert.equal(step.result.leftOrigin, true, JSON.stringify(step));
+  assert.equal(step.result.wakeups, false);
+});
+
+test("the least gap between two looks does not put off the interval's either", async () => {
+  // Two signals close together just before the interval's look at 1000 ms:
+  // the second would be looked at 250 ms after the first, at about 1190.
+  // The goal, which causes no signal, is still seen at about 1000.
+  const startedAt = Date.now();
+  const manager = watchedManager((name) =>
+    name === "done" && Date.now() - startedAt >= 960 ? [item("e1")] : [],
+  );
+  const page = signalling(manager);
+  setTimeout(() => page.signal(), 940);
+  setTimeout(() => page.signal(), 950);
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 1600, everyMs: 1000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  const { waitedMs } = result.steps[0].result;
+  assert.ok(waitedMs < 1120, `${waitedMs}ms`);
+});
+
+test("an installation still under way when the step ends is told to stop", async () => {
+  const manager = watchedManager((name, reading) =>
+    name === "done" && reading >= 2 ? [item("e1")] : [],
+  );
+  let given;
+  manager.watchChanges = (sessionId, onChange, options) => {
+    given = options;
+    return new Promise(() => {});
+  };
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 2000, everyMs: 250 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result.steps));
+  assert.equal(given.signal.aborted, true);
+});

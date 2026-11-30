@@ -10,6 +10,93 @@ export function buildInputRecorderExpression(early) {
   return `(${INPUT_RECORDER_FUNCTION})(${early})`;
 }
 
+// The page-side half of the change signal run_steps' watch step listens
+// for. It runs in a world of its own, where the page's script can neither
+// see it nor call the binding. One observer per document, in the top frame
+// only, tells the server that something changed and nothing about what: the
+// binding takes an empty string. Changes are coalesced, at most one signal
+// every 100 ms, so a page that never rests does not flood the connection.
+// stop() ends it in the document it runs in. One that is never stopped,
+// say in a document that sat in the back/forward cache when its watch
+// ended, ends by itself at endsAt, a time by this world's clock, and a
+// document that starts after it does not begin.
+function changeSignal(binding, endsAt) {
+  // Where it does not run, the binding's function is not kept either.
+  if (window !== window.top) {
+    delete globalThis[binding];
+    return "frame";
+  }
+  if (Date.now() > endsAt) {
+    delete globalThis[binding];
+    return "ended";
+  }
+  const key = "__state" + binding;
+  if (globalThis[key]) {
+    return "already";
+  }
+  const state = (globalThis[key] = { timer: null });
+  const send = () => {
+    state.timer = null;
+    if (Date.now() > endsAt) {
+      state.stop();
+      return;
+    }
+    try {
+      globalThis[binding]("");
+    } catch {
+      // The binding is gone: the watch ended.
+    }
+  };
+  const mark = () => {
+    if (state.timer === null) {
+      state.timer = setTimeout(send, 100);
+    }
+  };
+  state.observer = new MutationObserver(mark);
+  state.observer.observe(document, {
+    subtree: true,
+    childList: true,
+    attributes: true,
+    characterData: true,
+  });
+  // A document that comes back from the back/forward cache. The page's
+  // script can dispatch an event of this name; only the browser's counts.
+  state.onShow = (event) => {
+    if (event.isTrusted && event.persisted) {
+      mark();
+    }
+  };
+  addEventListener("pageshow", state.onShow);
+  state.stop = () => {
+    state.observer.disconnect();
+    removeEventListener("pageshow", state.onShow);
+    clearTimeout(state.timer);
+    clearTimeout(state.end);
+    delete globalThis[key];
+    // The binding's function too, so that nothing of the watch stays in
+    // this world.
+    delete globalThis[binding];
+  };
+  // A document where nothing changes any more ends at its time too.
+  state.end = setTimeout(state.stop, Math.max(0, endsAt - Date.now()));
+  return "installed";
+}
+
+export const CHANGE_SIGNAL_FUNCTION = changeSignal.toString();
+
+// The names of the bindings the change signal calls start with this.
+export const CHANGE_BINDING_PREFIX = "__mcpBrowserDevToolsChange_";
+
+export function buildChangeSignalExpression(binding, endsAt) {
+  return `(${CHANGE_SIGNAL_FUNCTION})(${JSON.stringify(binding)}, ${Number(endsAt)})`;
+}
+
+// Ends the change signal in the document this runs in, and removes the
+// binding's function there whether or not the signal had started.
+export function buildChangeSignalStopExpression(binding) {
+  return `globalThis[${JSON.stringify("__state" + binding)}]?.stop(); delete globalThis[${JSON.stringify(binding)}]`;
+}
+
 // Builds an expression that runs pageScript in the page with this payload.
 // With serialize, the expression evaluates to the result as a JSON string,
 // or, for an action that returns a promise, to a promise of one.

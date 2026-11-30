@@ -50,8 +50,17 @@ export const DEFAULT_WATCH_TIMEOUT_MS = 30_000;
 
 export const MAX_WATCH_TIMEOUT_MS = 600_000;
 
-// How often a watch step looks at the page.
+// How often a watch step looks at the page when nothing tells it to.
 export const DEFAULT_WATCH_EVERY_MS = 1000;
+
+// The least time between two looks, however often the page says it changed.
+export const WATCH_MIN_GAP_MS = 250;
+
+// How long the end of a watch step waits for the page's change signal to be
+// taken out, and how long past the step's own time the signal may live in
+// the page when it could not be.
+const WATCH_SIGNAL_STOP_MS = 1000;
+const WATCH_SIGNAL_SLACK_MS = 5000;
 
 // Most readings one handler check takes while handlers keep acting.
 export const MAX_HANDLER_ROUNDS = 3;
@@ -918,12 +927,25 @@ export class StepRunner {
     const startedAt = Date.now();
     const waited = () => ({ waitedMs: Date.now() - startedAt });
     const handlers = context.handlers;
+    // Whether the page tells the wait of changes: null until that is known.
+    // A result says so when it does not, since the wait then only looked
+    // on its interval.
+    let signalled = null;
+    // Set when the wait has waited out an interval with the signal still
+    // not in place: it looked on its interval alone then, too.
+    let waitedBlind = false;
+    const ended = () => ({
+      ...waited(),
+      ...(signalled === false || (signalled === null && waitedBlind)
+        ? { wakeups: false }
+        : {}),
+    });
     const reached = (goal) => {
       context.watchDone = true;
       context.latched = null;
       // Its job is done: it does not stop the steps after the wait.
       handlers.turnOff(step.until);
-      return { ok: true, result: { goal, ...waited() } };
+      return { ok: true, result: { goal, ...ended() } };
     };
     if (context.latched) {
       return reached(context.latched);
@@ -940,12 +962,12 @@ export class StepRunner {
     const timedOut = () => ({
       ok: false,
       error: `${step.until.join(", ")} did not return within ${step.timeoutMs}ms`,
-      result: { timedOut: true, ...waited() },
+      result: { timedOut: true, ...ended() },
     });
     const cancelled = () => ({
       ok: false,
       error: stoppedError(context.signal).message,
-      result: waited(),
+      result: ended(),
     });
     // Nothing the wait asks of the browser may hold it past its time or
     // past a cancel: the answer is raced against both, and what answers
@@ -994,6 +1016,74 @@ export class StepRunner {
       // A page without an origin of its own, such as about:blank.
       handlers.pinOrigin(null);
     }
+
+    // The page says when it may have changed, where the browser can tell
+    // (see the adapter's watchChanges), and the step then looks without
+    // waiting out its interval. The interval stays as the fallback: some
+    // changes cause no signal, and some browsers give none.
+    let changed = false;
+    let wake = null;
+    const onChange = () => {
+      changed = true;
+      wake?.();
+    };
+    // Installed while the wait already looks: the first look is not held
+    // up by it. A browser without the signal answers null, and one that
+    // cannot install it throws.
+    let over = false;
+    let changeWatch = null;
+    // Aborted when the step ends: an installation still under way then
+    // stops and removes what it had installed.
+    const installation = new AbortController();
+    void Promise.resolve()
+      .then(() =>
+        this.browserAdapter.watchChanges?.(context.sessionId, onChange, {
+          lifeMs: deadline - Date.now() + WATCH_SIGNAL_SLACK_MS,
+          signal: installation.signal,
+        }),
+      )
+      .catch(() => null)
+      .then((installed) => {
+        const watch = typeof installed?.stop === "function" ? installed : null;
+        if (over) {
+          // It comes too late to be of use and is taken out again.
+          void watch?.stop().catch(() => {});
+          return;
+        }
+        changeWatch = watch;
+        signalled = Boolean(watch);
+        // What changed before it was in place was not signalled.
+        if (watch) {
+          onChange();
+        }
+      });
+    // Waits until the page says it changed, or ms pass. Returns whether it
+    // was the page.
+    const waitForChange = (ms) =>
+      new Promise((resolve) => {
+        if (changed) {
+          resolve(true);
+          return;
+        }
+        const signal = context.signal;
+        const done = (byPage) => {
+          clearTimeout(timer);
+          wake = null;
+          signal?.removeEventListener("abort", onAbort);
+          resolve(byPage);
+        };
+        const onAbort = () => done(false);
+        const timer = setTimeout(() => done(false), Math.max(0, ms));
+        wake = () => done(true);
+        if (signal?.aborted) {
+          done(false);
+        } else {
+          signal?.addEventListener("abort", onAbort, { once: true });
+        }
+      });
+    // Whether the look just made was the interval's: the first one is.
+    let tick = true;
+    let nextTickAt = 0;
     try {
       while (true) {
         if (context.signal?.aborted) {
@@ -1007,12 +1097,18 @@ export class StepRunner {
           return {
             ok: false,
             error: `no goal can fire any more: ${step.until.join(", ")} turned off by a fault`,
-            result: { noGoal: true, ...waited() },
+            result: { noGoal: true, ...ended() },
           };
         }
 
         // A reading has its own time limit and fails when it passes it;
         // here it also has what is left of the wait's.
+        // What changes from here on is for the next look.
+        changed = false;
+        const lookedAt = Date.now();
+        // A look that starts when the interval's is due is the interval's,
+        // whatever set it off, and moves the beat on.
+        tick ||= lookedAt >= nextTickAt;
         const outcome = await bounded(
           handlers.check().then(
             () => null,
@@ -1039,25 +1135,63 @@ export class StepRunner {
           return {
             ok: false,
             error: `${outcome.message} during the wait; nothing was read or done there`,
-            result: { leftOrigin: true, ...waited() },
+            result: { leftOrigin: true, ...ended() },
           };
         }
         if (outcome) {
           throw outcome;
         }
 
-        // When less than an interval is left, the wait ends with it and no
-        // further reading starts. Decided here, not by the clock after the
-        // sleep: a timer can fire a millisecond early.
-        const remainingMs = deadline - Date.now();
-        if (remainingMs <= step.everyMs) {
-          await sleep(Math.max(0, remainingMs), context.signal);
-          return context.signal?.aborted ? cancelled() : timedOut();
+        // Wait for the page to say it changed, or for the interval. The
+        // interval keeps its own beat: a look the page asked for does not
+        // put the next one off, so nothing is seen later than without the
+        // signal. When the time left ends before the next beat and the page
+        // says nothing, the wait ends with it and no further look starts.
+        // That is decided by which of the two happened, not by the clock
+        // afterwards: a timer can fire a millisecond early.
+        if (tick) {
+          nextTickAt = Date.now() + step.everyMs;
         }
-        await sleep(step.everyMs, context.signal);
+        const untilTick = nextTickAt - Date.now();
+        const remainingMs = deadline - Date.now();
+        const last = remainingMs <= untilTick;
+        const byPage = await waitForChange(last ? remainingMs : untilTick);
+        if (context.signal?.aborted) {
+          return cancelled();
+        }
+        waitedBlind ||= !byPage && signalled === null;
+        if (last && !byPage) {
+          return timedOut();
+        }
+        tick = !byPage;
+        if (byPage) {
+          // On the page's word it is looked at only so often, however fast
+          // the page changes. The interval's look is not put off by that:
+          // when its time comes first, the next look is the interval's.
+          const untilGap = lookedAt + WATCH_MIN_GAP_MS - Date.now();
+          const untilNextTick = nextTickAt - Date.now();
+          tick = untilNextTick <= Math.max(0, untilGap);
+          const pause = Math.min(
+            tick ? untilNextTick : untilGap,
+            deadline - Date.now(),
+          );
+          if (pause > 0) {
+            await sleep(pause, context.signal);
+          }
+        }
       }
     } finally {
       handlers.pinOrigin(null);
+      over = true;
+      installation.abort();
+      if (changeWatch) {
+        // Taken out, but not waited for past a cancel, nor for long: a page
+        // that does not answer must not hold the step's result.
+        await bounded(
+          changeWatch.stop().catch(() => {}),
+          WATCH_SIGNAL_STOP_MS,
+        );
+      }
       // What was waited for leaves the page reacting, as an action does.
       if (context.settles && !context.signal?.aborted) {
         await this.watchPage(context).catch(() => {});
