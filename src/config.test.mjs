@@ -86,6 +86,156 @@ test("assertPageUrlAllowed refuses file URLs unless they are allowed", () => {
   }
 });
 
+test("assertPageUrlAllowed treats a Windows drive path as a local file", () => {
+  for (const url of ["C:\\Users\\me\\page.html", "c:/Users/me/page.html"]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+      url,
+    );
+    assert.doesNotThrow(() =>
+      assertPageUrlAllowed(
+        url,
+        loadConfig({ MCP_BROWSER_ALLOW_FILE_URLS: "1" }),
+      ),
+    );
+  }
+});
+
+test("assertPageUrlAllowed never opens a javascript: URL", () => {
+  for (const url of [
+    "javascript:void(document.title='ran')",
+    "JavaScript:alert(1)",
+    " javascript:alert(1)",
+    "java\tscript:alert(1)",
+    "view-source:javascript:alert(1)",
+  ]) {
+    for (const env of [{}, { MCP_BROWSER_ALLOW_FILE_URLS: "1" }]) {
+      assert.throws(
+        () => assertPageUrlAllowed(url, loadConfig(env)),
+        /javascript: URLs are not opened/,
+        url,
+      );
+    }
+  }
+});
+
+test("assertPageUrlAllowed refuses what it cannot read as an absolute URL", () => {
+  // The browser reads more than a URL parser does: these become file URLs
+  // there.
+  for (const url of [
+    "C|/Users/me/page.html",
+    "\\\\host\\share\\page.html",
+    "\\\\?\\C:\\page.html",
+    "//localhost/c$/page.html",
+    "/etc/passwd",
+    "example.com",
+    "view-source:\\\\localhost\\c$\\page.html",
+  ]) {
+    for (const env of [{}, { MCP_BROWSER_ALLOW_FILE_URLS: "1" }]) {
+      assert.throws(
+        () => assertPageUrlAllowed(url, loadConfig(env)),
+        /must be an absolute URL/,
+        url,
+      );
+    }
+  }
+  // A tab that has no URL yet can still be attached to.
+  assert.doesNotThrow(() => assertPageUrlAllowed("", loadConfig({})));
+  assert.doesNotThrow(() => assertPageUrlAllowed(undefined, loadConfig({})));
+});
+
+test("assertPageUrlAllowed looks inside every wrapper and gives up past four", () => {
+  const wrap = (times, url) => "view-source:".repeat(times) + url;
+  assert.throws(
+    () => assertPageUrlAllowed(wrap(4, "file:///etc/passwd"), loadConfig({})),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  assert.throws(
+    () => assertPageUrlAllowed(wrap(4, "javascript:alert(1)"), loadConfig({})),
+    /javascript: URLs are not opened/,
+  );
+  assert.throws(
+    () =>
+      assertPageUrlAllowed(
+        "about:Reader?url=javascript:alert(1)",
+        loadConfig({}),
+      ),
+    /javascript: URLs are not opened/,
+  );
+  assert.throws(
+    () =>
+      assertPageUrlAllowed(
+        "read:javascript:alert(1)?url=https://example.com",
+        loadConfig({}),
+      ),
+    /javascript: URLs are not opened/,
+  );
+  // A reader URL that names two pages: which one is shown is the browser's
+  // choice, so neither is opened.
+  for (const url of [
+    "about:reader?url=https%3A%2F%2Fexample.com&url=file%3A%2F%2F%2Fetc%2Fpasswd",
+    "read://https_example.com/?url=https%3A%2F%2Fexample.com&url=file%3A%2F%2F%2Fetc%2Fpasswd",
+  ]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /names more than one page/,
+      url,
+    );
+  }
+  // Edge's reader with no page named.
+  assert.throws(
+    () => assertPageUrlAllowed("read://https_example.com/", loadConfig({})),
+    /must be an absolute URL/,
+  );
+  for (const inner of ["file:///etc/passwd", "https://example.com"]) {
+    assert.throws(
+      () => assertPageUrlAllowed(wrap(5, inner), loadConfig({})),
+      /wraps another URL more than 4 times/,
+      inner,
+    );
+  }
+  for (const url of [
+    "blob:file:///tmp/1b2c",
+    "filesystem:file:///temporary/page.html",
+    "about:reader?url=file%3A%2F%2F%2Fetc%2Fpasswd",
+    "about:reader?url=view-source:file:///etc/passwd",
+    "about:READER?url=file:///etc/passwd",
+    // Firefox corrects these to file: on its command line.
+    "ile:///etc/passwd",
+    "le:///etc/passwd",
+    "view-source:ile:///etc/passwd",
+    // Edge's reader.
+    "read:file:///etc/passwd",
+    // A url parameter of the page itself does not stand in for the page.
+    "read:file:///etc/passwd?url=https://example.com",
+    "view-source:read:file:///etc/passwd?url=https://example.com",
+    "read://file_/?url=file%3A%2F%2F%2Fetc%2Fpasswd",
+    "about:Reader?url=view-source:file:///etc/passwd",
+    "jar:jar:file:///tmp/a.jar!/b.jar!/page.html",
+  ]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+      url,
+    );
+  }
+  for (const url of [
+    "blob:https://example.com/0b1c2d3e",
+    "read://https_example.com/?url=https%3A%2F%2Fexample.com%2Farticle",
+    "read:https://example.com/share?url=/article",
+    // A blob from a page with no origin of its own wraps nothing.
+    "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "view-source:blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "about:reader?url=https%3A%2F%2Fexample.com%2Farticle",
+    "about:blank",
+    "about:reader",
+    wrap(4, "https://example.com"),
+  ]) {
+    assert.doesNotThrow(() => assertPageUrlAllowed(url, loadConfig({})), url);
+  }
+});
+
 test("isLoopbackHost accepts loopback hostnames only", () => {
   assert.equal(isLoopbackHost("127.0.0.1"), true);
   assert.equal(isLoopbackHost("localhost"), true);

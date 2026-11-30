@@ -6,7 +6,17 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
-## [Unreleased]
+## [0.6.0-beta.1] - 2026-12-01
+
+A beta, published under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.1`. What it adds may still
+change before 0.6.0.
+
+Audited before tagging, as 0.5.9 was. The audit found ways past the
+`file://` guard that earlier rounds had missed, listed under Fixed below;
+it was repeated on each new candidate until a round found nothing, and
+each fix to the launch check was tested against a real browser.
 
 ### Added
 
@@ -25,6 +35,44 @@ release history retroactively.
 
 ### Fixed
 
+- On Windows, `tasklist.exe` is run by its full path. A program named
+  without a directory is looked for in the working directory first there,
+  so a `tasklist.exe` in the folder the client started the server in would
+  have been run when a browser was launched. Found by the release audit.
+- A Windows drive path such as `C:\page.html` is refused as a launch URL
+  and treated as a local file elsewhere. It passed for a URL with the
+  scheme `c:`, and the browser opened the file, past the `file://` guard.
+  Found by the release audit.
+- A URL the server is asked to open must be an absolute URL it can read.
+  Strings it could not parse, such as `\\host\share\page.html`, were
+  passed on, and a browser on Windows may turn them into file URLs. The
+  check now also looks inside `blob:`, `filesystem:`, Firefox's
+  `about:reader?url=` and Edge's `read:`, and refuses more than four
+  wrappers where it used to stop looking. Found by the release audit.
+- A browser is launched only on an `http`, `https`, `data` or `file` URL,
+  on one of Chrome's or Edge's own pages or an extension's
+  (`chrome-extension://`), written with a plain host as in
+  `chrome://version`, or on an `about:` page such as `about:blank`. It
+  takes no wrapper such as `view-source:`, no control characters, and,
+  except in a web or file address, no letters outside ASCII. A browser's
+  command line reads more leniently than a navigation: Firefox corrects a
+  mistyped scheme, so `ile:///etc/passwd` opened that file, and Chrome
+  tries what it cannot read as a URL as a path under the working
+  directory, so `chrome:%00/../../notes.txt`, `chrome://08/../../notes.txt`
+  and `data:é/../../notes.txt` opened that file when folders of those names
+  were there. A web or file address with letters outside ASCII goes on the
+  command line in its ASCII form (`https://münchen.de/` as
+  `https://xn--mnchen-3ya.de/`), since Chrome also took some hosts for a
+  path as typed, such as one holding a zero-width joiner. Other pages are
+  opened with `navigate` once the browser runs.
+  Found by the release audit, the reviews of its fixes, and tests against
+  a real browser.
+- With `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, the flags the launch sets
+  itself are refused however they are written. `-remote-debugging-port=…`
+  with one dash got past the check for `--remote-debugging-port`. Found by
+  the release audit.
+- `javascript:` URLs are refused by `navigate` and `new_tab`. One ran its
+  script in the page even with `MCP_BROWSER_ENABLE_EVAL=0`.
 - The server exits when its client closes stdin. With a tab attached, the
   open browser connection used to keep the process running after the
   client had gone.

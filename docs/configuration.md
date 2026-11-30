@@ -81,7 +81,9 @@ To make every launch use the same profile, set `MCP_BROWSER_USER_DATA_DIR` in th
 
 If the agent launches Chrome or Edge without `userDataDir`, the broker checks whether the same browser family is already running. If it is, the broker automatically creates a temporary profile directory before launching so the new debug flags are not swallowed by the already-running profile.
 
-Typical temporary profile locations:
+That automatic profile is a new folder in the system temp directory, named `mcp-browser-dev-tools-<browser>-` and a random suffix, and the server does not delete it. `upload_file` can read the temp directory, so treat what the agent signs in to there accordingly.
+
+If you would rather name a profile yourself, typical locations are:
 
 - Windows broker: `%TEMP%\\mcp-browser-dev-tools-edge` or PowerShell `$env:TEMP\\mcp-browser-dev-tools-edge`
 - macOS broker: `$HOME/Library/Caches/mcp-browser-dev-tools-profile`
@@ -187,7 +189,7 @@ If you use WSL with a Windows Chrome or Edge browser, prefer `serve --bootstrap-
 - `MCP_BROWSER_WINDOWS_NODE` optionally overrides the Windows `node` executable used by `serve --bootstrap-wsl-relay`
 - `MCP_PROTOCOL_VERSION` overrides the advertised MCP protocol version
 
-Unsafe browser launch flags are disabled by default. If you enable `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, pass only full flag strings such as `--remote-allow-origins=http://localhost:9222`. It still does not let callers replace broker-managed launch flags like `--remote-debugging-port` or `--user-data-dir`.
+Unsafe browser launch flags are disabled by default. If you enable `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, pass only full flag strings such as `--remote-allow-origins=http://localhost:9222`. It still does not let callers replace broker-managed launch flags like `--remote-debugging-port` or `--user-data-dir`, with one dash or two. Everything else goes to the browser as written, and some browser flags name a program to run, so with this setting on an agent that can launch a browser can run programs as you.
 
 ## What gets logged
 

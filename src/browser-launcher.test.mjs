@@ -36,9 +36,130 @@ test("assertLaunchUrl accepts the URLs a browser opens at launch", () => {
     "chrome://version",
     "edge://settings",
     "chrome-extension://abcdefghijklmnop/page.html",
+    "about:preferences#privacy",
+    "about:debugging#/runtime/this-firefox",
+    "chrome://new-tab-page/",
+    "chrome-extension://abcdefghijklmnopabcdefghijklmnop/popup.html",
+    "chrome://settings/passwords?search=x#top",
+    // What a page's own query or content holds is the page's business.
+    "https://regex101.com/?regex=\\d%2B",
+    "https://example.org/?value=%00",
+    'data:text/html,<script>console.log("a\\nb")</script>',
+    "http://user:pass@127.0.0.1:3000",
+    "http://[::1]:3000",
+    "https://münchen.de/",
+    "https://example.com/straße?q=é#é",
+    "data:text/html,<p>caf%C3%A9 au lait</p>",
   ]) {
     assert.doesNotThrow(() => assertLaunchUrl(url), url);
   }
+});
+
+test("assertLaunchUrl refuses a Windows path, which the browser would open as a file", () => {
+  for (const url of [
+    "C:\\Users\\me\\page.html",
+    "c:/Users/me/page.html",
+    "D:page.html",
+    "javascript:alert(1)",
+    "--remote-debugging-address=0.0.0.0",
+    "/tmp/page.html",
+    "view-source:javascript:alert(1)",
+    "about:READER?url=javascript:alert(1)",
+    // Firefox corrects a mistyped scheme on its command line.
+    "ile:///etc/passwd",
+    "le:///etc/passwd",
+    "view-source:ile:///etc/passwd",
+    "ttp://example.com",
+    "mailto:someone@example.com",
+    // Chrome tries what it cannot read as a URL as a path under the
+    // working directory: with a folder named chrome:%00 there, this
+    // opened the file.
+    "chrome:%00/../../secret.txt",
+    "chrome-extension:%00/../../secret.txt",
+    "chrome:version",
+    "chrome://%00/../../secret.txt",
+    "edge:x/../../secret.txt",
+    "about:%00/../../secret.txt",
+    "about:blank/../../secret.txt",
+    "view-source:chrome:%00/../../secret.txt",
+    // Chrome reads a host that starts with a digit as an address, and one
+    // it cannot read makes the argument a path: these opened the file.
+    "chrome://08/../../../secret.txt",
+    "chrome://4294967296/../../../secret.txt",
+    "chrome://0x100000000/../../../secret.txt",
+    "chrome://1.2.3.4.5/../../../secret.txt",
+    "chrome-extension://08/../../../secret.txt",
+    "chrome://xn--a/../../../secret.txt",
+    "chrome://a--b/",
+    "chrome://a-/",
+    "moz-extension://0a1b2c3d/page.html",
+    "about:blank?x",
+    "https://example.com/\u007fdel",
+    // Chrome takes a data: URL with a letter outside ASCII for a path:
+    // these opened the file.
+    "data:é/../../../secret.txt",
+    "data:text/html;charset=utf-8,é",
+    "DATA:a\u00a0b",
+    "about:blank#é",
+    "chrome://version/é",
+    "https://example.com/\u0085c1",
+    "https://example.com/\ttab",
+    // The wrappers other than one view-source: are not pages to start on.
+    "filesystem:https://example.com/../../secret.txt",
+    "filesystem:data:,/../../secret.txt",
+    "blob:https://example.com/0b1c2d3e",
+    "blob:null/550e8400-e29b-41d4-a716-446655440000",
+    "jar:file:///tmp/a.jar!/page.html",
+    "about:reader?url=https%3A%2F%2Fexample.com",
+    "read://https_example.com/?url=https%3A%2F%2Fexample.com",
+    "view-source:view-source:https://example.com",
+    // Not even one view-source: with a letter outside ASCII behind it,
+    // Chrome took the whole argument for a path and opened the file.
+    "view-source:https://example.com",
+    "view-source:https://example.com/é/../../../secret.txt",
+    "view-source:chrome://version",
+    "view-source:C:\\Users\\me\\page.html",
+    "view-source:view-source:view-source:view-source:view-source:about:blank",
+  ]) {
+    assert.throws(() => assertLaunchUrl(url), /absolute URL/, url);
+  }
+});
+
+test("a launch URL with letters outside ASCII goes on the command line in ASCII", () => {
+  const last = (url) =>
+    buildBrowserLaunchArgs({ family: "chromium", url }).at(-1);
+  // As typed, Chrome took a host with a zero-width joiner for a path.
+  assert.equal(last("https://münchen.de/"), "https://xn--mnchen-3ya.de/");
+  assert.equal(
+    last("https://example.com/straße?q=é#é"),
+    "https://example.com/stra%C3%9Fe?q=%C3%A9#%C3%A9",
+  );
+  assert.equal(last("file:///tmp/é.html"), "file:///tmp/%C3%A9.html");
+  for (const url of [
+    "https://a\u200db.example/",
+    "https://\u{e0001}.example/",
+    "https://\u2488.example/",
+  ]) {
+    let argument = null;
+    try {
+      argument = last(url);
+    } catch {
+      // Refused is as good as rewritten.
+    }
+    assert.ok(
+      argument === null || /^[\x21-\x7e]+$/.test(argument),
+      `${JSON.stringify(url)} went on as ${JSON.stringify(argument)}`,
+    );
+  }
+  // An address already in ASCII goes as typed.
+  assert.equal(last("http://127.0.0.1:3000"), "http://127.0.0.1:3000");
+  assert.equal(
+    buildBrowserLaunchArgs({
+      family: "firefox",
+      url: "https://münchen.de/",
+    }).at(-1),
+    "https://xn--mnchen-3ya.de/",
+  );
 });
 
 test("getBrowserCandidates includes WSL Chrome paths for Chromium", () => {

@@ -13,3 +13,4 @@ npm-debug.log*
 *.tgz
 .DS_Store
 bench/.servers
+.pnpm-store/
