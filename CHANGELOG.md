@@ -6,6 +6,20 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
+## [Unreleased]
+
+### Fixed
+
+- `ensure_browser` with a `url` opens the page once when it has to launch a
+  browser. The URL was given to the launch and then opened again in a new
+  tab, so the page loaded twice, in two tabs. The browser now starts on a
+  blank page and the page opens in a tab of its own; a URL the server may
+  not open is refused before a browser is launched for it, and if the
+  launched browser does not take the page, the error says to call
+  `ensure_browser` again. With `createTab: false`, `skipDoctor`, `waitMs`,
+  or a `port` or `address` of its own, the launch still gets the URL, as
+  before.
+
 ## [0.6.0-beta.1] - 2026-12-01
 
 A beta, published under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
