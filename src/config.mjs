@@ -16,46 +16,77 @@ export function isLoopbackHost(value) {
 
 // A file:// page shows any local file the browser can read, which would get
 // around upload_file's folder limit, so pages are not opened from file://
-// unless MCP_BROWSER_ALLOW_FILE_URLS=1, including inside view-source: and
-// Firefox's jar: (files in a local archive). Like
-// Playwright MCP's default, this keeps an agent from wandering off; it is
-// not a sandbox.
-const WRAPPING_PROTOCOLS = new Set(["view-source:", "jar:"]);
+// unless MCP_BROWSER_ALLOW_FILE_URLS=1, including inside the schemes that
+// wrap another URL: view-source:, Firefox's jar: (files in a local archive),
+// blob: and filesystem:, and Firefox's about:reader?url=. Like Playwright
+// MCP's default, this keeps an agent from wandering off; it is not a
+// sandbox.
+const WRAPPING_PROTOCOLS = new Set([
+  "view-source:",
+  "jar:",
+  "blob:",
+  "filesystem:",
+]);
 
-export function assertPageUrlAllowed(url, config) {
-  if (typeof url !== "string") {
-    return;
-  }
+const MAX_URL_WRAPPERS = 4;
+
+// The URL inside its wrappers, parsed. Throws for a string that is not an
+// absolute URL at any layer, and for more layers than are ever needed: what
+// cannot be read is not passed on to the browser, which reads more than
+// this does (a path such as \\host\share\page.html becomes a file URL
+// there).
+export function innermostPageUrl(url) {
   let current = url;
-  for (let depth = 0; depth < 4; depth += 1) {
+  for (let depth = 0; depth <= MAX_URL_WRAPPERS; depth += 1) {
     let parsed;
     try {
       parsed = new URL(current);
     } catch {
-      return;
+      throw new Error(
+        "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank",
+      );
     }
     if (WRAPPING_PROTOCOLS.has(parsed.protocol)) {
       current = parsed.href.slice(parsed.protocol.length);
-      continue;
-    }
-    // Navigating to one runs its script in the page, with evaluate_js
-    // turned off too.
-    if (parsed.protocol === "javascript:") {
-      throw new Error(
-        "javascript: URLs are not opened; evaluate_js runs script in the page",
-      );
-    }
-    // A one-letter scheme is a Windows drive, as in C:\\page.html: a local
-    // file by another spelling.
-    if (
-      !config?.allowFileUrls &&
-      (parsed.protocol === "file:" || /^[a-z]:$/.test(parsed.protocol))
+    } else if (
+      parsed.protocol === "about:" &&
+      parsed.pathname === "reader" &&
+      parsed.searchParams.has("url")
     ) {
-      throw new Error(
-        "file:// URLs are not opened unless MCP_BROWSER_ALLOW_FILE_URLS=1",
-      );
+      current = parsed.searchParams.get("url");
+    } else {
+      return parsed;
     }
+  }
+  throw new Error(
+    `url wraps another URL more than ${MAX_URL_WRAPPERS} times; open the page itself`,
+  );
+}
+
+// A one-letter scheme is a Windows drive, as in C:\page.html: a local file
+// by another spelling.
+export function isLocalFileProtocol(protocol) {
+  return protocol === "file:" || /^[a-z]:$/.test(protocol);
+}
+
+// Checks a URL the server is asked to open, or the URL of a tab it is asked
+// to attach to. A tab with no URL yet is let through.
+export function assertPageUrlAllowed(url, config) {
+  if (typeof url !== "string" || url === "") {
     return;
+  }
+  const { protocol } = innermostPageUrl(url);
+  // Navigating to one runs its script in the page, with evaluate_js turned
+  // off too.
+  if (protocol === "javascript:") {
+    throw new Error(
+      "javascript: URLs are not opened; evaluate_js runs script in the page",
+    );
+  }
+  if (!config?.allowFileUrls && isLocalFileProtocol(protocol)) {
+    throw new Error(
+      "file:// URLs are not opened unless MCP_BROWSER_ALLOW_FILE_URLS=1",
+    );
   }
 }
 

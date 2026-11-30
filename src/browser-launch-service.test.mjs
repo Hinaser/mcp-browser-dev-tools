@@ -265,6 +265,38 @@ test("launchBrowser rejects unsafeArgs that conflict with broker-managed flags",
   );
 });
 
+test("launchBrowser knows a managed flag by its name, however it is written", async () => {
+  // The browsers take these with one dash or two, and in any case.
+  for (const flag of [
+    "-remote-debugging-port=9333",
+    "-remote-debugging-address=0.0.0.0",
+    "---user-data-dir=/tmp/other",
+    "--User-Data-Dir=/tmp/other",
+    "-profile",
+    "--profile=/tmp/other",
+    "-P",
+    "--ProfileManager",
+    "--new-instance",
+    "-remote-debugging-pipe",
+  ]) {
+    await assert.rejects(
+      launchBrowser(
+        {
+          config: loadConfig({ MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS: "1" }),
+          browserFamily: "chromium",
+          unsafeArgs: [flag],
+        },
+        {
+          execFileFn: async () => ({ stdout: "" }),
+          findBrowserExecutableFn: async () => "/usr/bin/chromium",
+        },
+      ),
+      /conflicts with broker-managed launch options/,
+      flag,
+    );
+  }
+});
+
 test("launchBrowser auto-creates a temporary Chromium profile when the browser is already running", async () => {
   let spawnOptions = null;
 
@@ -598,6 +630,24 @@ test("on Windows the process list is taken with tasklist by its full path", asyn
   });
   assert.deepEqual(ran, ["D:\\Win\\System32\\tasklist.exe"]);
   assert.equal(windowsTasklistPath({}), "C:\\Windows\\System32\\tasklist.exe");
+  // Only a folder on a local drive is used: anything else would point back
+  // into the working directory or at another machine.
+  for (const root of [".", "Windows", "C:", "   ", "\\\\attacker\\share"]) {
+    assert.equal(
+      windowsTasklistPath({ SystemRoot: root }),
+      "C:\\Windows\\System32\\tasklist.exe",
+      root,
+    );
+  }
+  assert.equal(
+    windowsTasklistPath({ SystemRoot: ".", windir: "E:\\Win" }),
+    "E:\\Win\\System32\\tasklist.exe",
+  );
+  // A copy of the environment keeps whatever case the names had.
+  assert.equal(
+    windowsTasklistPath({ SYSTEMROOT: "D:\\Windows" }),
+    "D:\\Windows\\System32\\tasklist.exe",
+  );
 
   // Under WSL the lookup is Linux's, through PATH alone.
   ran.length = 0;

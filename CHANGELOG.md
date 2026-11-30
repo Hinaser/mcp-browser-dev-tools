@@ -34,10 +34,20 @@ change before 0.6.0.
   without a directory is looked for in the working directory first there,
   so a `tasklist.exe` in the folder the client started the server in would
   have been run when a browser was launched. Found by the release audit.
-- A Windows drive path such as `C:\\page.html` is refused as a launch URL
+- A Windows drive path such as `C:\page.html` is refused as a launch URL
   and treated as a local file elsewhere. It passed for a URL with the
   scheme `c:`, and the browser opened the file, past the `file://` guard.
   Found by the release audit.
+- A URL the server is asked to open must be an absolute URL it can read.
+  Strings it could not parse, such as `\\host\share\page.html`, were
+  passed on, and a browser on Windows may turn them into file URLs. The
+  check now also looks inside `blob:`, `filesystem:` and Firefox's
+  `about:reader?url=`, and refuses more than four wrappers where it used to
+  stop looking. Found by the release audit.
+- With `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, the flags the launch sets
+  itself are refused however they are written. `-remote-debugging-port=…`
+  with one dash got past the check for `--remote-debugging-port`. Found by
+  the release audit.
 - `javascript:` URLs are refused by `navigate` and `new_tab`. One ran its
   script in the page even with `MCP_BROWSER_ENABLE_EVAL=0`.
 - The server exits when its client closes stdin. With a tab attached, the

@@ -49,6 +49,9 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
     "javascript:alert(1)",
     "--remote-debugging-address=0.0.0.0",
     "/tmp/page.html",
+    "view-source:javascript:alert(1)",
+    "view-source:C:\\Users\\me\\page.html",
+    "view-source:view-source:view-source:view-source:view-source:about:blank",
   ]) {
     assert.throws(() => assertLaunchUrl(url), /absolute URL/, url);
   }

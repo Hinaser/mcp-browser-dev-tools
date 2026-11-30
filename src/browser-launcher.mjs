@@ -3,6 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { constants } from "node:fs";
 
+import { innermostPageUrl } from "./config.mjs";
+
 function splitPathEntries(value) {
   return value ? value.split(path.delimiter).filter(Boolean) : [];
 }
@@ -173,20 +175,18 @@ export async function detectInstalledBrowsers(env = process.env) {
 // URL that starts with its scheme gets there, so its first character is a
 // letter and it can never carry a switch past the unsafeArgs gate or the
 // loopback check on the debugging address. A one-letter scheme is a Windows
-// drive, as in C:\\page.html, which the browser would open as a local file.
+// drive, as in C:\page.html, which the browser would open as a local file;
+// that and javascript: are refused inside view-source: and the like too.
 export function assertLaunchUrl(url) {
-  let protocol;
-  try {
-    protocol = new URL(url).protocol;
-  } catch {
-    protocol = null;
+  let protocol = null;
+  if (typeof url === "string" && /^[a-z][a-z0-9+.-]+:/i.test(url)) {
+    try {
+      ({ protocol } = innermostPageUrl(url));
+    } catch {
+      protocol = null;
+    }
   }
-  if (
-    typeof url !== "string" ||
-    !/^[a-z][a-z0-9+.-]+:/i.test(url) ||
-    !protocol ||
-    protocol === "javascript:"
-  ) {
+  if (!protocol || protocol === "javascript:" || /^[a-z]:$/.test(protocol)) {
     throw new Error(
       "url must be an absolute URL that starts with its scheme, such as https://example.com or about:blank",
     );

@@ -120,6 +120,72 @@ test("assertPageUrlAllowed never opens a javascript: URL", () => {
   }
 });
 
+test("assertPageUrlAllowed refuses what it cannot read as an absolute URL", () => {
+  // The browser reads more than a URL parser does: these become file URLs
+  // there.
+  for (const url of [
+    "C|/Users/me/page.html",
+    "\\\\host\\share\\page.html",
+    "\\\\?\\C:\\page.html",
+    "//localhost/c$/page.html",
+    "/etc/passwd",
+    "example.com",
+    "view-source:\\\\localhost\\c$\\page.html",
+  ]) {
+    for (const env of [{}, { MCP_BROWSER_ALLOW_FILE_URLS: "1" }]) {
+      assert.throws(
+        () => assertPageUrlAllowed(url, loadConfig(env)),
+        /must be an absolute URL/,
+        url,
+      );
+    }
+  }
+  // A tab that has no URL yet can still be attached to.
+  assert.doesNotThrow(() => assertPageUrlAllowed("", loadConfig({})));
+  assert.doesNotThrow(() => assertPageUrlAllowed(undefined, loadConfig({})));
+});
+
+test("assertPageUrlAllowed looks inside every wrapper and gives up past four", () => {
+  const wrap = (times, url) => "view-source:".repeat(times) + url;
+  assert.throws(
+    () => assertPageUrlAllowed(wrap(4, "file:///etc/passwd"), loadConfig({})),
+    /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+  );
+  assert.throws(
+    () => assertPageUrlAllowed(wrap(4, "javascript:alert(1)"), loadConfig({})),
+    /javascript: URLs are not opened/,
+  );
+  for (const inner of ["file:///etc/passwd", "https://example.com"]) {
+    assert.throws(
+      () => assertPageUrlAllowed(wrap(5, inner), loadConfig({})),
+      /wraps another URL more than 4 times/,
+      inner,
+    );
+  }
+  for (const url of [
+    "blob:file:///tmp/1b2c",
+    "filesystem:file:///temporary/page.html",
+    "about:reader?url=file%3A%2F%2F%2Fetc%2Fpasswd",
+    "about:reader?url=view-source:file:///etc/passwd",
+    "jar:jar:file:///tmp/a.jar!/b.jar!/page.html",
+  ]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /MCP_BROWSER_ALLOW_FILE_URLS=1/,
+      url,
+    );
+  }
+  for (const url of [
+    "blob:https://example.com/0b1c2d3e",
+    "about:reader?url=https%3A%2F%2Fexample.com%2Farticle",
+    "about:blank",
+    "about:reader",
+    wrap(4, "https://example.com"),
+  ]) {
+    assert.doesNotThrow(() => assertPageUrlAllowed(url, loadConfig({})), url);
+  }
+});
+
 test("isLoopbackHost accepts loopback hostnames only", () => {
   assert.equal(isLoopbackHost("127.0.0.1"), true);
   assert.equal(isLoopbackHost("localhost"), true);

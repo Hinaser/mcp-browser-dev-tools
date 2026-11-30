@@ -218,15 +218,18 @@ export async function findProfileProcesses(
     .map(([, commandLine]) => commandLine);
 }
 
-const MANAGED_UNSAFE_LAUNCH_ARG_PREFIXES = [
-  "--remote-debugging-address",
-  "--remote-debugging-port",
-  "--remote-debugging-pipe",
-  "--user-data-dir",
-  "--profile",
-  "-profile",
-  "-new-instance",
-];
+// The flags the launch sets itself, by name: the browsers take them with
+// one dash or two, and Firefox takes its own in any case.
+const MANAGED_UNSAFE_LAUNCH_ARGS = new Set([
+  "remote-debugging-address",
+  "remote-debugging-port",
+  "remote-debugging-pipe",
+  "user-data-dir",
+  "profile",
+  "p",
+  "profilemanager",
+  "new-instance",
+]);
 
 function normalizeIntegerValue(value, optionName, { minimum = 1 } = {}) {
   if (value === undefined || value === null || value === "") {
@@ -267,12 +270,8 @@ function normalizeUnsafeLaunchArgs(unsafeArgs) {
       );
     }
 
-    const lowered = normalized.toLowerCase();
-    if (
-      MANAGED_UNSAFE_LAUNCH_ARG_PREFIXES.some(
-        (prefix) => lowered === prefix || lowered.startsWith(`${prefix}=`),
-      )
-    ) {
+    const name = normalized.toLowerCase().replace(/^-+/, "").split("=")[0];
+    if (MANAGED_UNSAFE_LAUNCH_ARGS.has(name)) {
       throw new Error(
         `unsafeArgs[${index}] conflicts with broker-managed launch options`,
       );
@@ -363,11 +362,16 @@ function parseTasklistProcessList(stdout) {
 // folder the client started the server in. tasklist is therefore run by its
 // full path there. Under WSL the lookup is Linux's, through PATH alone.
 export function windowsTasklistPath(env = process.env) {
-  return path.win32.join(
-    env.SystemRoot || env.windir || "C:\\Windows",
-    "System32",
-    "tasklist.exe",
-  );
+  // A copy of the environment is case-sensitive, unlike process.env on
+  // Windows. A value that is not a folder on a local drive (relative, a
+  // bare drive, a network share) is not used: joined, it would point back
+  // into the working directory or at another machine.
+  const names = Object.keys(env);
+  const root = ["systemroot", "windir"]
+    .map((wanted) => names.find((name) => name.toLowerCase() === wanted))
+    .map((name) => (name ? path.win32.normalize(String(env[name]).trim()) : ""))
+    .find((value) => /^[a-z]:\\/i.test(value));
+  return path.win32.join(root ?? "C:\\Windows", "System32", "tasklist.exe");
 }
 
 export async function collectRunningProcesses(
