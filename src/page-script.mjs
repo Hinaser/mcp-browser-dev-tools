@@ -2445,10 +2445,222 @@ export function pageScript(payload) {
     return result;
   }
 
+  // run_steps handlers. A trigger's items are the elements its selector
+  // matches that are rendered and not hidden; pointer-events: none does not
+  // hide one, since an overlay's wrapper often has it.
+  const TRIGGER_ITEM_LIMIT = 500;
+  const TRIGGER_FIELD_CHARS = 2000;
+  const TRIGGER_KEY_CHARS = 200;
+
+  function isTriggerItem(element) {
+    return isShown(element) && element.getClientRects().length > 0;
+  }
+
+  // The first element a locator matches among an element's descendants.
+  function resolveInside(element, rawLocator) {
+    const parts = splitLocatorParts(String(rawLocator).trim());
+    let scopes = [element];
+    for (const [index, part] of parts.entries()) {
+      const matched = part
+        ? matchLocatorPart(part, scopes, index < parts.length - 1)
+        : { elements: [], error: "empty part" };
+      if (matched.error) {
+        return { element: null, error: matched.error };
+      }
+      scopes = matched.elements;
+      if (scopes.length === 0) {
+        break;
+      }
+    }
+    return { element: scopes[0] ?? null };
+  }
+
+  // Each field is the text, with whitespace collapsed, or an attribute, of
+  // the item or of the first element a selector finds inside it; null when
+  // that element or attribute is missing. A password's value and text stay
+  // in the page.
+  function readItemFields(element, fields) {
+    const values = {};
+    for (const [name, spec] of Object.entries(fields)) {
+      let target = element;
+      if (spec.selector) {
+        const inside = resolveInside(element, spec.selector);
+        if (inside.error) {
+          return { error: "field " + name + ": " + inside.error };
+        }
+        target = inside.element;
+      }
+      let value = null;
+      if (target && !isPassword(target)) {
+        value = spec.attr
+          ? target.getAttribute(spec.attr)
+          : normalizeText(getVisibleText(target));
+      }
+      values[name] = typeof value === "string" ? value : null;
+    }
+    return { values };
+  }
+
+  // What is sent back is cut; where and the key use the whole value.
+  function clipFields(values) {
+    return Object.fromEntries(
+      Object.entries(values).map(([name, value]) => [
+        name,
+        typeof value === "string" ? value.slice(0, TRIGGER_FIELD_CHARS) : null,
+      ]),
+    );
+  }
+
+  // A long key is replaced by a 53-bit hash of it and its length.
+  function triggerKey(parts) {
+    const raw = JSON.stringify(parts);
+    if (raw.length <= TRIGGER_KEY_CHARS) {
+      return raw;
+    }
+    let high = 0xdeadbeef;
+    let low = 0x41c6ce57;
+    for (let index = 0; index < raw.length; index += 1) {
+      const code = raw.charCodeAt(index);
+      high = Math.imul(high ^ code, 2654435761);
+      low = Math.imul(low ^ code, 1597334677);
+    }
+    high =
+      Math.imul(high ^ (high >>> 16), 2246822507) ^
+      Math.imul(low ^ (low >>> 13), 3266489909);
+    low =
+      Math.imul(low ^ (low >>> 16), 2246822507) ^
+      Math.imul(high ^ (high >>> 13), 3266489909);
+    const hash = 4294967296 * (2097151 & low) + (high >>> 0);
+    return "#" + hash.toString(36) + ":" + raw.length;
+  }
+
+  // Whether an item passes the trigger's where, and its key: the values of
+  // the key fields, or "presence" when any item counts as the same one. An
+  // item missing a key field is invalid.
+  function triggerItemState(element, trigger) {
+    const { values, error } = readItemFields(element, trigger.fields);
+    if (error) {
+      return { error };
+    }
+    const passes = Object.entries(trigger.where ?? {}).every(([name, test]) => {
+      const value = values[name];
+      return (
+        typeof value === "string" &&
+        (typeof test.equals !== "string" || value === test.equals) &&
+        (typeof test.includes !== "string" || value.includes(test.includes))
+      );
+    });
+    if (!passes) {
+      return { passes: false };
+    }
+    if (trigger.key === "presence") {
+      return { passes: true, fields: clipFields(values), key: "presence" };
+    }
+    const parts = trigger.key.map((name) => values[name]);
+    if (parts.some((part) => part === null)) {
+      return { passes: true, invalid: true };
+    }
+    return { passes: true, fields: clipFields(values), key: triggerKey(parts) };
+  }
+
+  // One reading: for each trigger, the items that pass its where, one per
+  // key (the first in document order), each with a ref the server acts
+  // through. truncated says that more elements matched than were read, so
+  // a key missing from the list is not known to be gone.
+  function readTriggers() {
+    pruneRefs(refRegistry());
+    const triggers = payload.triggers.map((trigger) => {
+      const { elements, ...resolved } = resolveLocatorAll(trigger.items);
+      if (resolved.error) {
+        return { name: trigger.name, error: resolved.error, items: [] };
+      }
+      const shown = elements.filter(isTriggerItem);
+      const items = [];
+      const keys = new Set();
+      let invalid = 0;
+      for (const element of shown.slice(0, TRIGGER_ITEM_LIMIT)) {
+        const state = triggerItemState(element, trigger);
+        if (state.error) {
+          return { name: trigger.name, error: state.error, items: [] };
+        }
+        if (!state.passes) {
+          continue;
+        }
+        if (state.invalid) {
+          invalid += 1;
+          continue;
+        }
+        if (!keys.has(state.key)) {
+          keys.add(state.key);
+          items.push({
+            ref: refFor(element),
+            key: state.key,
+            fields: state.fields,
+          });
+        }
+      }
+      return {
+        name: trigger.name,
+        invalid,
+        truncated: shown.length > TRIGGER_ITEM_LIMIT,
+        items,
+      };
+    });
+    return {
+      browserFamily: payload.browserFamily,
+      documentId: documentId(),
+      triggers,
+      nextRef: refRegistry().next,
+    };
+  }
+
+  // An item seen in an earlier reading, as it is now: gone, or its fields
+  // and key by the trigger given. With a condition, whether it holds for
+  // the item, or for the first element its selector finds inside the item.
+  function readTriggerItem() {
+    const { element } = resolveRef(payload.ref);
+    if (!element || !isTriggerItem(element)) {
+      return { browserFamily: payload.browserFamily, found: false };
+    }
+    const result = { browserFamily: payload.browserFamily, found: true };
+    if (payload.trigger) {
+      const state = triggerItemState(element, payload.trigger);
+      if (state.error) {
+        return { ...result, error: state.error };
+      }
+      result.passes = state.passes === true && !state.invalid;
+      result.key = state.key ?? null;
+      result.fields = state.fields ?? null;
+    }
+    if (payload.condition) {
+      const condition = payload.condition;
+      let target = element;
+      if (condition.selector) {
+        const inside = resolveInside(element, condition.selector);
+        if (inside.error) {
+          return { ...result, error: inside.error };
+        }
+        target = inside.element;
+      }
+      const visible = Boolean(target) && isTriggerItem(target);
+      const state = condition.state ?? "visible";
+      result.matched =
+        state === "hidden"
+          ? !visible
+          : (state === "present" ? Boolean(target) : visible) &&
+            checkElementText(target, [condition])[0];
+    }
+    return result;
+  }
+
   function runAction() {
     switch (payload.action) {
       case "read_text":
         return readText();
+      case "triggers":
+        return readTriggers();
+      case "trigger_item":
+        return readTriggerItem();
       case "snapshot":
         return snapshotPage();
       case "query":

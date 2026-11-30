@@ -1491,6 +1491,17 @@ export class CdpSession {
     return this.runSnapshotAction({ action: "query", ...options });
   }
 
+  // What run_steps handlers look for, in the top document.
+  async readTriggers(triggers) {
+    return this.runSnapshotAction({ action: "triggers", triggers });
+  }
+
+  // query: { trigger } for its fields and key now, { condition } for
+  // whether a condition holds for it.
+  async readTriggerItem(ref, query = {}) {
+    return this.runPageAction({ action: "trigger_item", ref, ...query });
+  }
+
   async inspectElement(selector, options = {}) {
     return this.runPageAction({
       action: "inspect",
@@ -2874,13 +2885,14 @@ export class CdpSessionManager {
     return this.getSession(sessionId).getPageState();
   }
 
-  async waitFor(sessionId, options = {}) {
+  async waitFor(sessionId, options = {}, hooks = {}) {
     return waitForPageCondition({
       getPageState: () => this.getPageState(sessionId),
       inspectElement: (selector, options) =>
         this.inspectElement(sessionId, selector, options),
       evaluate: (expression) => this.evaluate(sessionId, expression),
       options,
+      onPoll: hooks.onPoll,
     });
   }
 
@@ -3022,6 +3034,14 @@ export class CdpSessionManager {
 
   async queryElements(sessionId, options) {
     return this.getSession(sessionId).queryElements(options);
+  }
+
+  async readTriggers(sessionId, triggers) {
+    return this.getSession(sessionId).readTriggers(triggers);
+  }
+
+  async readTriggerItem(sessionId, ref, query) {
+    return this.getSession(sessionId).readTriggerItem(ref, query);
   }
 
   pendingRequests(sessionId) {

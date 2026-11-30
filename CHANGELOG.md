@@ -6,6 +6,18 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
+## [Unreleased]
+
+### Added
+
+- `run_steps` takes `handlers`: what to do when an element such as a cookie
+  banner or a session dialog appears in the middle of a batch. A handler's
+  steps act on that element and the batch goes on, leave it alone, or
+  `return` to stop the batch with what they read. Handlers are checked
+  before each step, each time an action finds its element missing or
+  covered, and between the polls of `wait_for` and of an `if` with
+  `timeoutMs`.
+
 ## [0.5.9] - 2026-11-29
 
 Audited before tagging, the first release to be: the README's check
