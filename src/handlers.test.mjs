@@ -35,6 +35,7 @@ const clickInside = (selector) => ({
 function scriptedPage(readings, overrides = {}) {
   const calls = { clicks: [], conditions: [], readings: 0 };
   let index = 0;
+  let currentDocument = "doc-1";
   const adapter = {
     matches: () => true,
     async readTriggers(sessionId, triggers) {
@@ -42,6 +43,7 @@ function scriptedPage(readings, overrides = {}) {
       const reading = readings[Math.min(index, readings.length - 1)];
       index += 1;
       const { documentId = "doc-1", ...items } = reading;
+      currentDocument = documentId;
       return {
         documentId,
         triggers: triggers.map(({ name }) => ({ name, invalid: 0, ...items })),
@@ -63,6 +65,13 @@ function scriptedPage(readings, overrides = {}) {
       };
     },
     ...overrides,
+  };
+  // An item is read in the document of the last reading, unless a test
+  // says otherwise.
+  const readTriggerItem = adapter.readTriggerItem;
+  adapter.readTriggerItem = async (...args) => {
+    const now = await readTriggerItem(...args);
+    return now.found ? { documentId: currentDocument, ...now } : now;
   };
   const tools = new Map([
     [
@@ -714,6 +723,7 @@ test("run_steps reports what its handlers did and stops on a return", async () =
   manager.readTriggers = async (sessionId, triggers) => {
     readings += 1;
     return {
+      documentId: "doc-1",
       triggers: triggers.map(({ name }) => ({
         name,
         invalid: 0,
@@ -725,6 +735,7 @@ test("run_steps reports what its handlers did and stops on a return", async () =
   };
   manager.readTriggerItem = async (sessionId, ref) => ({
     found: true,
+    documentId: "doc-1",
     passes: true,
     key: `["${ref}"]`,
     fields: {},
@@ -796,6 +807,7 @@ test("handlers are checked before a repeat's until and after the last step", asy
   });
   manager.readTriggerItem = async (sessionId, ref) => ({
     found: true,
+    documentId: "doc-1",
     passes: true,
     key: `["${ref}"]`,
     fields: {},
@@ -885,6 +897,7 @@ test("handlers are checked before a sleep", async () => {
   });
   manager.readTriggerItem = async (sessionId, ref) => ({
     found: true,
+    documentId: "doc-1",
     passes: true,
     key: `["${ref}"]`,
     fields: {},
@@ -958,6 +971,7 @@ test("a handler acting after the last step leaves nothing watching the page", as
   });
   manager.readTriggerItem = async (sessionId, ref) => ({
     found: true,
+    documentId: "doc-1",
     passes: true,
     key: `["${ref}"]`,
     fields: {},
@@ -982,4 +996,151 @@ test("a handler acting after the last step leaves nothing watching the page", as
     stopped,
     "every watch that was started was stopped",
   );
+});
+
+test("a handler with an empty steps list is refused", async () => {
+  const response = await callRunSteps(createServer(), {
+    sessionId: "session-1",
+    steps: [{ tool: "click", arguments: { selector: "#save" } }],
+    handlers: [{ name: "banner", items: "role=dialog", steps: [] }],
+  });
+  assert.match(response.error.message, /steps must have a step/);
+});
+
+test("an item read in another document is stale", async () => {
+  // The ref names something in the page that was loaded meanwhile.
+  const page = scriptedPage([{ items: [item("e1")] }], {
+    async readTriggerItem(sessionId, ref) {
+      return {
+        found: true,
+        documentId: "doc-2",
+        passes: true,
+        key: `["${ref}"]`,
+        fields: {},
+      };
+    },
+  });
+  const set = handlerSet(page, {
+    name: "banner",
+    items: "role=dialog",
+    steps: [clickInside("text=OK")],
+  });
+  assert.equal(await set.check(), false);
+  assert.deepEqual(page.calls.clicks, []);
+  assert.deepEqual(set.summary(), { stale: 1 });
+});
+
+test("a handler that fails where no step waits is reported with its name", async () => {
+  const manager = createFakeManager();
+  let done = false;
+  manager.readTriggers = async (sessionId, triggers) => ({
+    documentId: "doc-1",
+    triggers: triggers.map(({ name }) => ({
+      name,
+      invalid: 0,
+      items: done ? [item("e5")] : [],
+    })),
+  });
+  manager.readTriggerItem = async (sessionId, ref) => ({
+    found: true,
+    documentId: "doc-1",
+    passes: true,
+    key: `["${ref}"]`,
+    fields: {},
+  });
+  // The step's own click works; the handler's, on its item, finds nothing.
+  const click = manager.click;
+  manager.click = async (sessionId, target, ...rest) => {
+    if (String(target.selector ?? target).startsWith("ref=e5")) {
+      return { found: false };
+    }
+    done = true;
+    return click.call(manager, sessionId, target, ...rest);
+  };
+  const response = await callRunSteps(createServer(manager), {
+    sessionId: "session-1",
+    steps: [{ tool: "click", arguments: { selector: "#save" } }],
+    handlers: [
+      { name: "banner", items: "role=dialog", steps: [clickInside("text=OK")] },
+    ],
+  });
+  const result = response.result.structuredContent;
+  assert.equal(result.ok, true, "the steps did what was asked");
+  assert.equal(result.handlerFaults.length, 1);
+  assert.equal(result.handlerFaults[0].name, "banner");
+  assert.equal(result.handlerFaults[0].kind, "steps-failed");
+  assert.match(result.handlerFaults[0].error, /^handler banner: /);
+});
+
+test("after a failed step the handlers are not checked again", async () => {
+  const manager = createFakeManager();
+  let readings = 0;
+  manager.readTriggers = async (sessionId, triggers) => {
+    readings += 1;
+    return {
+      documentId: "doc-1",
+      triggers: triggers.map(({ name }) => ({ name, invalid: 0, items: [] })),
+    };
+  };
+  manager.click = async () => ({ found: false, error: "Invalid selector" });
+  const response = await callRunSteps(createServer(manager), {
+    sessionId: "session-1",
+    steps: [{ tool: "click", arguments: { selector: "#save" } }],
+    handlers: [{ name: "errors", items: "role=alert" }],
+  });
+  const result = response.result.structuredContent;
+  assert.equal(result.ok, false);
+  // Before the batch and before its one step; none after the failure.
+  assert.equal(readings, 2);
+});
+
+test("an if that looks once checks handlers after the page has settled", async () => {
+  const manager = createFakeManager();
+  const order = [];
+  manager.trackChanges = async (sessionId, phase) => {
+    if (phase === "status") {
+      order.push("settled");
+      return { document: "same", quietMs: 1000 };
+    }
+    return phase === "baseline"
+      ? { tracking: true, documentId: "doc-1" }
+      : {
+          newDocument: false,
+          added: { lines: [], more: 0 },
+          removed: { lines: [], more: 0 },
+          updated: { lines: [], more: 0 },
+          text: { items: [], more: 0 },
+        };
+  };
+  manager.getEvents = async () => [];
+  manager.readTriggers = async (sessionId, triggers) => {
+    order.push("handlers");
+    return {
+      documentId: "doc-1",
+      triggers: triggers.map(({ name }) => ({ name, invalid: 0, items: [] })),
+    };
+  };
+  manager.inspectElement = async (sessionId, selector) => {
+    order.push("condition");
+    return { sessionId, selector, found: true, node: { visible: true } };
+  };
+  const response = await callRunSteps(createServer(manager), {
+    sessionId: "session-1",
+    steps: [
+      { tool: "click", arguments: { selector: "#save" } },
+      {
+        tool: "if",
+        arguments: { condition: { selector: "#saved" }, then: [] },
+      },
+    ],
+    handlers: [{ name: "errors", items: "role=alert" }],
+  });
+  assert.equal(response.result.structuredContent.ok, true);
+  // The page settles, then the handlers are checked, then the look.
+  const look = order.indexOf("condition");
+  assert.deepEqual(order.slice(look - 2, look + 1), [
+    "settled",
+    "handlers",
+    "condition",
+  ]);
 });

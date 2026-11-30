@@ -314,6 +314,12 @@ export function prepareHandlers(handlers, { getTools, sessionId }) {
       key = [...key];
     }
 
+    if (handler.steps?.length === 0) {
+      throw new Error(
+        `${handlerPath}.steps must have a step; leave steps out for a handler that returns when it fires`,
+      );
+    }
+
     return {
       name: handler.name,
       items: handler.items,
@@ -341,6 +347,14 @@ export class HandlerStop extends Error {
     super(`stopped by handler ${name}`);
     this.handler = name;
     this.detail = detail;
+  }
+}
+
+// A handler step failed. The step that was waiting fails with this.
+export class HandlerFailure extends Error {
+  constructor(name, cause) {
+    super(`handler ${name}: ${cause.message}`, { cause });
+    this.handler = name;
   }
 }
 
@@ -380,8 +394,12 @@ export class HandlerSet {
   }
 
   // A handler step that failed where no batch step was waiting for it.
-  noteFailure(message) {
-    this.faults.push({ kind: "steps-failed", error: message });
+  noteFailure(error) {
+    this.faults.push({
+      ...(error.handler ? { name: error.handler } : {}),
+      kind: "steps-failed",
+      error: error.message,
+    });
   }
 
   // Whether any handler acted on the page. Throws HandlerStop when one
@@ -514,8 +532,17 @@ export class HandlerSet {
     return acted;
   }
 
-  readItem(item, query) {
-    return this.browserAdapter.readTriggerItem(this.sessionId, item.ref, query);
+  // The item as it is now. In another document than the one the reading
+  // was taken in, whatever its ref names there is not the item.
+  async readItem(item, query) {
+    const now = await this.browserAdapter.readTriggerItem(
+      this.sessionId,
+      item.ref,
+      query,
+    );
+    return now.found && (now.documentId ?? null) !== this.documentId
+      ? { found: false }
+      : now;
   }
 
   // Whether the item is still in the page, passes the handler's where, and
@@ -634,9 +661,7 @@ export class HandlerSet {
         // of a reaction, a closed dialog, and the key stays seen.
         return dispatched ? "handled" : "stale";
       }
-      throw new Error(`handler ${handler.name}: ${error.message}`, {
-        cause: error,
-      });
+      throw new HandlerFailure(handler.name, error);
     }
     if (returned) {
       throw new HandlerStop(handler.name, { fields: item.fields, returned });

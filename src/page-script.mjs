@@ -2622,7 +2622,11 @@ export function pageScript(payload) {
     if (!element || !isTriggerItem(element)) {
       return { browserFamily: payload.browserFamily, found: false };
     }
-    const result = { browserFamily: payload.browserFamily, found: true };
+    const result = {
+      browserFamily: payload.browserFamily,
+      found: true,
+      documentId: documentId(),
+    };
     if (payload.trigger) {
       const state = triggerItemState(element, payload.trigger);
       if (state.error) {
