@@ -1189,6 +1189,88 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   );
 
   await t.test(
+    "the watch tool reports new items across calls, reloads and other sites",
+    async () => {
+      const sessionId = await open("/deploy?watched");
+      const session = manager.getSession(sessionId);
+      const addRow = (text) =>
+        evaluate(
+          sessionId,
+          `document.body.insertAdjacentHTML("beforeend", '<p class="row">${text}</p>'); 1`,
+        );
+      await addRow("invoice 41");
+
+      const armed = await call("watch", {
+        sessionId,
+        name: "rows",
+        tab: "attached",
+        triggers: [{ name: "row", items: ".row", fields: { text: {} } }],
+        ready: { selector: ".row" },
+      });
+      assert.equal(armed.armed, true);
+      assert.equal(armed.origin, pages.origin);
+      assert.equal(armed.wakeups, undefined);
+      // What was there is the baseline.
+      const quiet = await call("watch", {
+        since: armed.cursor,
+        timeoutMs: 400,
+      });
+      assert.equal(quiet.timedOut, true);
+
+      // A pull that waits is answered when the row appears. The watch has
+      // no timer shorter than a minute: only the page's signal can do it.
+      const waiting = call("watch", { since: armed.cursor, timeoutMs: 8000 });
+      const startedAt = Date.now();
+      await addRow("invoice 42");
+      const first = await waiting;
+      assert.deepEqual(first.event.fields, { text: "invoice 42" });
+      assert.ok(Date.now() - startedAt < 3000, "it came with the change");
+
+      // A reload: the rows are gone, and one that was seen before does not
+      // fire again when it is back; a new one does.
+      await call("reload", { sessionId });
+      await addRow("invoice 42");
+      await addRow("invoice 43");
+      const second = await call("watch", {
+        since: first.cursor,
+        timeoutMs: 8000,
+      });
+      assert.deepEqual(second.event.fields, { text: "invoice 43" });
+      assert.equal(second.queued, 0);
+
+      // On another site the watch is away and reads nothing.
+      const elsewhere = pages.origin.replace("127.0.0.1", "localhost");
+      await call("navigate", { sessionId, url: `${elsewhere}/deploy` });
+      await addRow("not for this watch");
+      const away = await call("watch", {
+        since: second.cursor,
+        timeoutMs: 700,
+      });
+      assert.equal(away.timedOut, true);
+      assert.equal((await call("list_watches", {})).watches[0].state, "away");
+
+      // Back, it goes on.
+      await call("navigate", { sessionId, url: `${pages.origin}/deploy` });
+      await addRow("invoice 44");
+      const third = await call("watch", {
+        since: second.cursor,
+        timeoutMs: 8000,
+      });
+      assert.deepEqual(third.event.fields, { text: "invoice 44" });
+      assert.equal(
+        (await call("list_watches", {})).watches[0].state,
+        "watching",
+      );
+
+      // Unwatched, nothing of it is left in the tab.
+      assert.equal(session.changeWatches.size, 1);
+      assert.equal((await call("unwatch", { name: "rows" })).unread, 1);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      assert.equal(session.changeWatches.size, 0);
+    },
+  );
+
+  await t.test(
     "a return that is not the goal stops the batch during the wait",
     async () => {
       const result = await call("run_steps", {

@@ -264,8 +264,10 @@ function prepareHandlerSteps(steps, context, pathPrefix, depth) {
 }
 
 // Validates run_steps' handlers before anything runs.
-export function prepareHandlers(handlers, { getTools, sessionId }) {
-  const path = "arguments.handlers";
+export function prepareHandlers(
+  handlers,
+  { getTools, sessionId, path = "arguments.handlers" },
+) {
   if (handlers.length > MAX_HANDLERS) {
     throw new Error(`${path} allows at most ${MAX_HANDLERS} handlers`);
   }
@@ -371,6 +373,13 @@ export class LeftOrigin extends Error {
   }
 }
 
+// A reading the page did not answer in time.
+export class ReadingTimedOut extends Error {}
+
+// What the page says is wrong with a step on an item, such as a selector
+// that cannot be used: the step's own failure, not a failed reading.
+class ItemStepError extends Error {}
+
 // The item a reaction was started for is gone or is no longer the same.
 class StaleItem extends Error {}
 
@@ -380,6 +389,16 @@ function isStaleRef(message) {
 
 // The handlers of one run_steps batch: what each has seen, and what they
 // did. check() takes one reading of the page and reacts to what is new.
+//
+// A watch that outlives a call (the watch tool) uses the same set with
+// onFire, which changes three things. A handler that returns does not stop
+// anything: onFire is told, and the rest of the reading is used. An item's
+// key is its identity across documents: a reload does not make what was
+// seen new again, and a key counts as gone only once it was seen in the
+// current document and then is not, so a document read while it still
+// renders does not empty the list. And a reading that does not answer in
+// time is given up on without halting the set, which is safe only because
+// such a watch's steps never act on the page.
 export class HandlerSet {
   constructor({
     handlers,
@@ -388,7 +407,13 @@ export class HandlerSet {
     getTools,
     signal,
     readTimeoutMs = HANDLER_READ_TIMEOUT_MS,
+    onFire = null,
+    onFault = null,
   }) {
+    this.onFire = onFire;
+    // Told of each fault as it is noted, so that it keeps its place among
+    // what onFire is told.
+    this.onFault = onFault;
     this.signal = signal;
     this.readTimeoutMs = readTimeoutMs;
     this.sessionId = sessionId;
@@ -398,6 +423,8 @@ export class HandlerSet {
       handler,
       // key -> whether the last reading still had it
       seen: new Map(),
+      // With onFire: the keys seen in the current document.
+      here: new Set(),
       baselined: false,
       runs: [],
       off: false,
@@ -417,7 +444,9 @@ export class HandlerSet {
   }
 
   fault(entry, kind, detail = {}) {
-    this.faults.push({ name: entry.handler.name, kind, ...detail });
+    const fault = { name: entry.handler.name, kind, ...detail };
+    this.faults.push(fault);
+    this.onFault?.(fault);
   }
 
   halt() {
@@ -463,9 +492,11 @@ export class HandlerSet {
         work,
         new Promise((resolve, reject) => {
           timer = setTimeout(() => {
-            this.halt();
+            if (!this.onFire) {
+              this.halt();
+            }
             reject(
-              new Error(
+              new ReadingTimedOut(
                 `the page did not answer a handler reading within ${this.readTimeoutMs}ms`,
               ),
             );
@@ -494,11 +525,13 @@ export class HandlerSet {
 
   // A handler step that failed where no batch step was waiting for it.
   noteFailure(error) {
-    this.faults.push({
+    const fault = {
       ...(error.handler ? { name: error.handler } : {}),
       kind: "steps-failed",
       error: error.message,
-    });
+    };
+    this.faults.push(fault);
+    this.onFault?.(fault);
   }
 
   // Whether any handler acted on the page. Throws HandlerStop when one
@@ -537,7 +570,11 @@ export class HandlerSet {
       const documentId = reading.documentId ?? null;
       if (documentId !== this.documentId) {
         this.documentId = documentId;
-        for (const { seen } of this.entries) {
+        for (const { seen, here } of this.entries) {
+          if (this.onFire) {
+            here.clear();
+            continue;
+          }
           for (const key of seen.keys()) {
             seen.set(key, false);
           }
@@ -587,8 +624,13 @@ export class HandlerSet {
     for (const key of seen.keys()) {
       if (current.has(key)) {
         seen.set(key, true);
-      } else if (complete) {
+      } else if (complete && (!this.onFire || entry.here.has(key))) {
         seen.set(key, false);
+      }
+    }
+    if (this.onFire) {
+      for (const key of current) {
+        entry.here.add(key);
       }
     }
     const baseline = !entry.baselined && handler.existing === "baseline";
@@ -605,13 +647,29 @@ export class HandlerSet {
     }
 
     let acted = false;
-    for (const item of fresh) {
+    for (const [index, item] of fresh.entries()) {
       // Told to stop: nothing more is started, and what was not reacted to
       // stays new.
       if (this.stopped) {
         break;
       }
       seen.set(item.key, true);
+      if (this.onFire) {
+        try {
+          await this.fire(entry, item);
+        } catch (error) {
+          // The reading failed here. What it had not got to is new again
+          // at the next one: this item, and those after it.
+          for (const { key } of fresh.slice(index)) {
+            seen.delete(key);
+          }
+          throw error;
+        }
+        if (entry.off) {
+          break;
+        }
+        continue;
+      }
       // An earlier reaction in this check may have changed the page.
       if (!(await this.isFresh(handler, item))) {
         seen.delete(item.key);
@@ -621,14 +679,9 @@ export class HandlerSet {
       if (!handler.steps) {
         throw new HandlerStop(handler.name, { fields: item.fields });
       }
-      const now = Date.now();
-      entry.runs = entry.runs.filter((at) => now - at < HANDLER_RUNS_WINDOW_MS);
-      if (entry.runs.length >= HANDLER_MAX_RUNS) {
-        entry.off = true;
-        this.fault(entry, "max-runs", { runs: entry.runs.length });
+      if (!this.allowRun(entry)) {
         break;
       }
-      entry.runs.push(now);
 
       const outcome = await this.runSteps(handler, item);
       if (outcome === "handled") {
@@ -648,13 +701,79 @@ export class HandlerSet {
     return acted;
   }
 
+  // Whether the handler may run its steps once more: at most
+  // HANDLER_MAX_RUNS times in a window, after which it is turned off.
+  allowRun(entry) {
+    const now = Date.now();
+    entry.runs = entry.runs.filter((at) => now - at < HANDLER_RUNS_WINDOW_MS);
+    if (entry.runs.length >= HANDLER_MAX_RUNS) {
+      entry.off = true;
+      this.fault(entry, "max-runs", { runs: entry.runs.length });
+      return false;
+    }
+    entry.runs.push(now);
+    return true;
+  }
+
+  // One new item of a set with onFire: what would stop a batch is told to
+  // onFire instead, and what fails is noted, so the reading goes on with
+  // the next item either way. A reading of the item that is not answered
+  // in time fails the whole reading, and the item stays new.
+  async fire(entry, item) {
+    const { handler, seen } = entry;
+    try {
+      if (!(await this.isFresh(handler, item))) {
+        seen.delete(item.key);
+        this.stale += 1;
+        return;
+      }
+      if (!handler.steps) {
+        this.onFire(handler.name, { fields: item.fields });
+        return;
+      }
+      if (!this.allowRun(entry)) {
+        // Not reacted to: new again if the handler is ever turned back on.
+        seen.delete(item.key);
+        return;
+      }
+      const outcome = await this.runSteps(handler, item);
+      if (outcome === "stale") {
+        seen.delete(item.key);
+        this.stale += 1;
+      } else {
+        this.ignored += 1;
+      }
+    } catch (error) {
+      if (error instanceof HandlerStop) {
+        this.onFire(error.handler, error.detail);
+        return;
+      }
+      // Only what the page says is wrong with the step is the step's
+      // failure. Anything else, a request the browser refused or did not
+      // answer, fails the reading.
+      if (
+        error instanceof HandlerFailure &&
+        error.cause instanceof ItemStepError
+      ) {
+        this.noteFailure(error);
+        return;
+      }
+      throw error instanceof HandlerFailure ? error.cause : error;
+    }
+  }
+
   // The item as it is now. In another document than the one the reading
   // was taken in, whatever its ref names there is not the item.
   async readItem(item, query) {
     // Bounded as a reading is; told to stop meanwhile, the item counts as
     // gone, so nothing is sent to it.
     const now = await this.readPage(
-      this.browserAdapter.readTriggerItem(this.sessionId, item.ref, query),
+      this.browserAdapter.readTriggerItem(
+        this.sessionId,
+        item.ref,
+        // Pinned to an origin, the page checks it before it reads.
+        this.origin ? { ...query, origin: this.origin } : query,
+      ),
     );
     if (!now) {
       return { found: false };
@@ -713,7 +832,7 @@ export class HandlerSet {
               throw new StaleItem();
             }
             if (now.error) {
-              throw new Error(now.error);
+              throw new ItemStepError(now.error);
             }
             if (now.matched) {
               chosen = branch.steps;
@@ -737,7 +856,7 @@ export class HandlerSet {
               throw new StaleItem();
             }
             if (now.error) {
-              throw new Error(now.error);
+              throw new ItemStepError(now.error);
             }
             read = now.fields;
           }
@@ -788,7 +907,12 @@ export class HandlerSet {
     try {
       returned = await run(handler.steps);
     } catch (error) {
-      if (error instanceof StaleItem || isStaleRef(error.message)) {
+      // What the page says is wrong with a step is not a stale item,
+      // whatever its text.
+      if (
+        error instanceof StaleItem ||
+        (!(error instanceof ItemStepError) && isStaleRef(error.message))
+      ) {
         // After an action of its own, the item going away is the usual end
         // of a reaction, a closed dialog, and the key stays seen.
         return dispatched ? "handled" : "stale";

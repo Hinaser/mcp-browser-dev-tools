@@ -2628,6 +2628,10 @@ export function pageScript(payload) {
   // and key by the trigger given. With a condition, whether it holds for
   // the item, or for the first element its selector finds inside the item.
   function readTriggerItem() {
+    // Pinned to an origin, nothing of a page of another is read.
+    if (payload.origin && location.origin !== payload.origin) {
+      return { browserFamily: payload.browserFamily, found: false };
+    }
     const { element } = resolveRef(payload.ref);
     if (!element || !isTriggerItem(element)) {
       return { browserFamily: payload.browserFamily, found: false };
