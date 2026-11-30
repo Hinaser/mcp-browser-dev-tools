@@ -1,0 +1,545 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import path from "node:path";
+
+import { createBrowserAdapter } from "./browser-adapter.mjs";
+import { loadConfig } from "./config.mjs";
+import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import {
+  WATCH_LANDED_ELSEWHERE,
+  WatchRegistry,
+  isWatchName,
+  triggersAct,
+} from "./watches.mjs";
+
+// The watch command: one watch in one process, with no agent. It opens a
+// tab of its own in the browser that is running, reads it as the watch tool
+// does, and prints what happens as JSON lines until it is stopped. It runs
+// no command, and it acts on the page only where the owner allowed the
+// content of the watch file by its hash.
+
+export const WATCH_FILE_BYTES = 64 * 1024;
+export const WATCH_EXIT = { ok: 0, failed: 1, ended: 3, timeout: 124 };
+
+const FILE_FIELDS = ["url", "urlPrefix", "ready", "readyTimeoutMs", "triggers"];
+const VALUE_OPTIONS = ["name", "timeout", "heartbeat", "allow-steps"];
+const FLAG_OPTIONS = ["once", "verbose"];
+const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
+const WATCH_COMMAND_LIMITS = {
+  // How long one wait for an event lasts before the next one starts.
+  pullMs: 60_000,
+  // How long the last lines are waited for once the command has decided
+  // to end.
+  flushMs: 5000,
+};
+
+// Seconds, or a number with s, m or h, as milliseconds.
+function duration(value, option, { maxMs = Infinity } = {}) {
+  const match =
+    typeof value === "string" ? /^(\d{1,9})(s|m|h)?$/.exec(value.trim()) : null;
+  const ms = match
+    ? Number(match[1]) * { s: 1000, m: 60_000, h: 3_600_000 }[match[2] ?? "s"]
+    : NaN;
+  if (!(ms >= 1000 && ms <= maxMs)) {
+    throw new Error(
+      `--${option} takes seconds, or a number with s, m or h, such as 90 or 30m${
+        maxMs === Infinity ? "" : `, at most ${maxMs / 3_600_000}h`
+      }`,
+    );
+  }
+  return ms;
+}
+
+// What the command line and the watch file ask for. Its errors quote the
+// file and the command line, which are the owner's, and nothing from a
+// page.
+export async function readWatchPlan(positional, options) {
+  const files = [...positional];
+  const flags = {};
+  for (const [key, value] of Object.entries(options)) {
+    if (FLAG_OPTIONS.includes(key)) {
+      // The option parser gives a flag the word after it.
+      if (typeof value === "string") {
+        files.push(value);
+      }
+      flags[key] = true;
+    } else if (VALUE_OPTIONS.includes(key)) {
+      flags[key] = value;
+    } else {
+      throw new Error(`watch does not take --${key}`);
+    }
+  }
+  if (files.length !== 1) {
+    throw new Error(
+      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--verbose]",
+    );
+  }
+  const [file] = files;
+
+  // Opened without waiting, and looked at before it is read: a pipe would
+  // be waited on, and a large file read whole, before anything could stop
+  // the command. What is looked at is what is read.
+  let bytes;
+  let handle = null;
+  try {
+    handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const info = await handle.stat();
+    if (!info.isFile()) {
+      throw Object.assign(new Error("not a file"), { code: "not a file" });
+    }
+    if (info.size > WATCH_FILE_BYTES) {
+      throw Object.assign(new Error("too large"), { tooLarge: true });
+    }
+    bytes = await handle.readFile();
+  } catch (error) {
+    throw new Error(
+      error.tooLarge
+        ? `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`
+        : `the watch file could not be read (${error.code})`,
+      { cause: error },
+    );
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+  if (bytes.length > WATCH_FILE_BYTES) {
+    throw new Error(
+      `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`,
+    );
+  }
+  let definition;
+  try {
+    definition = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new Error("the watch file is not JSON");
+  }
+  if (
+    !definition ||
+    typeof definition !== "object" ||
+    Array.isArray(definition)
+  ) {
+    throw new Error("the watch file must hold a JSON object");
+  }
+  for (const field of Object.keys(definition)) {
+    if (!FILE_FIELDS.includes(field)) {
+      throw new Error(
+        `the watch file has a field it does not take: ${JSON.stringify(field)}. It takes ${FILE_FIELDS.join(", ")}`,
+      );
+    }
+  }
+
+  const name =
+    flags.name === undefined ? path.basename(file, ".json") : flags.name;
+  if (!isWatchName(name)) {
+    throw new Error(
+      flags.name === undefined
+        ? "the file's name cannot name the watch (1 to 40 characters of a-z, 0-9, - and _); give --name"
+        : "--name must be 1 to 40 characters of a-z, 0-9, - and _",
+    );
+  }
+
+  // Steps that act are allowed by the hash of the file's content, so that
+  // what was read is what runs.
+  const hash = createHash("sha256").update(bytes).digest("hex");
+  const acting = triggersAct(definition.triggers);
+  const allowed = flags["allow-steps"];
+  if (allowed !== undefined && allowed !== hash) {
+    throw new Error(
+      `--allow-steps takes the SHA-256 of the watch file as it is now: ${hash}`,
+    );
+  }
+  if (acting && allowed === undefined) {
+    throw new Error(
+      `this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps ${hash}`,
+    );
+  }
+
+  return {
+    name,
+    acting,
+    once: flags.once === true,
+    verbose: flags.verbose === true,
+    timeoutMs:
+      flags.timeout === undefined
+        ? null
+        : duration(flags.timeout, "timeout", { maxMs: MAX_TIMEOUT_MS }),
+    heartbeatMs:
+      flags.heartbeat === undefined
+        ? null
+        : duration(flags.heartbeat, "heartbeat"),
+    arm: {
+      name,
+      tab: "own",
+      ...definition,
+      ...(acting ? { reactions: "act" } : {}),
+    },
+  };
+}
+
+// Writes one JSON line at a time. A line counts as taken when the stream
+// has handed it on, and a line is not started before the one ahead of it
+// was taken, so nothing piles up here behind a slow reader. onGone is told
+// once when the stream fails or closes.
+function lineWriter(output, onGone) {
+  let gone = false;
+  let pending = Promise.resolve();
+  let writing = 0;
+  let lastWriteAt = Date.now();
+  let tellGone;
+  const whenGone = new Promise((resolve) => {
+    tellGone = resolve;
+  });
+  const markGone = () => {
+    if (!gone) {
+      gone = true;
+      tellGone(true);
+      onGone();
+    }
+  };
+  output.on?.("error", markGone);
+  output.on?.("close", markGone);
+  return {
+    // Stops listening to the stream.
+    release() {
+      output.off?.("error", markGone);
+      output.off?.("close", markGone);
+    },
+    get gone() {
+      return gone;
+    },
+    get idleMs() {
+      return writing > 0 ? 0 : Date.now() - lastWriteAt;
+    },
+    write(object) {
+      const text = `${JSON.stringify(object)}\n`;
+      writing += 1;
+      const taken = pending.then(
+        () =>
+          new Promise((resolve) => {
+            if (gone) {
+              resolve(false);
+              return;
+            }
+            try {
+              output.write(text, (error) => {
+                if (error) {
+                  markGone();
+                }
+                resolve(!error);
+              });
+            } catch {
+              markGone();
+              resolve(false);
+            }
+          }),
+      );
+      pending = taken.then(() => {
+        writing -= 1;
+        lastWriteAt = Date.now();
+      });
+      return taken;
+    },
+    // Whether everything written was taken within ms. A stream that is
+    // gone is not waited for.
+    flushed(ms) {
+      let timer;
+      return Promise.race([
+        pending.then(() => true),
+        whenGone,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), ms);
+        }),
+      ]).finally(() => clearTimeout(timer));
+    },
+  };
+}
+
+function eventLine(name, { seq, at, ...rest }) {
+  const type =
+    rest.trigger !== undefined ? "event" : rest.fault ? "fault" : "dropped";
+  return { type, name, at, seq, ...rest };
+}
+
+// An item that was reported or returned, not one that was only acted on.
+function countsForOnce(event) {
+  return (
+    event.trigger !== undefined &&
+    (event.handled !== true || event.returned !== undefined)
+  );
+}
+
+// Tells listener of SIGINT and SIGTERM; what it returns stops that.
+function defaultOnSignal(listener) {
+  const onInterrupt = () => listener("SIGINT");
+  const onTerminate = () => listener("SIGTERM");
+  process.on("SIGINT", onInterrupt);
+  process.on("SIGTERM", onTerminate);
+  return () => {
+    process.off("SIGINT", onInterrupt);
+    process.off("SIGTERM", onTerminate);
+  };
+}
+
+// Runs the command and resolves with its exit code once the watch's tab is
+// closed and the last lines were taken, or given up on.
+export async function runWatchCommand({
+  positional = [],
+  options = {},
+  env = process.env,
+  output = process.stdout,
+  errorOutput = process.stderr,
+  createAdapter = createBrowserAdapter,
+  onSignal = defaultOnSignal,
+  exitNow = (code) => process.exit(code),
+  limits = {},
+  Registry = WatchRegistry,
+} = {}) {
+  const startedAt = Date.now();
+  const { pullMs, flushMs, ...registryLimits } = {
+    ...WATCH_COMMAND_LIMITS,
+    ...limits,
+  };
+  // Nobody may be reading the notices: that is no reason to fail.
+  let noticesGone = false;
+  const onNoticeError = () => {
+    noticesGone = true;
+  };
+  errorOutput.on?.("error", onNoticeError);
+  const notice = (text) => {
+    if (noticesGone) {
+      return;
+    }
+    try {
+      errorOutput.write(`${text}\n`);
+    } catch {
+      noticesGone = true;
+    }
+  };
+
+  let plan;
+  let adapter;
+  let registry;
+  try {
+    plan = await readWatchPlan(positional, options);
+    const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
+    if (!["", "auto", "chromium", "edge"].includes(family)) {
+      throw new Error(
+        family === "firefox"
+          ? "watch needs Chrome or Edge: Firefox takes one automation session, and an agent's server may hold it"
+          : "MCP_BROWSER_FAMILY must be chromium or edge for watch",
+      );
+    }
+    // The Firefox endpoint plays no part here, whatever it is set to.
+    const { FIREFOX_BIDI_WS_URL: unused, ...rest } = env;
+    void unused;
+    const config = loadConfig({
+      ...rest,
+      MCP_BROWSER_FAMILY: family === "edge" ? "edge" : "chromium",
+    });
+    adapter = createAdapter(config);
+    // The tools a reaction's steps run through. The server is not
+    // started: nothing reads its input or writes its output.
+    const server = new McpBrowserDevToolsServer({
+      config,
+      browserAdapter: adapter,
+    });
+    registry = new Registry({
+      browserAdapter: adapter,
+      getTools: () => server.stepToolMap,
+      // Its one reader is this command: the watch neither ends for want
+      // of a pull nor is forgotten once it has ended.
+      limits: { ...registryLimits, idleMs: null, endedKeepMs: null },
+      allowReactions: plan.acting,
+    });
+    // The file's own mistakes are said in full, before a tab is opened.
+    registry.prepare(plan.arm, undefined);
+  } catch (error) {
+    notice(`watch: ${error.message}`);
+    errorOutput.off?.("error", onNoticeError);
+    return WATCH_EXIT.failed;
+  }
+
+  const { name } = plan;
+  const stamp = () => new Date().toISOString();
+  // What ended the command: the first cause wins, also during arming.
+  let ending = null;
+  const stop = new AbortController();
+  // work's value, or null once the command is ending. (Not a race against
+  // one long-lived promise: every race would leave something behind on it.)
+  const unlessStopped = (work) =>
+    new Promise((resolve, reject) => {
+      if (stop.signal.aborted) {
+        resolve(null);
+        return;
+      }
+      const onStop = () => resolve(null);
+      stop.signal.addEventListener("abort", onStop, { once: true });
+      work
+        .then(resolve, reject)
+        .finally(() => stop.signal.removeEventListener("abort", onStop));
+    });
+  const finish = (reason, code, extra = {}) => {
+    if (!ending) {
+      ending = { reason, code, at: Date.now(), ...extra };
+      stop.abort();
+    }
+  };
+  // A reader that went away stops the command, and is why it stopped only
+  // if nothing else had ended it by then.
+  const writer = lineWriter(output, () =>
+    finish("stopped", WATCH_EXIT.ok, { byReader: true }),
+  );
+
+  let armedOnce = false;
+  let signalled = false;
+  const forgetSignals = onSignal((signal) => {
+    if (signalled) {
+      exitNow(signal === "SIGINT" ? 130 : 143);
+      return;
+    }
+    signalled = true;
+    finish("stopped", WATCH_EXIT.ok);
+  });
+  // The watch's own timers do not keep a process running, and while its
+  // tab is being closed nothing else may: this one does, to the end.
+  const timers = [setInterval(() => {}, 60_000)];
+  if (plan.timeoutMs !== null) {
+    timers.push(
+      setTimeout(
+        () => finish("timeout", WATCH_EXIT.timeout),
+        // Counted from the start of the command.
+        Math.max(0, plan.timeoutMs - (Date.now() - startedAt)),
+      ),
+    );
+  }
+  if (plan.heartbeatMs !== null) {
+    const every = plan.heartbeatMs;
+    timers.push(
+      setInterval(
+        () => {
+          // Only of a watch that is armed: no line comes before armed.
+          if (!ending && armedOnce && writer.idleMs >= every) {
+            void writer.write({ type: "alive", name, at: stamp() });
+          }
+        },
+        // Looked at often enough to be about on time.
+        Math.min(every / 4, 1000),
+      ),
+    );
+  }
+
+  try {
+    // Not waited for past the command's end, like everything after it.
+    const status = await unlessStopped(
+      Promise.resolve().then(() => adapter.getBrowserStatus()),
+    );
+    if (!ending && !status?.available) {
+      throw Object.assign(new Error("no browser"), { noBrowser: true });
+    }
+    if (!ending) {
+      notice(`watch ${name}: opening its tab`);
+      const armed = await registry.arm(plan.arm, { signal: stop.signal });
+      armedOnce = true;
+      await unlessStopped(
+        writer.write({
+          type: "armed",
+          name,
+          at: stamp(),
+          origin: armed.origin,
+          ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
+          ...(armed.reactions ? { reactions: armed.reactions } : {}),
+          ...(armed.wakeups === false ? { wakeups: false } : {}),
+        }),
+      );
+      let { cursor } = armed;
+      while (!ending) {
+        const got = await registry.pull(
+          { since: cursor, timeoutMs: pullMs },
+          { signal: stop.signal },
+        );
+        if (got.timedOut) {
+          continue;
+        }
+        const { event } = got;
+        if (event.ended !== undefined) {
+          finish(
+            event.ended,
+            WATCH_EXIT.ended,
+            event.error ? { error: event.error } : {},
+          );
+          break;
+        }
+        const taken = await unlessStopped(writer.write(eventLine(name, event)));
+        // Acknowledged, by the next pull, only once its line was taken.
+        if (ending || !taken) {
+          break;
+        }
+        cursor = got.cursor;
+        if (plan.once && countsForOnce(event)) {
+          finish("stopped", WATCH_EXIT.ok);
+        }
+      }
+    }
+  } catch (error) {
+    // A cancelled arming or pull is how the command stops.
+    if (!ending) {
+      if (error.noBrowser) {
+        notice(
+          'watch: no browser answers at the debugging endpoint. Start one with "mcp-browser-dev-tools open", or set CDP_BASE_URL',
+        );
+      } else if (plan.verbose) {
+        notice(`watch ${name}: it could not go on: ${error.message}`);
+      } else if (error.code === WATCH_LANDED_ELSEWHERE) {
+        notice(
+          `watch ${name}: the tab did not end up on the page it was sent to, but on ${error.landedOrigin ?? "a page without an origin"}, outside what the watch is pinned to. A redirect, or a sign-in page: sign in there in the browser and start again`,
+        );
+      } else {
+        notice(
+          `watch ${name}: it could not be armed, or could not go on. Run it with --verbose for the reason, which can quote the page`,
+        );
+      }
+      // A watch that was armed gets its last line, whatever went wrong.
+      ending = {
+        reason: armedOnce ? "error" : null,
+        code: WATCH_EXIT.failed,
+        at: Date.now(),
+      };
+      stop.abort();
+    }
+  }
+
+  const [running, ...others] = timers;
+  for (const timer of others) {
+    clearTimeout(timer);
+  }
+  // Nothing more is read, and the watch's tab is closed, also the tab of
+  // a watch that was not armed.
+  await registry.closeAll();
+  await Promise.resolve()
+    .then(() => adapter.closeAll())
+    .catch(() => {});
+  if (ending.reason && !writer.gone) {
+    void writer.write({
+      type: "ended",
+      name,
+      at: stamp(),
+      reason: ending.reason,
+      ...(ending.error ? { error: ending.error } : {}),
+    });
+    notice(`watch ${name}: ended (${ending.reason})`);
+  }
+  // Counted from the moment the command decided to end.
+  const taken = await writer.flushed(
+    Math.max(0, flushMs - (Date.now() - ending.at)),
+  );
+  clearInterval(running);
+  // Nothing of this run listens on after it.
+  forgetSignals?.();
+  writer.release();
+  errorOutput.off?.("error", onNoticeError);
+  if (!ending.reason || ending.byReader) {
+    return ending.code;
+  }
+  // Any code but 1 means the reader could have read the last line.
+  return taken && !writer.gone ? ending.code : WATCH_EXIT.failed;
+}

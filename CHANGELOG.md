@@ -43,8 +43,20 @@ release history retroactively.
   acted queues an event with `handled: true`. See "A watch that acts" in
   `docs/tools.md`.
 
+- A `watch` command: `mcp-browser-dev-tools watch <file>` watches a page
+  with no agent running. It opens a background tab of its own in the Chrome
+  or Edge that is running, reads it as the `watch` tool does, and prints
+  each event as a JSON line until it is stopped, with `--once`, `--timeout`
+  and `--heartbeat`. It starts no program; its exit code says how it ended.
+  A watch file whose steps act on the page runs only with `--allow-steps`
+  and the SHA-256 of the file. It keeps nothing between runs and does not
+  reconnect. See `docs/watch-command.md`.
+
 ### Changed
 
+- A watch's `ready` and `readyTimeoutMs` are checked by the watch itself,
+  not only by the `watch` tool: `ready` takes no `expression`, whoever arms
+  the watch.
 - A `steps-failed` fault of a watch carries the `fields` of the item its
   steps failed on. A fault that turns a trigger off (`burst`,
   `invalid-items`, `max-runs`) is queued even when the watch's queue is

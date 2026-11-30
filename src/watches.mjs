@@ -9,6 +9,8 @@ import {
   MAX_HANDLERS,
   prepareHandlers,
 } from "./handlers.mjs";
+import { validateValue } from "./json-schema.mjs";
+import { conditionSchema } from "./tool-schemas.mjs";
 import { normalizeWaitForOptions } from "./wait-for.mjs";
 
 // Watches that outlive a call: the watch tool arms one on an attached tab,
@@ -70,7 +72,20 @@ export const MAX_READY_TIMEOUT_MS = 60_000;
 export const DEFAULT_PULL_TIMEOUT_MS = 30_000;
 export const MAX_PULL_TIMEOUT_MS = 600_000;
 
+// The code of the arming error for a tab that a redirect took outside the
+// pin; the error has landedOrigin, the origin it ended up on, or null.
+export const WATCH_LANDED_ELSEWHERE = "WATCH_LANDED_ELSEWHERE";
+
+// What ready may hold: the fields of wait_for, without expression. A watch
+// runs no script of the caller's in the page, whoever arms it.
+const READY_SCHEMA = conditionSchema({ expression: false });
+
 const NAME_PATTERN = /^[a-z0-9_-]{1,40}$/;
+
+// Whether name can name a watch.
+export function isWatchName(name) {
+  return typeof name === "string" && NAME_PATTERN.test(name);
+}
 const CURSOR_PATTERN = /^([a-z0-9]{10})\.(0|[1-9][0-9]{0,8})$/;
 // The steps a trigger of a watch that only reads may use: they read and
 // decide, and none acts on the page.
@@ -167,6 +182,19 @@ function assertReactionSteps(trigger, path) {
     );
   }
   return acts;
+}
+
+// Whether any step of the triggers acts on the page, for a caller that
+// has to decide about reactions before it arms.
+export function triggersAct(triggers) {
+  for (const trigger of Array.isArray(triggers) ? triggers : []) {
+    for (const [step] of allSteps(trigger?.steps, "steps")) {
+      if (!WATCH_STEP_TOOLS.has(step?.tool)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function assertObservingSteps(steps, path) {
@@ -420,8 +448,21 @@ export class WatchRegistry {
       },
     );
     let ready = null;
+    if (
+      args.readyTimeoutMs !== undefined &&
+      !(
+        Number.isInteger(args.readyTimeoutMs) &&
+        args.readyTimeoutMs >= 1 &&
+        args.readyTimeoutMs <= MAX_READY_TIMEOUT_MS
+      )
+    ) {
+      throw new Error(
+        `readyTimeoutMs must be a whole number from 1 to ${MAX_READY_TIMEOUT_MS}`,
+      );
+    }
     const readyTimeoutMs = args.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     if (args.ready !== undefined) {
+      validateValue("arguments.ready", args.ready, READY_SCHEMA);
       ready = { ...args.ready, timeoutMs: readyTimeoutMs };
     } else if (!own && args.readyTimeoutMs !== undefined) {
       throw new Error("readyTimeoutMs needs ready");
@@ -689,8 +730,12 @@ export class WatchRegistry {
         const landed = await whereIsIt();
         stopIfCancelled();
         if (!inside(landed)) {
-          throw new Error(
-            `the tab ended up at ${landed.url || "a page without a URL"}, ${landed.origin === origin ? "outside urlPrefix" : `not on ${origin}`}; a redirect, or a sign-in page`,
+          // The origin apart, for a caller that must not print the URL.
+          throw Object.assign(
+            new Error(
+              `the tab ended up at ${landed.url || "a page without a URL"}, ${landed.origin === origin ? "outside urlPrefix" : `not on ${origin}`}; a redirect, or a sign-in page`,
+            ),
+            { code: WATCH_LANDED_ELSEWHERE, landedOrigin: landed.origin },
           );
         }
       } else {
@@ -1090,7 +1135,9 @@ export class WatchRegistry {
   touch(watch) {
     watch.lastActivityAt = Date.now();
     clearTimeout(watch.idleTimer);
-    if (watch.state !== "watching") {
+    // Without idleMs a watch does not end for want of a pull: its one
+    // reader is the program it runs in.
+    if (watch.state !== "watching" || this.limits.idleMs == null) {
       return;
     }
     const check = () => {
@@ -1222,11 +1269,14 @@ export class WatchRegistry {
     this.endedCount = (this.endedCount ?? 0) + 1;
     watch.endedAt = this.endedCount;
     this.stop(watch);
-    watch.keepTimer = setTimeout(
-      () => this.remove(watch, `watch ${watch.name} has ended`),
-      this.limits.endedKeepMs,
-    );
-    watch.keepTimer.unref?.();
+    // Without endedKeepMs it is kept until it is removed some other way.
+    if (this.limits.endedKeepMs != null) {
+      watch.keepTimer = setTimeout(
+        () => this.remove(watch, `watch ${watch.name} has ended`),
+        this.limits.endedKeepMs,
+      );
+      watch.keepTimer.unref?.();
+    }
     const ended = [...this.byName.values()]
       .filter((other) => other.state === "ended")
       .sort((a, b) => a.endedAt - b.endedAt);

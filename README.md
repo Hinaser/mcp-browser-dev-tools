@@ -177,6 +177,7 @@ The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison
 - **Browser and tabs:** `browser_status`, `ensure_browser`, `launch_browser`, `list_tabs`, `new_tab`, `close_tab`, `attach_tab`, `detach_tab`, `list_sessions`
 - **Act:** `navigate`, `reload`, `click`, `hover`, `drag`, `type`, `select`, `press_key`, `upload_file`, `scroll`, `set_viewport`, `set_dialog_answers`
 - **Wait and batch:** `wait_for`, `run_steps`, `run_tabs`
+- **Watch across calls:** `watch`, `unwatch`, `list_watches`
 - **Inspect:** `get_page_state`, `get_snapshot`, `get_document`, `inspect_element`, `query_elements`, `read_text`, `take_screenshot`, `evaluate_js`
 - **Console and network:** `get_console_messages`, `get_network_requests`, `get_events`, `get_har`, `set_network`
 - **Performance:** `get_performance`, `record_trace`, `record_video`
@@ -201,6 +202,8 @@ Every setting, per-client examples, and how the server reuses or launches browse
 - `MCP_BROWSER_ENABLE_EVAL=0` removes `evaluate_js` and the `expression` field of `wait_for` and `run_steps` conditions. This narrows the tool surface rather than drawing a security boundary: the other tools already read cookies and storage and can navigate anywhere. To approve page scripts one at a time, use your MCP client's tool permissions, and note that `wait_for` and `run_steps` calls can carry scripts too, and that a `set_network` mock can replace a page's own script with one the agent wrote.
 - `upload_file` gives a page files from the server's working directory, the temp directory, and `MCP_BROWSER_UPLOAD_DIRS`. Your MCP client chooses the working directory: if it starts the server in your home folder, every file there qualifies, and in `/`, every file on the disk. `MCP_BROWSER_UPLOAD_DIRS` only adds folders, so keep the working directory narrow: have your client start the server in a project folder.
 - Pages are not opened from `file://`, and tabs already on a local file are not attached, unless you set `MCP_BROWSER_ALLOW_FILE_URLS=1`, since a local page can show any file the browser can read. Like Playwright MCP's, this is a guardrail, not a sandbox: a tab that is moved to a local file after the agent attached stays usable, whether you move it or a script the agent runs in the page does, such as one that goes back in the tab's history. Screenshots, traces, and videos are saved to any absolute path the agent names, and replace an existing file of the same type only when the call passes `overwrite`.
+- A watch (the `watch` tool) goes on reading its tab between calls, until `unwatch`, 10 minutes without a pull, or the client closing. It only reads, unless you start the server with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`: then a watch armed with `"reactions": "act"` also clicks and types, in a background tab it opened, on the pages it was pinned to, with no call in flight ([A watch that acts](docs/tools.md#watching-a-tab-across-calls)). The [`watch` command](docs/watch-command.md) does the same from a terminal, with no agent: it acts only when you pass `--allow-steps` with the hash of the watch file, and it starts no program.
+- On Chrome and Edge, once a tool has clicked or typed in a tab, the browser treats that tab as focused until it is detached, so that input also arrives when the tab is not in front. The tab stays where it is, but its page reads as visible, and may mark what it shows as read.
 - `MCP_BROWSER_TOOLS` changes which tools are listed, not which can run: the others stay callable through `more_tools`.
 - The install commands use `@latest`, so a new release runs on the next start. To run only a version you have checked, pin it, such as `mcp-browser-dev-tools@0.5.9`.
 
@@ -217,6 +220,7 @@ Playwright is the better choice for deterministic automation and end-to-end test
 ## Documentation
 
 - [Tools](docs/tools.md): every tool, locator syntax, and `run_steps` in full
+- [The `watch` command](docs/watch-command.md): watch a page with no agent, and get what happens as JSON lines
 - [Configuration](docs/configuration.md): MCP clients, browser launching and profiles, environment variables
 - [Manual Verification And Troubleshooting](docs/setup.md): Windows, WSL, Linux, and macOS walkthroughs
 - [Performance](PERFORMANCE.md): how the benchmark works and runs, and earlier results; the latest are on the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)

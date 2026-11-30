@@ -10,6 +10,7 @@ import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { bootstrapWslRelay } from "./serve-bootstrap.mjs";
 import { resolveRelayOptions, startTcpRelay } from "./tcp-relay.mjs";
 import { launchBrowser } from "./browser-launch-service.mjs";
+import { runWatchCommand } from "./watch-command.mjs";
 
 export {
   parseFirefoxBidiServerInfo,
@@ -60,6 +61,7 @@ function printUsage() {
       "  doctor [--url URL]   Check browser endpoint and optional page reachability",
       "  open <url>           Launch a local browser with remote debugging enabled",
       "  relay                Forward TCP traffic across a local machine boundary",
+      "  watch <file>         Watch a page with no agent; print what happens as JSON lines",
       "  version              Print the package version",
       "  help                 Print usage information",
       "",
@@ -79,6 +81,14 @@ function printUsage() {
       "  --user-data-dir <p>  optional Chromium user data dir or Firefox profile dir",
       "  --wait-ms <ms>       wait for the debug endpoint and print doctor output",
       "  --no-doctor          skip the post-launch doctor check",
+      "",
+      "Watch options:",
+      "  --name <name>        the watch's name (defaults to the file's name)",
+      "  --once               stop after the first item reported",
+      "  --timeout <time>     stop after this long: seconds, or 30m, 2h",
+      "  --heartbeat <time>   print an alive line when nothing else was printed for this long",
+      "  --allow-steps <sha>  allow the file's steps to act on the page, by the file's SHA-256",
+      "  --verbose            print full error messages, which can quote the page",
       "",
       "Relay options:",
       "  --listen-host <host> relay bind host (defaults to 127.0.0.1)",
@@ -245,6 +255,11 @@ export async function runCli(argv = process.argv.slice(2)) {
       return;
     case "relay":
       await runRelay(options);
+      return;
+    case "watch":
+      // Its exit code says how the watch ended; by then its tab is closed
+      // and its last lines were taken.
+      process.exit(await runWatchCommand({ positional, options }));
       return;
     case "version":
     case "-v":
