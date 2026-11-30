@@ -228,7 +228,10 @@
         round found no malicious code. Each of the first three also found
         something worth fixing, and each fix shipped in the next release. The
         fourth found nothing to fix, and so did the fifth, which ran on 0.5.9
-        before it was tagged.
+        before it was tagged. The sixth, on the 0.6.0-beta.1 candidate, found
+        ways past the <code>file://</code> guard that the earlier rounds had
+        not; they were fixed, and the round was repeated on each new candidate
+        until one found nothing.
       </p>
 
       <div class="prompt">
@@ -248,7 +251,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Five rounds</h2>
+      <h2>Six rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -368,6 +371,64 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.1</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                On Windows, <code>tasklist.exe</code> was run by its bare name,
+                which Windows looks for in the working directory first: a
+                program of that name in the folder the client started the server
+                in would have run when a browser was launched.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                Other spellings of a local file got past the
+                <code>file://</code> guard: a Windows path such as
+                <code>C:\page.html</code> or
+                <code>\\host\share\page.html</code>, more than four wrappers
+                such as <code>view-source:</code>, and reader-mode URLs. A URL
+                the server cannot read as an absolute URL is now refused, and
+                every wrapper is looked inside.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                A browser's command line reads a launch URL more leniently than
+                a navigation does. Firefox corrects a mistyped scheme, so
+                <code>ile:///etc/passwd</code> opened that file. Chrome tries
+                what it cannot read as a URL as a path under the working
+                directory, so <code>chrome:%00/../../notes.txt</code>,
+                <code>chrome://08/../../notes.txt</code>, a
+                <code>data:</code> URL with a letter outside ASCII, and a web
+                address whose host holds a zero-width joiner opened that file
+                when folders of those names existed. The agent could open the
+                file in a window but not attach to it or read it. A launch URL
+                now takes only a short list of schemes and shapes, and a web
+                address goes on the command line in its ASCII form.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                <code>navigate</code> ran a <code>javascript:</code> URL with
+                <code>MCP_BROWSER_ENABLE_EVAL=0</code>.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                With <code>MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1</code>, the
+                flags the launch sets itself got through when written with one
+                dash. <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                The README said 46 tools in one place and 47 in another, and did
+                not say that the WSL relay also lifts the loopback limit, that
+                <code>MCP_BROWSER_USER_DATA_DIR</code> is a default the agent
+                can override, that a <code>set_network</code> mock can carry
+                script, or what the <code>prepare</code> script is.
+                <span class="fixed">README corrected</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -377,8 +438,9 @@
       <h2>What every round confirmed</h2>
       <ul class="checks">
         <li>
-          The npm package is byte for byte the source at its signed git tag: all
-          49 files, every round.
+          The npm package is byte for byte the source at its signed git tag:
+          every file, every round (49 files, and 50 from 0.6.0-beta.1). For a
+          candidate, the comparison is with the release commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -565,7 +627,15 @@
         GitHub and npm; Codex worked offline. Every finding was checked against
         the code before it was fixed, and every fix was reviewed before release.
         Since 0.5.9, the npm package's files are compared with the audited
-        candidate's once npm serves the release. The fixes are in the
+        candidate's once npm serves the release. The round on 0.6.0-beta.1 was
+        run eight times, each on a new candidate: a round's findings were fixed,
+        the fixes reviewed by two more models (Codex with GPT-6.2 Astra and
+        Antigravity with Gemini 4 Neon), and the next round got the same prompt
+        and the new candidate. Each way past the launch check was first
+        reproduced in a real headless Chrome, and the check that replaced it was
+        run against 2,106 spellings there: none of the 211 that reach the
+        command line opens a local file. The Windows findings were fixed and
+        unit-tested, but not run on Windows. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a

@@ -13,6 +13,11 @@ To try it, pin the version, such as
 `npx -y mcp-browser-dev-tools@0.6.0-beta.1`. What it adds may still
 change before 0.6.0.
 
+Audited before tagging, as 0.5.9 was. The audit found ways past the
+`file://` guard that earlier rounds had missed, listed under Fixed below;
+it was repeated on each new candidate until a round found nothing, and
+each fix to the launch check was tested against a real browser.
+
 ### Added
 
 - `run_steps` takes `handlers`: what to do when an element such as a cookie
