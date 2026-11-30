@@ -131,7 +131,13 @@ export class McpBrowserDevToolsServer {
       output: errorOutput,
       name: SERVER_NAME,
     }),
+    onInputClosed = null,
   }) {
+    this.onInputClosed = onInputClosed;
+    // The tool calls being answered, by request id, each with the
+    // controller that stops it.
+    this.inflight = new Map();
+    this.inputClosed = false;
     this.config = config;
     this.browserAdapter = browserAdapter;
     this.launchBrowser = launchBrowser;
@@ -351,17 +357,17 @@ export class McpBrowserDevToolsServer {
       }
     });
 
-    if (this.config.debugStdio) {
-      this.input.on("end", () => {
-        this.logger.log("debug", `stdin ended after_input=${sawInput}`, {
-          force: true,
-        });
-      });
-
-      this.input.on("close", () => {
-        this.logger.log("debug", `stdin closed after_input=${sawInput}`, {
-          force: true,
-        });
+    // The client is the other end of stdin. When it closes, nobody is left
+    // to answer: stop what is running and let the app shut down. Without
+    // this the open browser connections kept the process alive.
+    for (const event of ["end", "close"]) {
+      this.input.on(event, () => {
+        if (this.config.debugStdio) {
+          this.logger.log("debug", `stdin ${event} after_input=${sawInput}`, {
+            force: true,
+          });
+        }
+        this.handleInputClosed();
       });
     }
 
@@ -374,9 +380,38 @@ export class McpBrowserDevToolsServer {
     );
   }
 
+  handleInputClosed() {
+    if (this.inputClosed) {
+      return;
+    }
+    this.inputClosed = true;
+    for (const controller of this.inflight.values()) {
+      controller.abort(new Error("the client disconnected"));
+    }
+    this.onInputClosed?.();
+  }
+
+  // A tool call gets a controller before it starts, so that a cancel notice
+  // for it, or the client going away, can stop it. A stopped call is not
+  // answered.
   async dispatch(message) {
-    const response = await this.handleRequest(message);
-    if (!response) {
+    const tracked =
+      message?.method === "tools/call" && message.id !== undefined;
+    const controller = tracked ? new AbortController() : null;
+    if (tracked) {
+      this.inflight.set(message.id, controller);
+    }
+    let response;
+    try {
+      response = await this.handleRequest(message, {
+        signal: controller?.signal,
+      });
+    } finally {
+      if (tracked && this.inflight.get(message.id) === controller) {
+        this.inflight.delete(message.id);
+      }
+    }
+    if (!response || controller?.signal.aborted) {
       return;
     }
 
@@ -388,7 +423,7 @@ export class McpBrowserDevToolsServer {
     );
   }
 
-  async handleRequest(message) {
+  async handleRequest(message, options = {}) {
     const id = message?.id ?? null;
 
     if (message?.jsonrpc !== "2.0") {
@@ -416,6 +451,11 @@ export class McpBrowserDevToolsServer {
           });
         case "notifications/initialized":
           return null;
+        case "notifications/cancelled":
+          this.inflight
+            .get(message.params?.requestId)
+            ?.abort(new Error("the call was cancelled"));
+          return null;
         case "ping":
           return success(id, {});
         case "tools/list":
@@ -425,7 +465,7 @@ export class McpBrowserDevToolsServer {
             ),
           });
         case "tools/call":
-          return success(id, await this.callTool(message.params));
+          return success(id, await this.callTool(message.params, options));
         default:
           if (message.id === undefined) {
             return null;
@@ -474,7 +514,7 @@ export class McpBrowserDevToolsServer {
     );
   }
 
-  async callTool(params = {}) {
+  async callTool(params = {}, { signal } = {}) {
     const startedAt = Date.now();
     let response = null;
     try {
@@ -498,7 +538,7 @@ export class McpBrowserDevToolsServer {
       );
       validateValue("arguments", args, tool.definition.inputSchema);
       tool.validate?.(args);
-      const result = await tool.handler(args);
+      const result = await tool.handler(args, { signal });
       response = (tool.formatResult ?? asToolResult)(result, args);
       return response;
     } finally {

@@ -6,6 +6,12 @@ function sleep(ms) {
   });
 }
 
+// The error of work that was told to stop: a cancelled call, a client that
+// went away, a tab that ran out of time.
+export function stoppedError(signal) {
+  return new Error(`stopped: ${signal?.reason?.message ?? "aborted"}`);
+}
+
 export const DEFAULT_ACTION_TIMEOUT_MS = 2000;
 
 export const ACTION_RETRY_MS = 100;
@@ -19,7 +25,7 @@ export const ACTION_RETRY_MS = 100;
 // just as the time ran out, the action gets one more try. hooks.beforeRetry
 // runs right before each later try, after the wait, and stops the action by
 // throwing: a handler's own action uses it to check that its item is still
-// the one it saw.
+// the one it saw. hooks.signal stops the action before its next try.
 export async function retryUntilActionable(action, timeoutMs, hooks) {
   const onBlocked = hooks?.onBlocked;
   const limit = timeoutMs ?? DEFAULT_ACTION_TIMEOUT_MS;
@@ -28,6 +34,9 @@ export async function retryUntilActionable(action, timeoutMs, hooks) {
   let graced = false;
   let hookMs = 0;
   while (true) {
+    if (hooks?.signal?.aborted) {
+      throw stoppedError(hooks.signal);
+    }
     let result;
     let error = null;
     try {

@@ -237,6 +237,52 @@ const GUARDED_PAGE = `<!doctype html><html><head><title>Guarded</title><style>
   };
 </script></body></html>`;
 
+// A deploy button. The status still says Deployed from last time; a click
+// makes it Deploying, and 900 ms later Deployed again with a log line
+// (?slow: 3 s). ?session shows a session dialog 300 ms in, ?fail an error
+// dialog in place of the success, and ?leave moves the tab elsewhere.
+const DEPLOY_PAGE = `<!doctype html><html><head><title>Deploy</title><style>
+  .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); }
+  .overlay > div { margin: 80px auto; width: 300px; background: #fff; padding: 16px; }
+</style></head><body>
+<button id="deploy">Deploy</button><p id="status">Deployed</p><pre id="log"></pre>
+<script>
+  const params = new URLSearchParams(location.search);
+  const status = document.getElementById("status");
+  function dialog(label, text, button) {
+    const element = document.createElement("div");
+    element.setAttribute("role", "dialog");
+    element.setAttribute("aria-label", label);
+    element.className = "overlay";
+    element.innerHTML = "<div><p></p></div>";
+    element.querySelector("p").textContent = text;
+    if (button) {
+      const close = document.createElement("button");
+      close.textContent = button;
+      close.onclick = () => element.remove();
+      element.firstChild.append(close);
+    }
+    document.body.append(element);
+  }
+  document.getElementById("deploy").onclick = () => {
+    status.textContent = "Deploying";
+    if (params.has("session")) {
+      setTimeout(() => dialog("Session", "Your session is about to expire", "Stay signed in"), 300);
+    }
+    if (params.has("leave")) {
+      setTimeout(() => { location.href = "about:blank"; }, 300);
+    }
+    if (params.has("fail")) {
+      setTimeout(() => dialog("Error", "Deploy failed: quota exceeded", null), 600);
+    } else {
+      setTimeout(() => {
+        status.textContent = "Deployed";
+        document.getElementById("log").textContent = "build 42 ok";
+      }, params.has("slow") ? 3000 : 900);
+    }
+  };
+</script></body></html>`;
+
 function startPages() {
   const pages = {
     "/team": TEAM_PAGE,
@@ -245,6 +291,7 @@ function startPages() {
     "/app": APP_PAGE,
     "/boxes": BOXES_PAGE,
     "/guarded": GUARDED_PAGE,
+    "/deploy": DEPLOY_PAGE,
   };
   const server = http.createServer(async (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
@@ -888,6 +935,174 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       });
     },
   );
+
+  // The deploy is done when the status says so again; what was there
+  // before the click is the baseline.
+  const done = (existing) => ({
+    name: "done",
+    items: "#status",
+    key: "presence",
+    existing,
+    where: { text: { equals: "Deployed" } },
+  });
+  const dialogs = {
+    name: "dialog",
+    items: "role=dialog",
+    steps: [
+      {
+        tool: "if",
+        arguments: {
+          condition: { textIncludes: "session is about to expire" },
+          then: [
+            { tool: "click", arguments: { selector: "text=Stay signed in" } },
+          ],
+          elseIf: [
+            {
+              condition: { textIncludes: "Deploy failed" },
+              then: [
+                {
+                  tool: "return",
+                  arguments: { read: { message: { selector: "p" } } },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  const deploy = (timeoutMs = 8000) => [
+    { tool: "click", arguments: { selector: "#deploy" } },
+    {
+      tool: "watch",
+      arguments: { until: ["done"], timeoutMs, everyMs: 250 },
+    },
+    { tool: "read_text", arguments: { selector: "#log" } },
+  ];
+
+  await t.test(
+    "watch waits for its goal while a handler deals with a dialog",
+    async () => {
+      const result = await call("run_steps", {
+        sessionId: await open("/deploy?session"),
+        steps: deploy(),
+        handlers: [done("baseline"), dialogs],
+      });
+      assert.equal(result.ok, true, JSON.stringify({ ...result, changes: 0 }));
+      const [, watch, log] = result.steps;
+      assert.equal(watch.result.goal.name, "done");
+      assert.deepEqual(watch.result.goal.fields, { text: "Deployed" });
+      assert.ok(
+        watch.result.waitedMs >= 600,
+        `waited ${watch.result.waitedMs}`,
+      );
+      assert.deepEqual(result.handled, { dialog: 1 });
+      assert.match(JSON.stringify(log.result), /build 42 ok/);
+      assert.equal(result.stoppedByHandler, undefined);
+    },
+  );
+
+  await t.test(
+    "a return that is not the goal stops the batch during the wait",
+    async () => {
+      const result = await call("run_steps", {
+        sessionId: await open("/deploy?fail"),
+        steps: deploy(),
+        handlers: [done("baseline"), dialogs],
+      });
+      assert.equal(result.ok, false);
+      assert.equal(result.ranSteps, 2);
+      assert.deepEqual(result.stoppedByHandler, {
+        name: "dialog",
+        fields: { text: "Deploy failed: quota exceeded" },
+        returned: { message: "Deploy failed: quota exceeded" },
+      });
+      assert.equal(result.page, undefined);
+    },
+  );
+
+  await t.test(
+    "a watch that runs out of time is waited for again in the next call",
+    async () => {
+      const sessionId = await open("/deploy?slow");
+      const first = await call("run_steps", {
+        sessionId,
+        steps: deploy(1000),
+        handlers: [done("baseline"), dialogs],
+      });
+      assert.equal(first.ok, false);
+      assert.equal(first.steps[1].result.timedOut, true);
+      assert.match(first.steps[1].error, /done did not return within 1000ms/);
+      assert.equal(first.ranSteps, 2, "the log was not read");
+      // A timeout is an answer, not a failure to describe.
+      assert.equal(first.page, undefined);
+
+      // The same wait alone; what became true meanwhile counts, so the
+      // goal fires for what is there.
+      const second = await call("run_steps", {
+        sessionId,
+        steps: deploy().slice(1),
+        handlers: [done("fire"), dialogs],
+      });
+      assert.equal(second.ok, true, JSON.stringify(second.steps));
+      assert.equal(second.steps[0].result.goal.name, "done");
+      assert.match(JSON.stringify(second.steps[1].result), /build 42 ok/);
+    },
+  );
+
+  await t.test(
+    "a goal that already holds skips what is ahead of the wait",
+    async () => {
+      const sessionId = await open("/deploy");
+      // With existing fire, the status left from last time is the goal.
+      const result = await call("run_steps", {
+        sessionId,
+        steps: deploy(),
+        handlers: [done("fire"), dialogs],
+      });
+      assert.equal(result.ok, true, JSON.stringify(result.steps));
+      assert.match(result.steps[0].skipped, /goal done was reached/);
+      assert.equal(result.steps[1].result.goal.name, "done");
+      assert.equal(result.ranSteps, 2);
+      assert.equal(result.skippedSteps, 1);
+      assert.equal(
+        await evaluate(sessionId, 'document.getElementById("log").textContent'),
+        "",
+        "Deploy was not clicked",
+      );
+    },
+  );
+
+  await t.test("a watch ends when the tab leaves its origin", async () => {
+    const result = await call("run_steps", {
+      sessionId: await open("/deploy?leave"),
+      steps: deploy(),
+      handlers: [done("baseline"), dialogs],
+    });
+    assert.equal(result.ok, false);
+    assert.equal(
+      result.steps[1].result.leftOrigin,
+      true,
+      JSON.stringify({ ...result, changes: 0 }),
+    );
+    assert.match(result.steps[1].error, /the tab left http:\/\/127\.0\.0\.1/);
+  });
+
+  await t.test("a page of another origin is not read", async () => {
+    const sessionId = await open("/deploy");
+    const triggers = [
+      { name: "status", items: "#status", fields: { text: {} }, key: ["text"] },
+    ];
+    const here = await manager.readTriggers(sessionId, triggers, {
+      origin: pages.origin,
+    });
+    assert.equal(here.triggers[0].items[0].fields.text, "Deployed");
+    const elsewhere = await manager.readTriggers(sessionId, triggers, {
+      origin: "https://accounts.example",
+    });
+    assert.deepEqual(elsewhere.triggers, []);
+    assert.equal(elsewhere.origin, pages.origin);
+  });
 
   await t.test("run_tabs waits for what a tab's page loads", async () => {
     const result = await call("run_tabs", {

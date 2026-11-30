@@ -24,42 +24,42 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 
 ## Tool List
 
-| Group               | Tool                                                         | What it does                                                                                                                          |
-| ------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Browser and tabs    | `browser_status`                                             | Reports whether the browser endpoint answers and how many sessions are attached.                                                      |
-|                     | `ensure_browser`                                             | Reuses a running browser or launches one, and can open a URL, in one call.                                                            |
-|                     | `launch_browser`                                             | Launches a debug-enabled browser and can return a doctor report.                                                                      |
-|                     | `list_tabs`, `new_tab`, `close_tab`                          | List, open, and close tabs.                                                                                                           |
-|                     | `attach_tab`, `detach_tab`, `list_sessions`                  | Attach by target id or URL, returning the snapshot and buffering console and network events; detach; list sessions.                   |
-| Act                 | `navigate`, `reload`                                         | Load a URL or reload, waiting for interactive or complete load.                                                                       |
-|                     | `click`, `hover`                                             | Real mouse input at the element's center or at `x`, `y`; any button, double clicks; waits for a covered element.                      |
-|                     | `drag`                                                       | Press, move in steps, and release, between elements or points; handles HTML5 drag and drop.                                           |
-|                     | `type`                                                       | Real text input, replacing the content unless `clear` is false. Date, time, color, and range inputs get their value set directly.     |
-|                     | `select`                                                     | Picks an option in a `<select>` by value or label.                                                                                    |
-|                     | `upload_file`                                                | Sets files on a file input, or the chooser a button opens (Chromium), from allowed directories.                                       |
-|                     | `press_key`                                                  | Real key presses and combinations such as `Enter` or `Shift+Tab`.                                                                     |
-|                     | `scroll`, `set_viewport`                                     | Scroll the page, an element into view, or with a real wheel at a point; override the viewport size.                                   |
-|                     | `set_dialog_answers`                                         | Chooses whether `confirm` and `prompt` dialogs are accepted or dismissed, and what a prompt returns.                                  |
-| Wait and batch      | `wait_for`                                                   | Waits for selector state, element text, URL, ready state, or a JavaScript expression, or for the first of several outcomes (`anyOf`). |
-|                     | `run_steps`                                                  | Runs up to 50 steps in one call, with `sleep`, `if`/`elseIf`/`else`, `repeat … until`, and `handlers` for what appears meanwhile.     |
-|                     | `run_tabs`                                                   | Runs step lists in up to 8 tabs at once, opening tabs for URLs, and returns every tab's results together.                             |
-| Inspect             | `get_page_state`                                             | URL, title, ready state, viewport, and scroll position.                                                                               |
-|                     | `get_snapshot`                                               | The visible headings and controls, one line each with a ref (`e12`) that any tool accepts as `ref=e12`.                               |
-|                     | `get_document`, `inspect_element`                            | The DOM tree, or one element's box, visibility, role, accessible name, and styles.                                                    |
-|                     | `read_text`                                                  | The readable text of the page's main content or one element, and optionally its links.                                                |
-|                     | `query_elements`                                             | Every element a locator matches, each with a ref and a line, and on request its box, attributes, and computed styles.                 |
-|                     | `take_screenshot`                                            | The page or one element, as base64, an image block, or a file.                                                                        |
-|                     | `evaluate_js`                                                | Runs JavaScript in the page (on by default; `MCP_BROWSER_ENABLE_EVAL=0` removes it).                                                  |
-| Console and network | `get_console_messages`, `get_network_requests`, `get_events` | Buffered console messages, network requests (including ones the page made before it was attached), and events.                        |
-|                     | `set_network`                                                | Blocks or mocks requests by URL pattern, adds request headers, or emulates offline and slow networks.                                 |
-| Performance         | `get_performance`                                            | Load timing, rated Web Vitals, long tasks, slowest resources, and Chromium's counters.                                                |
-|                     | `record_trace`                                               | Records a Chromium trace to a file DevTools' Performance panel opens.                                                                 |
-|                     | `record_video`                                               | Records what a Chromium tab shows to an MP4, encoded with ffmpeg.                                                                     |
-|                     | `get_har`                                                    | Buffered network activity as HAR-like JSON.                                                                                           |
-| Session state       | `get_cookies`, `get_storage`                                 | Page-visible cookies and web storage.                                                                                                 |
-|                     | `capture_session_snapshot`, `restore_session_snapshot`       | Save cookies and storage, and restore them later on the same origin.                                                                  |
-|                     | `compare_page_state`, `compare_selector`                     | Compare two attached sessions, for example Chrome against Firefox.                                                                    |
-|                     | `capture_debug_report`                                       | Page state, storage summary, recent console and network, and a screenshot in one bundle.                                              |
+| Group               | Tool                                                         | What it does                                                                                                                                                       |
+| ------------------- | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Browser and tabs    | `browser_status`                                             | Reports whether the browser endpoint answers and how many sessions are attached.                                                                                   |
+|                     | `ensure_browser`                                             | Reuses a running browser or launches one, and can open a URL, in one call.                                                                                         |
+|                     | `launch_browser`                                             | Launches a debug-enabled browser and can return a doctor report.                                                                                                   |
+|                     | `list_tabs`, `new_tab`, `close_tab`                          | List, open, and close tabs.                                                                                                                                        |
+|                     | `attach_tab`, `detach_tab`, `list_sessions`                  | Attach by target id or URL, returning the snapshot and buffering console and network events; detach; list sessions.                                                |
+| Act                 | `navigate`, `reload`                                         | Load a URL or reload, waiting for interactive or complete load.                                                                                                    |
+|                     | `click`, `hover`                                             | Real mouse input at the element's center or at `x`, `y`; any button, double clicks; waits for a covered element.                                                   |
+|                     | `drag`                                                       | Press, move in steps, and release, between elements or points; handles HTML5 drag and drop.                                                                        |
+|                     | `type`                                                       | Real text input, replacing the content unless `clear` is false. Date, time, color, and range inputs get their value set directly.                                  |
+|                     | `select`                                                     | Picks an option in a `<select>` by value or label.                                                                                                                 |
+|                     | `upload_file`                                                | Sets files on a file input, or the chooser a button opens (Chromium), from allowed directories.                                                                    |
+|                     | `press_key`                                                  | Real key presses and combinations such as `Enter` or `Shift+Tab`.                                                                                                  |
+|                     | `scroll`, `set_viewport`                                     | Scroll the page, an element into view, or with a real wheel at a point; override the viewport size.                                                                |
+|                     | `set_dialog_answers`                                         | Chooses whether `confirm` and `prompt` dialogs are accepted or dismissed, and what a prompt returns.                                                               |
+| Wait and batch      | `wait_for`                                                   | Waits for selector state, element text, URL, ready state, or a JavaScript expression, or for the first of several outcomes (`anyOf`).                              |
+|                     | `run_steps`                                                  | Runs up to 50 steps in one call, with `sleep`, `if`/`elseIf`/`else`, `repeat … until`, `handlers` for what appears meanwhile, and `watch` to wait for one of them. |
+|                     | `run_tabs`                                                   | Runs step lists in up to 8 tabs at once, opening tabs for URLs, and returns every tab's results together.                                                          |
+| Inspect             | `get_page_state`                                             | URL, title, ready state, viewport, and scroll position.                                                                                                            |
+|                     | `get_snapshot`                                               | The visible headings and controls, one line each with a ref (`e12`) that any tool accepts as `ref=e12`.                                                            |
+|                     | `get_document`, `inspect_element`                            | The DOM tree, or one element's box, visibility, role, accessible name, and styles.                                                                                 |
+|                     | `read_text`                                                  | The readable text of the page's main content or one element, and optionally its links.                                                                             |
+|                     | `query_elements`                                             | Every element a locator matches, each with a ref and a line, and on request its box, attributes, and computed styles.                                              |
+|                     | `take_screenshot`                                            | The page or one element, as base64, an image block, or a file.                                                                                                     |
+|                     | `evaluate_js`                                                | Runs JavaScript in the page (on by default; `MCP_BROWSER_ENABLE_EVAL=0` removes it).                                                                               |
+| Console and network | `get_console_messages`, `get_network_requests`, `get_events` | Buffered console messages, network requests (including ones the page made before it was attached), and events.                                                     |
+|                     | `set_network`                                                | Blocks or mocks requests by URL pattern, adds request headers, or emulates offline and slow networks.                                                              |
+| Performance         | `get_performance`                                            | Load timing, rated Web Vitals, long tasks, slowest resources, and Chromium's counters.                                                                             |
+|                     | `record_trace`                                               | Records a Chromium trace to a file DevTools' Performance panel opens.                                                                                              |
+|                     | `record_video`                                               | Records what a Chromium tab shows to an MP4, encoded with ffmpeg.                                                                                                  |
+|                     | `get_har`                                                    | Buffered network activity as HAR-like JSON.                                                                                                                        |
+| Session state       | `get_cookies`, `get_storage`                                 | Page-visible cookies and web storage.                                                                                                                              |
+|                     | `capture_session_snapshot`, `restore_session_snapshot`       | Save cookies and storage, and restore them later on the same origin.                                                                                               |
+|                     | `compare_page_state`, `compare_selector`                     | Compare two attached sessions, for example Chrome against Firefox.                                                                                                 |
+|                     | `capture_debug_report`                                       | Page state, storage summary, recent console and network, and a screenshot in one bundle.                                                                           |
 
 ## Browser And Tab Tools
 
@@ -313,7 +313,80 @@ After a navigation the new page starts afresh: a banner that looks the same as t
 
 The result reports what the handlers did, leaving out what is empty: `handled` (`{ "cookies": 1 }`), `ignored` and `stale` counts, and `handlerFaults`. After a `return` the result has `ok: false`, `stoppedByHandler` (`name`, the element's `fields`, and `returned`), and no `page` field, and no later step runs even with `continueOnError`. A handler step that fails makes the waiting step fail with an error naming the handler, which stops the batch unless `continueOnError` is true; at the checks before the first step and after the last it is reported in `handlerFaults` as `steps-failed` with the handler's `name`, and does not change `ok`.
 
-Guards that report a fault in `handlerFaults`: more than 5 new elements in one check (`burst`: the key is probably unstable), 10 runs within 10 minutes (`max-runs`: its steps bring its own trigger back), and a bad `items` selector or elements that all lack a key field (`invalid-items`); each of these turns the handler off for the rest of the batch. More than 500 matching elements is reported once as `item-limit`: only the first 500 are read. At most 5 handlers, each with at most 20 steps and `if` nested 3 deep. Handlers belong to `run_steps`; `run_tabs` does not take them.
+Guards that report a fault in `handlerFaults`: more than 5 new elements in one check (`burst`: the key is probably unstable), 10 runs within 10 minutes (`max-runs`: its steps bring its own trigger back), and a bad `items` selector or elements that all lack a key field (`invalid-items`); each of these turns the handler off for the rest of the batch. More than 500 matching elements is reported once as `item-limit`: only the first 500 are read. At most 5 handlers, each with at most 20 steps and `if` nested 3 deep. Handlers belong to `run_steps`; `run_tabs` does not take them. A check that the page does not answer within 10 seconds fails the step that was waiting, and the handlers do nothing more in that batch.
+
+### Waiting for a handler: the `watch` step
+
+A batch often ends with a wait for a result: a deploy to finish, a payment to go through, a reply to appear. The `watch` step waits for one of the batch's handlers to return, while the other handlers go on dealing with what gets in the way:
+
+```json
+{
+  "steps": [
+    { "tool": "click", "arguments": { "selector": "text=Deploy" } },
+    { "tool": "watch", "arguments": { "until": ["done"], "timeoutMs": 50000 } },
+    { "tool": "read_text", "arguments": { "selector": "#log" } }
+  ],
+  "handlers": [
+    {
+      "name": "done",
+      "items": "#status",
+      "key": "presence",
+      "existing": "baseline",
+      "where": { "text": { "equals": "Deployed" } }
+    },
+    {
+      "name": "dialog",
+      "items": "role=dialog",
+      "steps": [
+        {
+          "tool": "if",
+          "arguments": {
+            "condition": { "textIncludes": "session is about to expire" },
+            "then": [
+              {
+                "tool": "click",
+                "arguments": { "selector": "text=Stay signed in" }
+              }
+            ],
+            "elseIf": [
+              {
+                "condition": { "textIncludes": "Deploy failed" },
+                "then": [
+                  {
+                    "tool": "return",
+                    "arguments": { "read": { "message": { "selector": "p" } } }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}
+```
+
+Here the session dialog is clicked away and the wait goes on, a failure dialog stops the batch with its message, any other dialog is left alone, and when the status says `Deployed` the batch goes on to read the log.
+
+`until` names the handlers whose return the step waits for: the batch's goals. `timeoutMs` (default 30000, at most 600000) is how long to wait, and `everyMs` (default 1000, 250 to 10000) how often the page is looked at. The step is a top-level step of `run_steps`, one per batch, and needs `handlers`.
+
+| What happens while it waits                               | Result                                                                                                                                                                      |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A goal returns                                            | The step completes with `result.goal` (`name`, `fields`, and `returned` when a `return` step ran), and the batch goes on. The goals are then off for the rest of the batch. |
+| Another handler returns                                   | The batch stops, with `stoppedByHandler`, as anywhere else.                                                                                                                 |
+| A handler acts, or ignores what it saw                    | The wait goes on; `handled` and `ignored` count it.                                                                                                                         |
+| Time runs out                                             | The step fails with `result.timedOut`. No `page` field is added for this: it is an answer, and the next call is usually the same wait again.                                |
+| Every goal has been turned off by a fault                 | The step fails at once with `result.noGoal`.                                                                                                                                |
+| The tab leaves the origin it was on when the wait started | The step fails with `result.leftOrigin`; nothing is read or done on the other page.                                                                                         |
+
+**A goal belongs to the `watch` step wherever it is seen.** If a goal returns before the step is reached, say because the page was that fast, the steps still ahead of the `watch` step are skipped (each listed with `skipped`), and the step completes at once.
+
+**A goal that may already hold needs `"existing": "baseline"`.** A status left over from the last deploy looks the same as this one's. With the default `"fire"` it counts, and the click is skipped; with `"baseline"` what is there at the start is only remembered, and the goal fires when it comes back after having been gone. Better still is a goal tied to this run, such as a build number.
+
+**A wait longer than one call** is the same call made again: `run_steps` with the same `handlers` and the `watch` step alone, this time with `"existing": "fire"` on the goal, so that what became true in between counts. Clients cap how long one call may run (Codex 60 seconds by default), so keep `timeoutMs` under that. What does not carry over from one call to the next: something that came and went in between, which rows of a list are new, `refire: "never"`, and the `max-runs` count.
+
+The step looks at the page on a timer; it is a sample, not a recording. A state that comes and goes between two looks is not seen, and the step starts looking at once, without first waiting for the page to settle, so that what it waits for cannot slip by. When the client cancels the call, the wait ends and nothing more is done.
 
 `set_dialog_answers` is the same idea for the browser's own `alert`, `confirm`, and `prompt` dialogs, which are not elements in the page.
 

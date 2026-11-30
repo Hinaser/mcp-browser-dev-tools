@@ -1,7 +1,9 @@
 import { CHANGE_REPORTING_TOOLS } from "./action-changes.mjs";
+import { stoppedError } from "./action-retry.mjs";
 import {
   HandlerSet,
   HandlerStop,
+  LeftOrigin,
   handlersProperty,
   prepareHandlers,
 } from "./handlers.mjs";
@@ -43,6 +45,13 @@ export const MAX_SLEEP_MS = 30_000;
 export const MAX_IF_TIMEOUT_MS = 30_000;
 
 export const IF_POLL_INTERVAL_MS = 100;
+
+export const DEFAULT_WATCH_TIMEOUT_MS = 30_000;
+
+export const MAX_WATCH_TIMEOUT_MS = 600_000;
+
+// How often a watch step looks at the page.
+export const DEFAULT_WATCH_EVERY_MS = 1000;
 
 // Most readings one handler check takes while handlers keep acting.
 export const MAX_HANDLER_ROUNDS = 3;
@@ -118,6 +127,27 @@ export function repeatStepSchema(conditionOptions) {
   };
 }
 
+export function watchStepSchema() {
+  return {
+    type: "object",
+    properties: {
+      until: {
+        type: "array",
+        minItems: 1,
+        items: { type: "string" },
+      },
+      timeoutMs: {
+        type: "integer",
+        minimum: 1,
+        maximum: MAX_WATCH_TIMEOUT_MS,
+      },
+      everyMs: { type: "integer", minimum: 250, maximum: 10_000 },
+    },
+    required: ["until"],
+    additionalProperties: false,
+  };
+}
+
 // Without stepTools, the schema leaves the tool names out: the definitions
 // clients see describe them in a few words, and prepareSteps still checks
 // each step against the full list.
@@ -127,7 +157,9 @@ export function stepSchema(stepTools = null) {
     properties: {
       tool: {
         type: "string",
-        ...(stepTools ? { enum: ["sleep", "if", "repeat", ...stepTools] } : {}),
+        ...(stepTools
+          ? { enum: ["sleep", "if", "repeat", "watch", ...stepTools] }
+          : {}),
         description: "A tool that takes sessionId, or sleep, if, repeat.",
       },
       arguments: {
@@ -340,6 +372,41 @@ export class StepRunner {
         return { tool: step.tool, args: stepArgs };
       }
 
+      if (step.tool === "watch") {
+        if (!context.watch) {
+          throw new Error(
+            `${stepPath}: watch waits for one of run_steps' handlers to return, so it needs handlers and is not a run_tabs step`,
+          );
+        }
+        if (depth > 0) {
+          throw new Error(
+            `${stepPath}: watch must be a top-level step, not inside if or repeat`,
+          );
+        }
+        if (context.watch.step) {
+          throw new Error(`${stepPath}: a batch takes one watch step`);
+        }
+        validateValue(path, stepArgs, watchStepSchema());
+        const unknown = stepArgs.until.filter(
+          (name) => !context.watch.handlers.includes(name),
+        );
+        if (
+          unknown.length > 0 ||
+          new Set(stepArgs.until).size !== stepArgs.until.length
+        ) {
+          throw new Error(
+            `${path}.until must name handlers of this call, each once: ${context.watch.handlers.join(", ")}`,
+          );
+        }
+        context.watch.step = {
+          tool: "watch",
+          until: stepArgs.until,
+          timeoutMs: stepArgs.timeoutMs ?? DEFAULT_WATCH_TIMEOUT_MS,
+          everyMs: stepArgs.everyMs ?? DEFAULT_WATCH_EVERY_MS,
+        };
+        return context.watch.step;
+      }
+
       if (
         (step.tool === "if" || step.tool === "repeat") &&
         depth >= MAX_STEP_DEPTH
@@ -497,9 +564,10 @@ export class StepRunner {
       }
     }
     await this.stopWatching(context);
-    // run_tabs aborts the signal when a tab times out; read nothing more.
+    // The signal aborts when the call is cancelled, the client goes away,
+    // or run_tabs runs out of time for the tab; read nothing more.
     if (context.signal?.aborted) {
-      throw new Error("stopped: the tab timed out");
+      throw stoppedError(context.signal);
     }
     return {
       settledMs: Date.now() - startedAt,
@@ -600,11 +668,19 @@ export class StepRunner {
       const steps = await this.executeSteps(step.steps, context);
       if (context.signal?.aborted) {
         runs.push({ pass, steps });
-        return finish(false, false, { error: "stopped: the tab timed out" });
+        return finish(false, false, {
+          error: stoppedError(context.signal).message,
+        });
       }
       if (!steps.every((result) => result.ok)) {
         runs.push({ pass, steps });
         return finish(false, false);
+      }
+      // A goal of the batch's watch step was reached: nothing more is done
+      // before that step.
+      if (this.goalLatched(context)) {
+        runs.push({ pass, steps });
+        return finish(true, false);
       }
 
       let until;
@@ -648,7 +724,7 @@ export class StepRunner {
     // check; no branch is taken then.
     const stopped = () => ({
       ok: false,
-      error: "stopped: the tab timed out",
+      error: stoppedError(context.signal).message,
       result: { matched: false, branch: null, checked, steps: [] },
     });
     while (true) {
@@ -726,6 +802,17 @@ export class StepRunner {
     if (step.tool === "repeat") {
       return this.runRepeatStep(step, context);
     }
+    if (step.tool === "watch") {
+      try {
+        return await this.runWatchStep(step, context);
+      } finally {
+        // However the wait ended, it is over: its goals do not latch for a
+        // step that is no longer ahead, nor stop the steps after it.
+        context.watchDone = true;
+        context.latched = null;
+        context.handlers.turnOff(step.until);
+      }
+    }
 
     let result;
     let settled = null;
@@ -764,6 +851,11 @@ export class StepRunner {
           settled = { ...settled, ...(await this.settlePage(context)) };
         }
       }
+      // Told to stop while the handlers or the page were being waited for:
+      // the step does not start. Most tools would not notice the signal.
+      if (context.signal?.aborted) {
+        throw stoppedError(context.signal);
+      }
       // run_tabs prepares steps before it opens their tab, so the session
       // comes from the context rather than the prepared arguments.
       // The batch reports its changes once, at the end.
@@ -774,6 +866,7 @@ export class StepRunner {
             { ...step.args, sessionId: context.sessionId },
             {
               reportChanges: false,
+              signal: context.signal,
               ...(context.handlers
                 ? { onBlocked: () => this.checkHandlers(context) }
                 : {}),
@@ -811,23 +904,211 @@ export class StepRunner {
     return entry;
   }
 
-  async executeSteps(steps, context) {
+  // Whether a goal of the batch's watch step returned before that step
+  // was reached. Its return belongs to the watch step, so it does not stop
+  // the batch; what is left ahead of the watch step is skipped.
+  goalLatched(context) {
+    return Boolean(context.latched) && !context.watchDone;
+  }
+
+  // Waits for one of the goals to return. Handlers are checked every
+  // everyMs, one reading at a time; what they handle or ignore meanwhile
+  // does not end the wait.
+  async runWatchStep(step, context) {
+    const startedAt = Date.now();
+    const waited = () => ({ waitedMs: Date.now() - startedAt });
+    const handlers = context.handlers;
+    const reached = (goal) => {
+      context.watchDone = true;
+      context.latched = null;
+      // Its job is done: it does not stop the steps after the wait.
+      handlers.turnOff(step.until);
+      return { ok: true, result: { goal, ...waited() } };
+    };
+    if (context.latched) {
+      return reached(context.latched);
+    }
+
+    // Start looking at once. Waiting for the page to settle first, as a
+    // step that reads the page does, would let what is waited for come and
+    // go unseen while the page's own timers run. The watches of earlier
+    // steps end here; the batch's changes are settled when it ends.
+    await this.stopWatching(context);
+    context.settling = null;
+
+    const deadline = startedAt + step.timeoutMs;
+    const timedOut = () => ({
+      ok: false,
+      error: `${step.until.join(", ")} did not return within ${step.timeoutMs}ms`,
+      result: { timedOut: true, ...waited() },
+    });
+    const cancelled = () => ({
+      ok: false,
+      error: stoppedError(context.signal).message,
+      result: waited(),
+    });
+    // Nothing the wait asks of the browser may hold it past its time or
+    // past a cancel: the answer is raced against both, and what answers
+    // too late is dropped.
+    const late = Symbol("late");
+    const aborted = Symbol("aborted");
+    const bounded = (work, limitMs) => {
+      let timer;
+      let onAbort;
+      const signal = context.signal;
+      return Promise.race([
+        work,
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(late), Math.max(0, limitMs));
+        }),
+        new Promise((resolve) => {
+          if (!signal) {
+            return;
+          }
+          onAbort = () => resolve(aborted);
+          if (signal.aborted) {
+            onAbort();
+          } else {
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
+        }),
+      ]).finally(() => {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+      });
+    };
+
+    const state = this.browserAdapter.getPageState(context.sessionId);
+    // Dropped when it answers too late, whatever it answers.
+    state.catch(() => {});
+    const page = await bounded(state, deadline - Date.now());
+    if (page === aborted) {
+      return cancelled();
+    }
+    if (page === late) {
+      return timedOut();
+    }
+    try {
+      handlers.pinOrigin(new URL(page.url).origin);
+    } catch {
+      // A page without an origin of its own, such as about:blank.
+      handlers.pinOrigin(null);
+    }
+    try {
+      while (true) {
+        if (context.signal?.aborted) {
+          return cancelled();
+        }
+        // Checked before every reading: none starts once the time is up.
+        if (Date.now() >= deadline) {
+          return timedOut();
+        }
+        if (!handlers.viable(step.until)) {
+          return {
+            ok: false,
+            error: `no goal can fire any more: ${step.until.join(", ")} turned off by a fault`,
+            result: { noGoal: true, ...waited() },
+          };
+        }
+
+        // A reading has its own time limit and fails when it passes it;
+        // here it also has what is left of the wait's.
+        const outcome = await bounded(
+          handlers.check().then(
+            () => null,
+            (error) => error,
+          ),
+          deadline - Date.now(),
+        );
+        if (outcome === aborted || outcome === late) {
+          // The reading is given up on, and must not act on the page when
+          // it does answer.
+          handlers.halt();
+          if (outcome === aborted) {
+            return cancelled();
+          }
+          return timedOut();
+        }
+        if (outcome instanceof HandlerStop) {
+          if (step.until.includes(outcome.handler)) {
+            return reached({ name: outcome.handler, ...outcome.detail });
+          }
+          throw outcome;
+        }
+        if (outcome instanceof LeftOrigin) {
+          return {
+            ok: false,
+            error: `${outcome.message} during the wait; nothing was read or done there`,
+            result: { leftOrigin: true, ...waited() },
+          };
+        }
+        if (outcome) {
+          throw outcome;
+        }
+
+        // When less than an interval is left, the wait ends with it and no
+        // further reading starts. Decided here, not by the clock after the
+        // sleep: a timer can fire a millisecond early.
+        const remainingMs = deadline - Date.now();
+        if (remainingMs <= step.everyMs) {
+          await sleep(Math.max(0, remainingMs), context.signal);
+          return context.signal?.aborted ? cancelled() : timedOut();
+        }
+        await sleep(step.everyMs, context.signal);
+      }
+    } finally {
+      handlers.pinOrigin(null);
+      // What was waited for leaves the page reacting, as an action does.
+      if (context.settles && !context.signal?.aborted) {
+        await this.watchPage(context).catch(() => {});
+        context.settling = { endedAt: Date.now() };
+      }
+    }
+  }
+
+  // top is true for the batch's own list of steps, where a latched goal
+  // skips ahead to the watch step.
+  async executeSteps(steps, context, { top = false } = {}) {
     const results = [];
     for (const [index, step] of steps.entries()) {
-      // run_tabs aborts the signal when a tab times out; start nothing more.
-      // Nor after a handler returned, at any depth.
+      // The signal aborts when the call is cancelled, the client goes away,
+      // or run_tabs runs out of time for the tab; start nothing more. Nor
+      // after a handler returned, at any depth.
       if (context.signal?.aborted || context.stopped) {
         break;
+      }
+      if (this.goalLatched(context) && step.tool !== "watch") {
+        if (!top) {
+          break;
+        }
+        results.push({
+          index,
+          tool: step.tool,
+          durationMs: 0,
+          ok: true,
+          skipped: `goal ${context.latched.name} was reached`,
+        });
+        continue;
       }
       const startedAt = Date.now();
       let entry;
       try {
         entry = await this.runStep(step, context);
       } catch (error) {
-        if (error instanceof HandlerStop) {
+        if (!(error instanceof HandlerStop)) {
+          entry = { ok: false, error: error.message };
+        } else if (context.goals?.has(error.handler) && !context.watchDone) {
+          // The step was waiting, not acting: an action retries only before
+          // it sends input.
+          context.latched ??= { name: error.handler, ...error.detail };
+          entry = {
+            ok: true,
+            skipped: `goal ${context.latched.name} was reached`,
+          };
+        } else {
           context.stopped ??= { name: error.handler, ...error.detail };
+          entry = { ok: false, error: error.message };
         }
-        entry = { ok: false, error: error.message };
       }
 
       results.push({
@@ -864,26 +1145,38 @@ export class StepRunner {
     }
   }
 
-  async runSteps(args) {
+  // options.signal aborts when the call is cancelled or the client goes
+  // away: no further step, retry or handler reaction starts.
+  async runSteps(args, options = {}) {
     const context = {
       sessionId: args.sessionId,
       continueOnError: args.continueOnError === true,
       images: [],
       count: 0,
+      signal: options.signal,
     };
-    // Validate every step, including both branches of each if, first, so a
-    // typo in a late step does not leave the page half-changed.
-    const steps = this.prepareSteps(args.steps, context, "arguments.steps", 0);
-    if (args.handlers?.length) {
-      context.handlers = new HandlerSet({
-        handlers: prepareHandlers(args.handlers, {
+    // Validate everything first, handlers and every step, including both
+    // branches of each if, so a typo in a late step does not leave the page
+    // half-changed. A watch step names handlers, so they come first.
+    const handlers = args.handlers?.length
+      ? prepareHandlers(args.handlers, {
           getTools: this.getTools,
           sessionId: args.sessionId,
-        }),
+        })
+      : null;
+    if (handlers) {
+      context.watch = { handlers: handlers.map(({ name }) => name) };
+    }
+    const steps = this.prepareSteps(args.steps, context, "arguments.steps", 0);
+    if (handlers) {
+      context.handlers = new HandlerSet({
+        handlers,
         sessionId: args.sessionId,
         browserAdapter: this.browserAdapter,
         getTools: this.getTools,
+        signal: options.signal,
       });
+      context.goals = new Set(context.watch.step?.until ?? []);
     }
     // The handlers also get a look where no step is waiting: before the
     // first step, so that what is already there is dealt with or taken as
@@ -896,10 +1189,12 @@ export class StepRunner {
       try {
         await this.checkHandlers(context);
       } catch (error) {
-        if (error instanceof HandlerStop) {
-          context.stopped = { name: error.handler, ...error.detail };
-        } else {
+        if (!(error instanceof HandlerStop)) {
           context.handlers.noteFailure(error);
+        } else if (context.goals.has(error.handler) && !context.watchDone) {
+          context.latched ??= { name: error.handler, ...error.detail };
+        } else {
+          context.stopped = { name: error.handler, ...error.detail };
         }
       }
     };
@@ -913,7 +1208,7 @@ export class StepRunner {
           ? await this.changeTracker.begin(args.sessionId, batchFrame(steps))
           : null;
       if (!context.stopped) {
-        results = await this.executeSteps(steps, context);
+        results = await this.executeSteps(steps, context, { top: true });
       }
     } finally {
       await this.stopWatching(context);
@@ -932,19 +1227,30 @@ export class StepRunner {
       results.length === steps.length &&
       results.every((result) => result.ok);
 
+    // Steps skipped because a goal was reached early are listed, but did
+    // not run.
+    const ranSteps = results.filter((result) => !result.skipped).length;
+    // A watch step that ran out of time is an answer, and the next call is
+    // usually the same wait again: like a handler's return, a stop that was
+    // written to happen, it does not get the page's controls that a failure
+    // does.
+    const failed = results.filter((result) => !result.ok);
+    const onlyTimedOut =
+      failed.length === 1 &&
+      failed[0].tool === "watch" &&
+      failed[0].result?.timedOut === true;
+
     return {
       value: {
         sessionId: args.sessionId,
         ok,
-        ranSteps: results.length,
-        skippedSteps: steps.length - results.length,
+        ranSteps,
+        skippedSteps: steps.length - ranSteps,
         steps: results,
         ...context.handlers?.summary(),
-        // A handler's return is a stop it was written to make, so the
-        // page's controls are not added as they are after a failure.
         ...(context.stopped ? { stoppedByHandler: context.stopped } : {}),
         ...changes,
-        ...(ok || context.stopped
+        ...(ok || context.stopped || onlyTimedOut
           ? {}
           : await this.describePageAfterFailure(args.sessionId)),
       },
@@ -959,10 +1265,10 @@ export function runStepsTool(runner) {
     {
       definition: {
         name: "run_steps",
-        description: `Run session tools in order in one call; prefer it to separate calls for the actions you already know, such as every field of a form: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else, timeoutMs}, which branches on wait_for fields, checked once or until one holds within timeoutMs; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. A step that reads the page after an action or navigation first waits for the page to settle, so it needs no sleep.`,
+        description: `Run session tools in order in one call; prefer it to separate calls for the actions you already know, such as every field of a form: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else, timeoutMs}, which branches on wait_for fields, checked once or until one holds within timeoutMs; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. A step that reads the page after an action or navigation first waits for the page to settle, so it needs no sleep. watch {until: [handler names], timeoutMs} waits for one of those handlers to return.`,
         inputSchema: runStepsInputSchema(),
       },
-      handler: async (args) => runner.runSteps(args),
+      handler: async (args, options) => runner.runSteps(args, options),
       formatResult: asImageToolResult,
     },
   ];

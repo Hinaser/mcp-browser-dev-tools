@@ -16,6 +16,9 @@ export const HANDLER_MAX_RUNS = 10;
 
 export const HANDLER_RUNS_WINDOW_MS = 600_000;
 
+// A reading that has not answered by then is given up on.
+export const HANDLER_READ_TIMEOUT_MS = 10_000;
+
 const NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 // What a handler may do without anyone watching each step: act on an
@@ -358,6 +361,16 @@ export class HandlerFailure extends Error {
   }
 }
 
+// The page is no longer on the origin the handlers were pinned to: nothing
+// was read from it and nothing done.
+export class LeftOrigin extends Error {
+  constructor(from, to) {
+    super(`the tab left ${from} for ${to}`);
+    this.from = from;
+    this.to = to;
+  }
+}
+
 // The item a reaction was started for is gone or is no longer the same.
 class StaleItem extends Error {}
 
@@ -368,7 +381,16 @@ function isStaleRef(message) {
 // The handlers of one run_steps batch: what each has seen, and what they
 // did. check() takes one reading of the page and reacts to what is new.
 export class HandlerSet {
-  constructor({ handlers, sessionId, browserAdapter, getTools }) {
+  constructor({
+    handlers,
+    sessionId,
+    browserAdapter,
+    getTools,
+    signal,
+    readTimeoutMs = HANDLER_READ_TIMEOUT_MS,
+  }) {
+    this.signal = signal;
+    this.readTimeoutMs = readTimeoutMs;
     this.sessionId = sessionId;
     this.browserAdapter = browserAdapter;
     this.getTools = getTools;
@@ -382,6 +404,11 @@ export class HandlerSet {
       truncated: false,
     }));
     this.documentId = null;
+    // Set while a watch step waits: readings elsewhere are refused.
+    this.origin = null;
+    // Set when a reading was given up on: whatever it still does must not
+    // act on the page.
+    this.halted = false;
     this.handled = new Map();
     this.ignored = 0;
     this.stale = 0;
@@ -391,6 +418,78 @@ export class HandlerSet {
 
   fault(entry, kind, detail = {}) {
     this.faults.push({ name: entry.handler.name, kind, ...detail });
+  }
+
+  halt() {
+    this.halted = true;
+  }
+
+  // No reading, reaction or action starts once the call was told to stop.
+  get stopped() {
+    return this.halted || this.signal?.aborted === true;
+  }
+
+  pinOrigin(origin) {
+    this.origin = origin;
+  }
+
+  turnOff(names) {
+    for (const entry of this.entries) {
+      if (names.includes(entry.handler.name)) {
+        entry.off = true;
+      }
+    }
+  }
+
+  // Whether any of these handlers can still fire.
+  viable(names) {
+    return this.entries.some(
+      (entry) => names.includes(entry.handler.name) && !entry.off,
+    );
+  }
+
+  // The page's answer to a reading, or null when the call was told to stop
+  // meanwhile. A reading that does not answer in time fails. Either way it
+  // is given up on, and the set is halted so that nothing acts on the page
+  // when the answer does come.
+  async readPage(work) {
+    // Dropped when it answers too late, whatever it answers.
+    work.catch(() => {});
+    const signal = this.signal;
+    let timer;
+    let onAbort;
+    try {
+      return await Promise.race([
+        work,
+        new Promise((resolve, reject) => {
+          timer = setTimeout(() => {
+            this.halt();
+            reject(
+              new Error(
+                `the page did not answer a handler reading within ${this.readTimeoutMs}ms`,
+              ),
+            );
+          }, this.readTimeoutMs);
+        }),
+        new Promise((resolve) => {
+          if (!signal) {
+            return;
+          }
+          onAbort = () => {
+            this.halt();
+            resolve(null);
+          };
+          if (signal.aborted) {
+            onAbort();
+          } else {
+            signal.addEventListener("abort", onAbort, { once: true });
+          }
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+    }
   }
 
   // A handler step that failed where no batch step was waiting for it.
@@ -406,21 +505,33 @@ export class HandlerSet {
   // returns, and an error naming the handler when one of its steps fails.
   async check() {
     const active = this.entries.filter((entry) => !entry.off);
-    if (this.checking || active.length === 0) {
+    if (this.checking || active.length === 0 || this.stopped) {
       return false;
     }
     this.checking = true;
     try {
-      const reading = await this.browserAdapter.readTriggers(
-        this.sessionId,
-        active.map(({ handler }) => ({
-          name: handler.name,
-          items: handler.items,
-          fields: handler.fields,
-          where: handler.where,
-          key: handler.key,
-        })),
+      const reading = await this.readPage(
+        this.browserAdapter.readTriggers(
+          this.sessionId,
+          active.map(({ handler }) => ({
+            name: handler.name,
+            items: handler.items,
+            fields: handler.fields,
+            where: handler.where,
+            key: handler.key,
+          })),
+          this.origin ? { origin: this.origin } : {},
+        ),
       );
+      if (!reading) {
+        return false;
+      }
+      if (this.stopped) {
+        return false;
+      }
+      if (this.origin && reading.origin !== this.origin) {
+        throw new LeftOrigin(this.origin, reading.origin);
+      }
       // In a new document nothing seen before is still there: what looks
       // the same, such as the cookie banner of the next page, is new.
       const documentId = reading.documentId ?? null;
@@ -495,6 +606,11 @@ export class HandlerSet {
 
     let acted = false;
     for (const item of fresh) {
+      // Told to stop: nothing more is started, and what was not reacted to
+      // stays new.
+      if (this.stopped) {
+        break;
+      }
       seen.set(item.key, true);
       // An earlier reaction in this check may have changed the page.
       if (!(await this.isFresh(handler, item))) {
@@ -535,11 +651,14 @@ export class HandlerSet {
   // The item as it is now. In another document than the one the reading
   // was taken in, whatever its ref names there is not the item.
   async readItem(item, query) {
-    const now = await this.browserAdapter.readTriggerItem(
-      this.sessionId,
-      item.ref,
-      query,
+    // Bounded as a reading is; told to stop meanwhile, the item counts as
+    // gone, so nothing is sent to it.
+    const now = await this.readPage(
+      this.browserAdapter.readTriggerItem(this.sessionId, item.ref, query),
     );
+    if (!now) {
+      return { found: false };
+    }
     return now.found && (now.documentId ?? null) !== this.documentId
       ? { found: false }
       : now;
@@ -568,10 +687,14 @@ export class HandlerSet {
     // Once the reaction has acted on it, its own actions may have changed
     // its text, so it only has to be there still.
     const ensureItem = async () => {
+      if (this.stopped) {
+        throw new StaleItem();
+      }
       const ok = dispatched
         ? (await this.readItem(item, {})).found
         : await this.isFresh(handler, item);
-      if (!ok) {
+      // Told to stop while that was being read: nothing more is sent.
+      if (!ok || this.stopped) {
         throw new StaleItem();
       }
       fresh = true;
@@ -623,6 +746,11 @@ export class HandlerSet {
           if (!fresh) {
             await ensureItem();
           }
+          // Told to stop, possibly while that check was being made: nothing
+          // more is sent.
+          if (this.stopped) {
+            throw new StaleItem();
+          }
           // The action retries while its element is missing or covered, and
           // only before it sends input; the item is checked again right
           // before each later try.
@@ -634,7 +762,11 @@ export class HandlerSet {
                 selector: scoped(item.ref, step.args.selector),
                 sessionId: this.sessionId,
               },
-              { reportChanges: false, beforeRetry: ensureItem },
+              {
+                reportChanges: false,
+                beforeRetry: ensureItem,
+                signal: this.signal,
+              },
             );
           fresh = false;
           if (result?.found === false) {

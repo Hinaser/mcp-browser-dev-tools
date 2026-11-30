@@ -2568,6 +2568,15 @@ export function pageScript(payload) {
   // through. truncated says that more elements matched than were read, so
   // a key missing from the list is not known to be gone.
   function readTriggers() {
+    // Pinned to an origin, a page of another is not read at all.
+    if (payload.origin && location.origin !== payload.origin) {
+      return {
+        browserFamily: payload.browserFamily,
+        documentId: documentId(),
+        origin: location.origin,
+        triggers: [],
+      };
+    }
     pruneRefs(refRegistry());
     const triggers = payload.triggers.map((trigger) => {
       const { elements, ...resolved } = resolveLocatorAll(trigger.items);
@@ -2609,6 +2618,7 @@ export function pageScript(payload) {
     return {
       browserFamily: payload.browserFamily,
       documentId: documentId(),
+      origin: location.origin,
       triggers,
       nextRef: refRegistry().next,
     };

@@ -18,6 +18,23 @@ release history retroactively.
   covered, and between the polls of `wait_for` and of an `if` with
   `timeoutMs`.
 
+- `run_steps` has a `watch` step that waits for one of the batch's
+  handlers to return, so a batch can start something and wait for its
+  result in the same call while the other handlers deal with what gets in
+  the way: `{"tool":"watch","arguments":{"until":["done"]}}`.
+
+### Fixed
+
+- The server exits when its client closes stdin. With a tab attached, the
+  open browser connection used to keep the process running after the
+  client had gone.
+
+### Changed
+
+- A tool call stops when the client cancels it (`notifications/cancelled`)
+  or goes away: a batch starts no further step, an action makes no further
+  try, a `wait_for` stops looking, and no result is sent for it.
+
 ## [0.5.9] - 2026-11-29
 
 Audited before tagging, the first release to be: the README's check

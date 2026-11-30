@@ -1,3 +1,4 @@
+import { stoppedError } from "./action-retry.mjs";
 import { MAX_RUN_STEPS, stepSchema } from "./run-steps.mjs";
 import { asImageToolResult } from "./tool-results.mjs";
 import { waitUntilProperty, withoutDescriptions } from "./tool-schemas.mjs";
@@ -138,6 +139,14 @@ export class TabRunner {
     const startedAt = Date.now();
     const entry = { index: tab.index, url: tab.url ?? null };
     const controller = new AbortController();
+    // The call being cancelled, or its client going away, stops the tab as
+    // its own timeout does.
+    const stop = () => controller.abort(options.signal.reason);
+    if (options.signal?.aborted) {
+      stop();
+    } else {
+      options.signal?.addEventListener("abort", stop, { once: true });
+    }
     let opened = null;
     let sessionId = tab.sessionId;
 
@@ -198,6 +207,7 @@ export class TabRunner {
       Object.assign(entry, { ok: false, error: error.message });
     } finally {
       timeout.clear();
+      options.signal?.removeEventListener("abort", stop);
     }
 
     if (timedOut) {
@@ -205,7 +215,7 @@ export class TabRunner {
       // and wait for the step in progress to end before this worker moves
       // on, so no more than concurrency tabs are ever busy. Report the steps
       // that ran, so every screenshot in the reply belongs to a step.
-      controller.abort();
+      controller.abort(new Error("the tab timed out"));
       if (opened && !options.keepTabs) {
         await this.closeTab(opened, entry);
       }
@@ -248,7 +258,9 @@ export class TabRunner {
     }
   }
 
-  async runTabs(args, configuredFamily) {
+  // signal aborts when the call is cancelled or the client goes away: the
+  // tabs being worked on stop, and no further tab is started.
+  async runTabs(args, configuredFamily, { signal } = {}) {
     // Validate every tab's steps before opening anything.
     const tabs = this.prepareTabs(args, configuredFamily);
     const options = {
@@ -256,6 +268,7 @@ export class TabRunner {
       continueOnError: args.continueOnError === true,
       keepTabs: args.keepTabs === true,
       timeoutMs: args.timeoutMs ?? DEFAULT_TAB_TIMEOUT_MS,
+      signal,
     };
     const concurrency = Math.min(args.concurrency ?? tabs.length, tabs.length);
     const images = [];
@@ -264,13 +277,21 @@ export class TabRunner {
     const startedAt = Date.now();
     await Promise.all(
       Array.from({ length: concurrency }, async () => {
-        while (next < tabs.length) {
+        while (next < tabs.length && !signal?.aborted) {
           const tab = tabs[next];
           next += 1;
           results[tab.index] = await this.runTab(tab, options, images);
         }
       }),
     );
+    for (const tab of tabs) {
+      results[tab.index] ??= {
+        index: tab.index,
+        url: tab.url ?? null,
+        ok: false,
+        error: stoppedError(signal).message,
+      };
+    }
 
     return {
       value: {
@@ -292,7 +313,8 @@ export function runTabsTool(runner, stepTools, configuredFamily) {
         description: `Run steps in several tabs at once and get every tab's results in one reply: {"tabs":[{"url":"https://a.example","steps":[{"tool":"read_text"}]},{"url":"https://b.example","steps":[{"tool":"read_text"}]}]}. A url tab opens, runs its steps, and closes unless keepTabs; a sessionId tab uses that session. Steps are as in run_steps. A tab that fails or passes timeoutMs does not stop the others.`,
         inputSchema: runTabsInputSchema(stepTools, configuredFamily),
       },
-      handler: async (args) => runner.runTabs(args, configuredFamily),
+      handler: async (args, options) =>
+        runner.runTabs(args, configuredFamily, options),
       formatResult: asImageToolResult,
     },
   ];

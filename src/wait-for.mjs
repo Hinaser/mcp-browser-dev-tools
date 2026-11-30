@@ -1,3 +1,5 @@
+import { stoppedError } from "./action-retry.mjs";
+
 function sleep(ms) {
   return new Promise((resolve) => {
     setTimeout(resolve, ms);
@@ -538,6 +540,7 @@ export async function waitForPageCondition({
   evaluate,
   options,
   onPoll = null,
+  signal = null,
 }) {
   const normalized = normalizeWaitForOptions(options);
   const startedAt = Date.now();
@@ -547,6 +550,9 @@ export async function waitForPageCondition({
   let hookMs = 0;
 
   while (true) {
+    if (signal?.aborted) {
+      throw stoppedError(signal);
+    }
     attempts += 1;
 
     let check;
