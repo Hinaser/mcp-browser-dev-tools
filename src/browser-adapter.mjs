@@ -274,6 +274,10 @@ export class MultiBrowserAdapter {
     return this.delegateSession(sessionId, "watchChanges", [onChange, options]);
   }
 
+  actInBackground(sessionId, options) {
+    return this.delegateSession(sessionId, "actInBackground", [options]);
+  }
+
   uploadFiles(sessionId, selector, files) {
     return this.delegateSession(sessionId, "uploadFiles", [selector, files]);
   }

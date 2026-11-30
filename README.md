@@ -190,6 +190,7 @@ The defaults work for most setups: the server finds a Chromium or Firefox debugg
 - `CDP_BASE_URL` and `FIREFOX_BIDI_WS_URL`: fixed browser endpoints
 - `MCP_BROWSER_USER_DATA_DIR`: the profile to launch browsers with
 - `MCP_BROWSER_ENABLE_EVAL=0`: turn off page JavaScript from the agent (`evaluate_js` and `expression` conditions)
+- `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`: let a `watch` click and type in a background tab of its own while no call is running (off by default)
 
 Every setting, per-client examples, and how the server reuses or launches browsers are in [docs/configuration.md](docs/configuration.md). WSL with a Windows browser, and other platform walkthroughs, are in [docs/setup.md](docs/setup.md).
 

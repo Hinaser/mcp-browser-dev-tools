@@ -337,6 +337,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
     MCP_BROWSER_FAMILY: "chromium",
     CDP_BASE_URL: `http://127.0.0.1:${port}`,
     MCP_BROWSER_TOOLS: "all",
+    MCP_BROWSER_ENABLE_WATCH_REACTIONS: "1",
   });
   const manager = new CdpSessionManager(config);
   const server = new McpBrowserDevToolsServer({
@@ -1319,6 +1320,97 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       await call("unwatch", { name: "own" });
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(await listed(), false);
+    },
+  );
+
+  await t.test(
+    "a watch that acts clicks in its own tab, which stays behind the one in front",
+    async () => {
+      const front = await open("/team?acting");
+      const shown = (sessionId) =>
+        evaluate(
+          sessionId,
+          "document.visibilityState + ' ' + document.hasFocus()",
+        );
+      const frontBefore = await shown(front);
+      const armed = await call("watch", {
+        name: "acting",
+        tab: "own",
+        url: `${pages.origin}/deploy?acting`,
+        reactions: "act",
+        triggers: [
+          {
+            name: "session",
+            items: "[role=dialog]",
+            fields: { text: {} },
+            where: { text: { includes: "about to expire" } },
+            steps: [
+              { tool: "click", arguments: { selector: "text=Stay signed in" } },
+            ],
+          },
+        ],
+      });
+      assert.equal(armed.reactions, "act");
+      // Pinned to the page it was sent to, not to the whole origin.
+      assert.equal(armed.urlPrefix, `${pages.origin}/deploy`);
+      // The browser treats the tab as focused, so its page reads as
+      // visible, and the tab in front is as it was.
+      assert.equal(await shown(armed.sessionId), "visible true");
+      assert.equal(await shown(front), frontBefore);
+
+      // A dialog comes up in the watch's tab, and the watch presses its
+      // button with real input.
+      const waiting = call("watch", { since: armed.cursor, timeoutMs: 8000 });
+      await evaluate(
+        armed.sessionId,
+        `window.pressed = []; addEventListener("pointerdown", (event) => window.pressed.push(event.isTrusted), true);
+         dialog("Session", "Your session is about to expire", "Stay signed in"); 1`,
+      );
+      const first = await waiting;
+      assert.equal(first.event.trigger, "session");
+      assert.equal(first.event.handled, true);
+      assert.match(first.event.fields.text, /about to expire/);
+      assert.equal(
+        await evaluate(
+          armed.sessionId,
+          "document.querySelectorAll('[role=dialog]').length + ' ' + window.pressed.join()",
+        ),
+        "0 true",
+      );
+      assert.equal(await shown(front), frontBefore);
+      const [listed] = (await call("list_watches", {})).watches;
+      assert.equal(listed.reactions, "act");
+      assert.equal(listed.handled, 1);
+
+      // Nobody is there to read a confirm: it is not accepted.
+      assert.equal(
+        await evaluate(armed.sessionId, "confirm('Delete everything?')"),
+        false,
+      );
+
+      // Outside the pages the watch is pinned to, nothing is sent to the
+      // tab, by a call that names its session either.
+      await call("navigate", {
+        sessionId: armed.sessionId,
+        url: `${pages.origin}/team?outside`,
+      });
+      const refused = await callTool(server, "click", {
+        sessionId: armed.sessionId,
+        selector: "tr >> has-text=Linus >> text=Delete",
+      });
+      assert.match(
+        JSON.stringify(refused),
+        /outside the pages its watch is pinned to/,
+      );
+      assert.equal(
+        await evaluate(
+          armed.sessionId,
+          "document.getElementById('log').textContent",
+        ),
+        "",
+      );
+
+      assert.equal((await call("unwatch", { name: "acting" })).tabClosed, true);
     },
   );
 

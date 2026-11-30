@@ -29,8 +29,26 @@ release history retroactively.
   on pages at or under that URL's path, checked by the page before it
   reads.
 
+- A watch can act. Armed with `"reactions": "act"`, on a tab of its own, a
+  trigger's steps may `click`, `hover`, `type` and `select` inside the item
+  that fired, and the watch goes on: a dialog that would end the session is
+  answered while the agent works elsewhere. It is off unless the server is
+  started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, and works in Chrome
+  and Edge only. Such a watch is pinned to the page it was sent to (or to
+  `urlPrefix`), acts on nothing while it is being armed, sends no action
+  twice for one appearance of an item, and sends nothing once it has ended.
+  Its tab is treated as focused by the browser, so that input arrives there
+  in the background: the page reads as visible. A `confirm` there is
+  dismissed, and the tab is never brought to the front. A reaction that
+  acted queues an event with `handled: true`. See "A watch that acts" in
+  `docs/tools.md`.
+
 ### Changed
 
+- A `steps-failed` fault of a watch carries the `fields` of the item its
+  steps failed on. A fault that turns a trigger off (`burst`,
+  `invalid-items`, `max-runs`) is queued even when the watch's queue is
+  full, and `list_watches` names the triggers that are off.
 - The `watch` step of `run_steps` looks at the page when the page says it
   may have changed, on Chromium, instead of only every `everyMs`: after a
   change to its elements, a new document, or a move inside the page. A goal

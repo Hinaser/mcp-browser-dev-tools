@@ -90,6 +90,19 @@ const VIDEO_GAP_WARN_S = 5;
 const ORPHANED_VIDEO_LIMIT = 8;
 // How long a click may take to open a file chooser.
 const FILE_CHOOSER_MS = 2000;
+// The page actions that aim input at an element or set it, which the page
+// refuses outside the pin of a watch that acts (runAction in
+// page-script.mjs has the same list).
+const ACTING_PAGE_ACTIONS = new Set([
+  "pointer_target",
+  "point_target",
+  "prepare_type",
+  "select",
+  "focus",
+  "html5_drag",
+  "file_input",
+]);
+
 // How long the first input on a tab waits for the browser to say it treats
 // the tab as focused.
 const ACT_AS_FRONT_MS = 2000;
@@ -536,6 +549,12 @@ export class CdpSession {
     this.frameContexts = new Map();
     this.frameKeys = new FrameKeys();
     this.actingAsFront = null;
+    // Set for a tab that is acted on in the background and must never come
+    // to the front, a watch's own: { signal, pin }, shared by every session
+    // on the tab. Once signal is aborted nothing more is sent to the tab,
+    // and nothing is sent to it on a page outside pin ({ origin,
+    // urlPrefix }).
+    this.background = options.background ?? null;
   }
 
   markClosed() {
@@ -1400,6 +1419,22 @@ export class CdpSession {
 
   async runPageAction(payload, options = {}) {
     const route = parseFrameRef(payload.selector);
+    // The page checks the watch's pin where it runs, and inside a frame
+    // that is not the page the pin is about: on the tab of a watch that
+    // acts, nothing is aimed or set inside a frame.
+    if (
+      route &&
+      this.background?.pin &&
+      ACTING_PAGE_ACTIONS.has(payload.action)
+    ) {
+      return {
+        browserFamily: cdpBrowserFamily(this.config),
+        selector: payload.selector,
+        found: false,
+        error:
+          "the tab belongs to a watch that acts, and nothing is sent into a frame there",
+      };
+    }
     if (route) {
       const result = await this.runInFrame(
         route.frameKey,
@@ -1412,6 +1447,9 @@ export class CdpSession {
       buildPageContextExpression(
         {
           browserFamily: cdpBrowserFamily(this.config),
+          // The pages a watch that acts is pinned to: the page refuses to
+          // aim or set anything outside them.
+          ...(this.background?.pin ? { actWithin: this.background.pin } : {}),
           ...payload,
         },
         { serialize: true },
@@ -1768,6 +1806,9 @@ export class CdpSession {
   }
 
   async dispatchMouse(type, point, extra = {}) {
+    // The release too: on a tab whose watch has ended, a press that was
+    // already sent must not become a click.
+    this.assertMayAct();
     await this.send("Input.dispatchMouseEvent", {
       type,
       x: point.x,
@@ -1778,6 +1819,7 @@ export class CdpSession {
 
   async dispatchKeyEvents(events) {
     for (const params of events) {
+      this.assertMayAct();
       await this.send("Input.dispatchKeyEvent", params);
     }
   }
@@ -1820,6 +1862,7 @@ export class CdpSession {
   }
 
   async click(target, options = {}) {
+    this.assertMayAct();
     await this.actAsFront();
     const token = crypto.randomUUID();
     const resolved = await this.resolvePointer(target, { inputProbe: token });
@@ -1833,7 +1876,7 @@ export class CdpSession {
     const delivery = await sendCheckedInput({
       send: () => this.dispatchClick(resolved.point, options),
       readProbe: (disarm) => this.readInputProbe(token, disarm, target),
-      recover: () => this.bringToFront(),
+      recover: this.inputRecovery(),
       describe: `The click on ${describePointer(target)}`,
     });
 
@@ -1854,7 +1897,26 @@ export class CdpSession {
     await this.send("Page.bringToFront").catch(() => {});
   }
 
+  // What sendCheckedInput may do about input that did not arrive. Nothing
+  // on a tab that stays in the background: it is not brought to the front,
+  // and the input is not sent a second time.
+  inputRecovery() {
+    return this.background ? null : () => this.bringToFront();
+  }
+
+  // Before input is handed to the browser. A tab that belonged to a watch
+  // gets none once the watch has ended, also from an action that was
+  // still looking for its element at that moment.
+  assertMayAct() {
+    if (this.background?.signal?.aborted) {
+      throw new Error(
+        "nothing is sent to this tab any more: the watch it was opened for has ended",
+      );
+    }
+  }
+
   async hover(target) {
+    this.assertMayAct();
     await this.actAsFront();
     const resolved = await this.resolvePointer(target);
     if (!resolved.found) {
@@ -1876,6 +1938,7 @@ export class CdpSession {
   // mouse input, so drags are intercepted: when the page starts one, Chrome
   // hands over its data and the drag finishes with drag events instead.
   async drag(from, to, options = {}) {
+    this.assertMayAct();
     await this.actAsFront();
     const token = crypto.randomUUID();
     const source = await this.resolvePointer(from, { inputProbe: token });
@@ -1917,7 +1980,7 @@ export class CdpSession {
           });
         },
         readProbe: (disarm) => this.readInputProbe(token, disarm, from),
-        recover: () => this.bringToFront(),
+        recover: this.inputRecovery(),
         describe: `The press to drag ${describePointer(from)}`,
       });
 
@@ -1983,6 +2046,7 @@ export class CdpSession {
   }
 
   async type(selector, text, options = {}) {
+    this.assertMayAct();
     await this.actAsFront();
     const token = crypto.randomUUID();
     const prepared = await this.runPageAction(
@@ -2011,6 +2075,7 @@ export class CdpSession {
             await this.dispatchKeyEvents(buildCdpKeyEvents("Enter"));
           }
           if (line) {
+            this.assertMayAct();
             await this.send("Input.insertText", { text: line });
           }
         }
@@ -2024,7 +2089,7 @@ export class CdpSession {
       delivery = await sendCheckedInput({
         send: sendText,
         readProbe: (disarm) => this.readInputProbe(token, disarm, selector),
-        recover: () => this.bringToFront(),
+        recover: this.inputRecovery(),
         describe: `The text for "${selector}"`,
       });
     } else {
@@ -2158,6 +2223,11 @@ export class CdpSession {
     } finally {
       chooser.cancel();
       for (const sessionId of sessions) {
+        // On a tab that is acted on in the background, choosers stay
+        // intercepted: none is to open on the owner's screen.
+        if (this.background && sessionId === null) {
+          continue;
+        }
         await this.send(
           "Page.setInterceptFileChooserDialog",
           { enabled: false },
@@ -2459,6 +2529,7 @@ export class CdpSession {
   }
 
   async select(selector, options = {}) {
+    this.assertMayAct();
     return this.runPageAction(
       {
         action: "select",
@@ -2471,6 +2542,7 @@ export class CdpSession {
   }
 
   async pressKey(key, selector = null) {
+    this.assertMayAct();
     await this.actAsFront();
     const events = buildCdpKeyEvents(key);
     const token = crypto.randomUUID();
@@ -2489,7 +2561,7 @@ export class CdpSession {
     const delivery = await sendCheckedInput({
       send: () => this.dispatchKeyEvents(events),
       readProbe: (disarm) => this.readInputProbe(token, disarm, selector),
-      recover: () => this.bringToFront(),
+      recover: this.inputRecovery(),
       describe: `The key press "${key}"`,
     });
 
@@ -2508,6 +2580,7 @@ export class CdpSession {
   // inside the page.
   async scroll(options = {}) {
     if (wheelScroll(options)) {
+      this.assertMayAct();
       await this.actAsFront();
       const target = options.selector ?? { x: options.x, y: options.y };
       const resolved = await this.resolvePointer(target);
@@ -2721,6 +2794,9 @@ export class CdpSessionManager {
   constructor(config) {
     this.config = config;
     this.sessions = new Map();
+    // targetId -> what its sessions share while the tab is acted on in the
+    // background (actInBackground).
+    this.backgroundTabs = new Map();
     this.attachingDialogAnswers = new Map();
     // Sessions that ended while recording a video, kept by id so that stop
     // still encodes their frames, which are on disk.
@@ -3034,12 +3110,17 @@ export class CdpSessionManager {
         config: this.config,
         eventBufferSize: this.config.eventBufferSize,
         dialogAnswers: reservation.answers,
+        background: this.backgroundTabs.get(targetId) ?? null,
         onClosed: (closedSession) => {
           this.sessions.delete(closedSession.id);
           this.orphanVideo(closedSession);
+          this.forgetBackgroundTab(targetId);
         },
       });
       await session.connect();
+      // Read again: the tab may have become one that is acted on in the
+      // background while this session was connecting.
+      session.background = this.backgroundTabs.get(targetId) ?? null;
       this.sessions.set(session.id, session);
       return session.getSummary();
     } finally {
@@ -3170,6 +3251,46 @@ export class CdpSessionManager {
 
   async watchChanges(sessionId, onChange, options) {
     return this.getSession(sessionId).watchChanges(onChange, options);
+  }
+
+  // For a tab that is acted on where it is, in the background, a watch's
+  // own: the browser is asked to treat it as focused, and from here on
+  // nothing brings it to the front, through this session or another on the
+  // same tab. Nothing is sent to it on a page outside pin, nor once signal
+  // is aborted. False when the browser did not agree, so that the caller
+  // does not act on a tab whose input would be lost.
+  async actInBackground(sessionId, { signal = null, pin = null } = {}) {
+    const session = this.getSession(sessionId);
+    const { targetId } = session.target;
+    const background = { signal, pin };
+    this.backgroundTabs.set(targetId, background);
+    for (const other of this.sessions.values()) {
+      if (other.target.targetId === targetId) {
+        other.background = background;
+      }
+    }
+    // Nobody is there to read a confirm, so it is not accepted (a call
+    // that names the session can set that otherwise), and a click on a
+    // file input opens no chooser on the owner's screen.
+    session.dialogAnswers.confirm = { accept: false };
+    const intercepted = await session
+      .send("Page.setInterceptFileChooserDialog", { enabled: true })
+      .then(
+        () => true,
+        () => false,
+      );
+    return intercepted && (await session.actAsFront());
+  }
+
+  // Once no session is left on a tab, what its sessions shared is dropped:
+  // the tab was closed, here or in the browser, or detached for good.
+  forgetBackgroundTab(targetId) {
+    for (const session of this.sessions.values()) {
+      if (session.target.targetId === targetId) {
+        return;
+      }
+    }
+    this.backgroundTabs.delete(targetId);
   }
 
   async uploadFiles(sessionId, selector, files) {

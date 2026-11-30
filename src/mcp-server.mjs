@@ -310,6 +310,7 @@ export class McpBrowserDevToolsServer {
     this.watches = new WatchRegistry({
       browserAdapter: this.browserAdapter,
       getTools: () => this.stepToolMap,
+      allowReactions: this.config.enableWatchReactions === true,
     });
     // config.tools is the set listed to clients (null for all). The others
     // stay reachable through more_tools and as run_steps and run_tabs

@@ -157,6 +157,43 @@ test("sendCheckedInput fails and removes the probe if input never arrives", asyn
   assert.equal(probe.calls.filter(Boolean).length, 1);
 });
 
+test("sendCheckedInput sends once, and says why, where there must be no recovery", async () => {
+  const run = counter();
+  const probe = probeReadings([dropped]);
+
+  await assert.rejects(
+    sendCheckedInput({
+      send: run.send,
+      recover: null,
+      readProbe: probe.readProbe,
+      describe: 'The click on "#save"',
+    }),
+    (error) => {
+      assert.equal(error.code, INPUT_NOT_DELIVERED);
+      assert.match(error.message, /was not sent again/);
+      assert.match(error.message, /stays in the background/);
+      return true;
+    },
+  );
+  assert.deepEqual(run.steps, ["send"]);
+  assert.equal(probe.calls.at(-1), true);
+});
+
+test("sendCheckedInput sends once more where no recovery is given", async () => {
+  const run = counter();
+  const probe = probeReadings([dropped]);
+
+  await assert.rejects(
+    sendCheckedInput({
+      send: run.send,
+      readProbe: probe.readProbe,
+      describe: 'The click on "#save"',
+    }),
+    /was sent twice/,
+  );
+  assert.deepEqual(run.steps, ["send", "send"]);
+});
+
 test("sendCheckedInput removes the probe when sending fails", async () => {
   const probe = probeReadings([dropped]);
 
