@@ -11,6 +11,7 @@ import {
   requestedBrowserFamily,
   shouldCreateBrowserTab,
 } from "./browser-requests.mjs";
+import { assertPageUrlAllowed } from "./config.mjs";
 import { MessageBuffer, encodeMessage } from "./json-rpc-stdio.mjs";
 import { validateValue } from "./json-schema.mjs";
 import { createLogger } from "./logger.mjs";
@@ -217,6 +218,20 @@ export class McpBrowserDevToolsServer {
       this.config.browserFamily,
       args.browserFamily,
     );
+    const opensTab = shouldCreateBrowserTab(args);
+    // When the page is opened below, in a tab of its own, the browser is
+    // started on a blank page: given to the launch as well, the page loaded
+    // twice, in two tabs, and a URL on the command line is read more
+    // loosely than one opened over the debugging connection. Only when the
+    // tab can be counted on, though: a launch that is not waited for in the
+    // usual way, or on a port or address of its own, keeps the URL, so that
+    // the page opens even if the tab cannot be.
+    const opensOnBlank =
+      opensTab &&
+      args.port === undefined &&
+      args.address === undefined &&
+      args.waitMs === undefined &&
+      args.skipDoctor !== true;
     const { status: currentStatus, available } =
       await this.probeBrowser(browserFamily);
     let launch = null;
@@ -233,10 +248,16 @@ export class McpBrowserDevToolsServer {
         };
       }
 
+      // The launch checks the URL it is given. Started on a blank page it
+      // is given none, so the page is checked here: one that may not be
+      // opened is refused before a browser is launched for it.
+      if (opensOnBlank && typeof args.url === "string") {
+        assertPageUrlAllowed(args.url.trim(), this.config);
+      }
       launch = await this.launchUnlessPending(browserFamily, {
         config: this.config,
         browserFamily,
-        url: args.url,
+        url: opensOnBlank ? undefined : args.url,
         port: args.port,
         address: args.address,
         userDataDir: args.userDataDir,
@@ -248,10 +269,24 @@ export class McpBrowserDevToolsServer {
     }
 
     let tab = null;
-    if (shouldCreateBrowserTab(args)) {
-      tab = await this.browserAdapter.createTab(args.url, {
-        browserFamily,
-      });
+    if (opensTab) {
+      try {
+        tab = await this.browserAdapter.createTab(args.url, {
+          browserFamily,
+        });
+      } catch (error) {
+        if (!(launch && opensOnBlank)) {
+          throw error;
+        }
+        // The browser was started on a blank page and the page was to
+        // follow. Not tried again here: a tab that was made before the
+        // failure would be made twice. The next call finds the browser
+        // running and opens the page.
+        throw new Error(
+          `the browser was launched but the page could not be opened in it (${error.message}); call ensure_browser again to open it`,
+          { cause: error },
+        );
+      }
     }
 
     return {

@@ -745,6 +745,184 @@ test("ensure_browser launches a browser when none is reachable", async () => {
   assert.equal(response.result.structuredContent.tab, null);
 });
 
+test("ensure_browser opens its page once when it has to launch", async () => {
+  let launched = null;
+  const opened = [];
+  const browserAdapter = createFakeManager();
+  browserAdapter.getBrowserStatus = async () => ({
+    available: launched !== null,
+    browserFamily: "auto",
+    browsers: {
+      chromium: { available: launched !== null },
+      firefox: { available: false },
+    },
+  });
+  const createTab = browserAdapter.createTab;
+  browserAdapter.createTab = async (url, options) => {
+    opened.push(url);
+    return createTab.call(browserAdapter, url, options);
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter,
+    statusProbeRetryMs: 0,
+    launchBrowser: async (args) => {
+      launched = args;
+      return {
+        browserFamily: "chromium",
+        doctorReport: { browserStatus: { available: true } },
+      };
+    },
+  });
+  const call = (args) =>
+    server.handleRequest({
+      jsonrpc: "2.0",
+      id: 57,
+      method: "tools/call",
+      params: { name: "ensure_browser", arguments: args },
+    });
+
+  // The launch starts the browser on a blank page; the page itself is
+  // opened once, over the connection. Before, it was on the command line
+  // too and loaded twice.
+  const response = await call({
+    browserFamily: "chromium",
+    url: "https://example.com/app",
+  });
+  assert.equal(launched.url, undefined);
+  assert.deepEqual(opened, ["https://example.com/app"]);
+  assert.equal(
+    response.result.structuredContent.tab.url,
+    "https://example.com/app",
+  );
+
+  // With createTab off, the launch is the only thing that can open it.
+  launched = null;
+  opened.length = 0;
+  await call({
+    browserFamily: "chromium",
+    url: "https://example.com/app",
+    createTab: false,
+  });
+  assert.equal(launched.url, "https://example.com/app");
+  assert.deepEqual(opened, []);
+
+  // A launch that is not waited for, or on a port or address of its own,
+  // keeps the URL: the tab cannot be counted on there.
+  for (const extra of [
+    { skipDoctor: true },
+    { port: 9333 },
+    { address: "127.0.0.1" },
+    { waitMs: 0 },
+  ]) {
+    launched = null;
+    await call({
+      browserFamily: "chromium",
+      url: "https://example.com/app",
+      ...extra,
+    });
+    assert.equal(
+      launched.url,
+      "https://example.com/app",
+      JSON.stringify(extra),
+    );
+  }
+});
+
+test("ensure_browser refuses a page it may not open before launching anything", async () => {
+  let launches = 0;
+  const browserAdapter = createFakeManager();
+  browserAdapter.getBrowserStatus = async () => ({
+    available: false,
+    browserFamily: "auto",
+    browsers: {
+      chromium: { available: false },
+      firefox: { available: false },
+    },
+  });
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter,
+    statusProbeRetryMs: 0,
+    launchBrowser: async () => {
+      launches += 1;
+      return { browserFamily: "chromium" };
+    },
+  });
+  const call = (args) =>
+    server.handleRequest({
+      jsonrpc: "2.0",
+      id: 58,
+      method: "tools/call",
+      params: { name: "ensure_browser", arguments: args },
+    });
+  for (const url of [
+    "file:///etc/passwd",
+    "javascript:alert(1)",
+    "not a url",
+  ]) {
+    const response = await call({ browserFamily: "chromium", url });
+    assert.ok(response.error, url);
+  }
+  assert.equal(launches, 0);
+
+  // Asked not to launch, there is nothing to open the page with, and the
+  // answer is the same as before: no browser, no tab, no error.
+  const idle = await call({
+    browserFamily: "chromium",
+    url: "javascript:alert(1)",
+    launchIfMissing: false,
+  });
+  assert.equal(idle.error, undefined);
+  assert.equal(idle.result.structuredContent.available, false);
+  assert.equal(idle.result.structuredContent.tab, null);
+});
+
+test("ensure_browser says so when the browser it launched does not take the page", async () => {
+  let launched = false;
+  let attempts = 0;
+  const browserAdapter = createFakeManager();
+  browserAdapter.getBrowserStatus = async () => ({
+    available: launched,
+    browserFamily: "auto",
+    browsers: {
+      chromium: { available: launched },
+      firefox: { available: false },
+    },
+  });
+  browserAdapter.createTab = async () => {
+    attempts += 1;
+    throw new Error("fetch failed");
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter,
+    statusProbeRetryMs: 0,
+    launchBrowser: async () => {
+      launched = true;
+      return {
+        browserFamily: "chromium",
+        doctorReport: { browserStatus: { available: true } },
+      };
+    },
+  });
+  const response = await server.handleRequest({
+    jsonrpc: "2.0",
+    id: 59,
+    method: "tools/call",
+    params: {
+      name: "ensure_browser",
+      arguments: { browserFamily: "chromium", url: "https://example.com/app" },
+    },
+  });
+  // Tried once: a tab made before the failure would be made twice.
+  assert.equal(attempts, 1);
+  assert.match(
+    response.error.message,
+    /was launched but the page could not be opened in it \(fetch failed\); call ensure_browser again/,
+  );
+});
+
 test("new_tab delegates to the browser adapter", async () => {
   const server = new McpBrowserDevToolsServer({
     config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
