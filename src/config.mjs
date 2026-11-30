@@ -30,6 +30,17 @@ const WRAPPING_PROTOCOLS = new Set([
 
 const MAX_URL_WRAPPERS = 4;
 
+// The page a reader URL names in its url parameter. Named twice, which one
+// the browser shows is its own business, so that is refused; not named, the
+// empty string fails as any unreadable URL does.
+function readerPage(parsed) {
+  const pages = parsed.searchParams.getAll("url");
+  if (pages.length > 1) {
+    throw new Error("url names more than one page for the reader to show");
+  }
+  return pages[0] ?? "";
+}
+
 // The URL inside its wrappers, parsed. Throws for a string that is not an
 // absolute URL at any layer, and for more layers than are ever needed: what
 // cannot be read is not passed on to the browser, which reads more than
@@ -59,13 +70,14 @@ export function innermostPageUrl(url) {
       parsed.pathname.toLowerCase() === "reader" &&
       parsed.searchParams.has("url")
     ) {
-      current = parsed.searchParams.get("url");
+      current = readerPage(parsed);
     } else if (parsed.protocol === "read:") {
-      // Edge's reader: read://https_example.com/?url=<the page>, or the
-      // page straight after the scheme.
-      current =
-        parsed.searchParams.get("url") ??
-        parsed.href.slice(parsed.protocol.length);
+      // Edge's reader, in its two forms. In read://https_example.com/?url=
+      // the page is the url parameter. In read:<page> it is everything
+      // after the scheme, and a url parameter there belongs to the page.
+      current = parsed.href.startsWith("read://")
+        ? readerPage(parsed)
+        : parsed.href.slice(parsed.protocol.length);
     } else {
       return parsed;
     }

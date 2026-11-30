@@ -163,6 +163,31 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
       ),
     /javascript: URLs are not opened/,
   );
+  assert.throws(
+    () =>
+      assertPageUrlAllowed(
+        "read:javascript:alert(1)?url=https://example.com",
+        loadConfig({}),
+      ),
+    /javascript: URLs are not opened/,
+  );
+  // A reader URL that names two pages: which one is shown is the browser's
+  // choice, so neither is opened.
+  for (const url of [
+    "about:reader?url=https%3A%2F%2Fexample.com&url=file%3A%2F%2F%2Fetc%2Fpasswd",
+    "read://https_example.com/?url=https%3A%2F%2Fexample.com&url=file%3A%2F%2F%2Fetc%2Fpasswd",
+  ]) {
+    assert.throws(
+      () => assertPageUrlAllowed(url, loadConfig({})),
+      /names more than one page/,
+      url,
+    );
+  }
+  // Edge's reader with no page named.
+  assert.throws(
+    () => assertPageUrlAllowed("read://https_example.com/", loadConfig({})),
+    /must be an absolute URL/,
+  );
   for (const inner of ["file:///etc/passwd", "https://example.com"]) {
     assert.throws(
       () => assertPageUrlAllowed(wrap(5, inner), loadConfig({})),
@@ -182,6 +207,9 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
     "view-source:ile:///etc/passwd",
     // Edge's reader.
     "read:file:///etc/passwd",
+    // A url parameter of the page itself does not stand in for the page.
+    "read:file:///etc/passwd?url=https://example.com",
+    "view-source:read:file:///etc/passwd?url=https://example.com",
     "read://file_/?url=file%3A%2F%2F%2Fetc%2Fpasswd",
     "about:Reader?url=view-source:file:///etc/passwd",
     "jar:jar:file:///tmp/a.jar!/b.jar!/page.html",
@@ -195,6 +223,7 @@ test("assertPageUrlAllowed looks inside every wrapper and gives up past four", (
   for (const url of [
     "blob:https://example.com/0b1c2d3e",
     "read://https_example.com/?url=https%3A%2F%2Fexample.com%2Farticle",
+    "read:https://example.com/share?url=/article",
     // A blob from a page with no origin of its own wraps nothing.
     "blob:null/550e8400-e29b-41d4-a716-446655440000",
     "view-source:blob:null/550e8400-e29b-41d4-a716-446655440000",
