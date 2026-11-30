@@ -210,10 +210,10 @@ function hasControlCharacter(text) {
   });
 }
 
-// Web addresses may be written with any letters: the browser turns them
-// into their ASCII form. Its other URLs it reads as written, and Chrome
-// takes one with a letter outside ASCII, such as data:text/html,é, for a
-// path.
+// Web and file addresses may be written with any letters: they go on the
+// command line in their ASCII form (launchUrlArgument). The browser's other
+// URLs it reads as written, and Chrome takes one with a letter outside
+// ASCII, such as data:text/html,é, for a path.
 const INTERNATIONAL_PROTOCOLS = new Set(["http:", "https:", "file:"]);
 
 function isAscii(text) {
@@ -254,6 +254,17 @@ export function assertLaunchUrl(url) {
   }
 }
 
+// What goes on the command line for a launch URL. A web or file address
+// with a letter outside ASCII is written out the way the URL parser read
+// it, in ASCII: the host in its xn-- form and everything else
+// percent-encoded. As typed, Chrome took some of those for a path: a host
+// holding a zero-width joiner or a soft hyphen is a URL to the parser here
+// and not to Chrome. An address already in ASCII goes as typed.
+export function launchUrlArgument(url) {
+  assertLaunchUrl(url);
+  return isAscii(url) ? url : new URL(url).href;
+}
+
 export function buildBrowserLaunchArgs({
   family,
   url,
@@ -265,7 +276,7 @@ export function buildBrowserLaunchArgs({
   if (!url) {
     throw new Error("A target URL is required");
   }
-  assertLaunchUrl(url);
+  const target = launchUrlArgument(url);
 
   const args = [];
   if (family === "firefox") {
@@ -276,7 +287,7 @@ export function buildBrowserLaunchArgs({
       args.push(`--remote-debugging-port=${remoteDebuggingPort}`);
     }
     args.push(...unsafeArgs);
-    args.push(url);
+    args.push(target);
     return args;
   }
 
@@ -290,6 +301,6 @@ export function buildBrowserLaunchArgs({
     args.push(`--user-data-dir=${userDataDir}`);
   }
   args.push(...unsafeArgs);
-  args.push(url);
+  args.push(target);
   return args;
 }

@@ -45,8 +45,9 @@ change before 0.6.0.
   `about:reader?url=` and Edge's `read:`, and refuses more than four
   wrappers where it used to stop looking. Found by the release audit.
 - A browser is launched only on an `http`, `https`, `data` or `file` URL,
-  on one of Chrome's or Edge's own pages written with a plain host, such
-  as `chrome://version`, or on an `about:` page such as `about:blank`. It
+  on one of Chrome's or Edge's own pages or an extension's
+  (`chrome-extension://`), written with a plain host as in
+  `chrome://version`, or on an `about:` page such as `about:blank`. It
   takes no wrapper such as `view-source:`, no control characters, and,
   except in a web or file address, no letters outside ASCII. A browser's
   command line reads more leniently than a navigation: Firefox corrects a
@@ -54,7 +55,11 @@ change before 0.6.0.
   tries what it cannot read as a URL as a path under the working
   directory, so `chrome:%00/../../notes.txt`, `chrome://08/../../notes.txt`
   and `data:é/../../notes.txt` opened that file when folders of those names
-  were there. Other pages are opened with `navigate` once the browser runs.
+  were there. A web or file address with letters outside ASCII goes on the
+  command line in its ASCII form (`https://münchen.de/` as
+  `https://xn--mnchen-3ya.de/`), since Chrome also took some hosts for a
+  path as typed, such as one holding a zero-width joiner. Other pages are
+  opened with `navigate` once the browser runs.
   Found by the release audit, the reviews of its fixes, and tests against
   a real browser.
 - With `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, the flags the launch sets

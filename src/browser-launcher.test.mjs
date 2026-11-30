@@ -125,6 +125,43 @@ test("assertLaunchUrl refuses a Windows path, which the browser would open as a 
   }
 });
 
+test("a launch URL with letters outside ASCII goes on the command line in ASCII", () => {
+  const last = (url) =>
+    buildBrowserLaunchArgs({ family: "chromium", url }).at(-1);
+  // As typed, Chrome took a host with a zero-width joiner for a path.
+  assert.equal(last("https://münchen.de/"), "https://xn--mnchen-3ya.de/");
+  assert.equal(
+    last("https://example.com/straße?q=é#é"),
+    "https://example.com/stra%C3%9Fe?q=%C3%A9#%C3%A9",
+  );
+  assert.equal(last("file:///tmp/é.html"), "file:///tmp/%C3%A9.html");
+  for (const url of [
+    "https://a\u200db.example/",
+    "https://\u{e0001}.example/",
+    "https://\u2488.example/",
+  ]) {
+    let argument = null;
+    try {
+      argument = last(url);
+    } catch {
+      // Refused is as good as rewritten.
+    }
+    assert.ok(
+      argument === null || /^[\x21-\x7e]+$/.test(argument),
+      `${JSON.stringify(url)} went on as ${JSON.stringify(argument)}`,
+    );
+  }
+  // An address already in ASCII goes as typed.
+  assert.equal(last("http://127.0.0.1:3000"), "http://127.0.0.1:3000");
+  assert.equal(
+    buildBrowserLaunchArgs({
+      family: "firefox",
+      url: "https://münchen.de/",
+    }).at(-1),
+    "https://xn--mnchen-3ya.de/",
+  );
+});
+
 test("getBrowserCandidates includes WSL Chrome paths for Chromium", () => {
   const candidates = getBrowserCandidates(
     "chromium",
