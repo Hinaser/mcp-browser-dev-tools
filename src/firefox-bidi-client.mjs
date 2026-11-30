@@ -1684,6 +1684,11 @@ export class FirefoxBidiSessionManager {
     return this.startVideo();
   }
 
+  // No change signal on Firefox yet: a watch step reads on its timer.
+  async watchChanges() {
+    return null;
+  }
+
   async uploadFiles(sessionId, selector, files) {
     const session = this.getSession(sessionId);
     const token = crypto.randomUUID();

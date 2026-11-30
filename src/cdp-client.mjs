@@ -24,6 +24,9 @@ import { waitForPageCondition } from "./wait-for.mjs";
 import {
   assertEnabled,
   assertPointerTarget,
+  CHANGE_BINDING_PREFIX,
+  buildChangeSignalExpression,
+  buildChangeSignalStopExpression,
   buildInputRecorderExpression,
   buildPageContextExpression,
 } from "./page-context.mjs";
@@ -886,7 +889,195 @@ export class CdpSession {
     };
   }
 
+  // Tells onChange when the page may have changed: its DOM (through a
+  // script in a world of its own, see changeSignal), its document, or its
+  // URL. It says nothing about what changed. Returns stop(), which removes
+  // it. Several watches on one tab do not disturb each other: each has its
+  // own world and binding. A caller that is done before this has answered
+  // aborts signal, and what was installed by then is removed. lifeMs is how
+  // long the watch may last. What
+  // stop() cannot reach ends by itself then, in the page and here: a
+  // document in the back/forward cache, or a watch whose installing never
+  // answered.
+  async watchChanges(onChange, { lifeMs, signal }) {
+    const endsAt = Date.now() + lifeMs;
+    const id = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    const watch = {
+      binding: `${CHANGE_BINDING_PREFIX}${id}`,
+      world: `mcp-browser-dev-tools-change-${id}`,
+      onChange,
+      identifier: null,
+      // The top frame, to tell its moves from those of the frames in it.
+      frameId: null,
+      // The script, once it is known, for a document that has not got it.
+      source: null,
+      ended: false,
+    };
+    this.changeWatches ??= new Map();
+    this.changeWatches.set(watch.binding, watch);
+    watch.expiry = setTimeout(() => {
+      void this.unwatchChanges(watch);
+    }, lifeMs);
+    watch.expiry.unref?.();
+    // Checked after every answer: once the watch has ended nothing more of
+    // it is installed, and what is known of it by then is removed.
+    const stillWanted = () => {
+      if (watch.ended || signal?.aborted) {
+        throw new Error("the change watch ended while it was installed");
+      }
+    };
+    // A caller that is done does not wait for the next answer: what is
+    // known of the watch is removed at once, and the rest when it answers.
+    const onAbort = () => {
+      void this.unwatchChanges(watch);
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+    try {
+      // The time it ends is told by the clock of its own world, which the
+      // page's script cannot set and which may differ from the one here:
+      // that clock's time now, plus what is left of lifeMs when asked.
+      const pageEndsAt = await this.evaluateInChangeWorld(
+        watch,
+        () => `Date.now() + ${Math.max(0, endsAt - Date.now())}`,
+        stillWanted,
+      );
+      stillWanted();
+      const source = buildChangeSignalExpression(watch.binding, pageEndsAt);
+      watch.source = source;
+      await this.send("Runtime.addBinding", {
+        name: watch.binding,
+        executionContextName: watch.world,
+      });
+      stillWanted();
+      // For every later document, and for the one that is there now.
+      ({ identifier: watch.identifier } = await this.send(
+        "Page.addScriptToEvaluateOnNewDocument",
+        { source, worldName: watch.world },
+      ));
+      stillWanted();
+      await this.evaluateInChangeWorld(watch, source, stillWanted);
+      stillWanted();
+    } catch (error) {
+      await this.unwatchChanges(watch);
+      throw error;
+    } finally {
+      signal?.removeEventListener("abort", onAbort);
+    }
+    return { stop: () => this.unwatchChanges(watch) };
+  }
+
+  // Runs an expression in a watch's world in the top frame's current
+  // document. Asked for by name, the browser gives the world that is there,
+  // the one the watch's script ran in, so no record of it is kept here that
+  // a navigation could leave behind. check() is called after every answer
+  // and throws when the rest is no longer wanted.
+  async evaluateInChangeWorld(watch, expression, check = () => {}) {
+    const { frameTree } = await this.send("Page.getFrameTree");
+    check();
+    watch.frameId = frameTree.frame.id;
+    const { executionContextId } = await this.send("Page.createIsolatedWorld", {
+      frameId: watch.frameId,
+      worldName: watch.world,
+    });
+    check();
+    const { result } = await this.send("Runtime.evaluate", {
+      // A function is asked for the expression only now, when it is sent.
+      expression: typeof expression === "function" ? expression() : expression,
+      contextId: executionContextId,
+      returnByValue: true,
+    });
+    return result?.value;
+  }
+
+  // Each step is tried by itself: the tab may be gone, or the watch only
+  // half installed. First no later document gets the script and no call of
+  // the binding is reported; then the observer in the current document is
+  // stopped. One in a document this cannot reach ends by itself (lifeMs),
+  // and until then calls a binding that reports nothing.
+  async unwatchChanges(watch) {
+    watch.ended = true;
+    clearTimeout(watch.expiry);
+    this.changeWatches?.delete(watch.binding);
+    // Sending throws at once on a connection that is closing.
+    const quietly = async (work) => {
+      try {
+        await work();
+      } catch {
+        // The tab is gone, or the part was never installed.
+      }
+    };
+    if (watch.identifier) {
+      await quietly(() =>
+        this.send("Page.removeScriptToEvaluateOnNewDocument", {
+          identifier: watch.identifier,
+        }),
+      );
+    }
+    await quietly(() =>
+      this.send("Runtime.removeBinding", { name: watch.binding }),
+    );
+    await quietly(() =>
+      this.evaluateInChangeWorld(
+        watch,
+        buildChangeSignalStopExpression(watch.binding),
+      ),
+    );
+  }
+
+  // The events change watches live on. A signal from the page is theirs
+  // alone and is not kept, one that arrives while its watch is being
+  // removed included: it would push console and network events out of the
+  // buffer. Returns whether the event was one.
+  noteChangeWatchEvent(method, params) {
+    if (method === "Runtime.bindingCalled") {
+      if (!params.name?.startsWith(CHANGE_BINDING_PREFIX)) {
+        return false;
+      }
+      this.changeWatches?.get(params.name)?.onChange();
+      return true;
+    }
+    if (!this.changeWatches?.size) {
+      return false;
+    }
+    const top = method === "Page.frameNavigated" && !params.frame?.parentId;
+    for (const watch of this.changeWatches.values()) {
+      if (top) {
+        watch.frameId = params.frame.id;
+        // A document restored from the back/forward cache that was put
+        // there before the watch began has no script of it: it gets it
+        // now, and is looked at once more then, for what changed while it
+        // had none. Where the script already runs, this does nothing.
+        if (watch.source) {
+          this.evaluateInChangeWorld(watch, watch.source, () => {
+            if (watch.ended) {
+              throw new Error("the change watch ended");
+            }
+          })
+            .then((state) => {
+              if (state === "installed" && !watch.ended) {
+                watch.onChange();
+              }
+            })
+            .catch(() => {});
+        }
+      }
+      if (
+        top ||
+        method === "Page.loadEventFired" ||
+        // A move inside the top frame's document, not inside a frame's.
+        (method === "Page.navigatedWithinDocument" &&
+          params.frameId === watch.frameId)
+      ) {
+        watch.onChange();
+      }
+    }
+    return false;
+  }
+
   bufferEvent(method, params) {
+    if (this.noteChangeWatchEvent(method, params)) {
+      return;
+    }
     // Frames carry image data and arrive many times a second, so they are
     // written to the recording, never buffered or logged.
     if (method === "Page.screencastFrame") {
@@ -2921,6 +3112,10 @@ export class CdpSessionManager {
 
   async drag(sessionId, from, to, options) {
     return this.getSession(sessionId).drag(from, to, options);
+  }
+
+  async watchChanges(sessionId, onChange, options) {
+    return this.getSession(sessionId).watchChanges(onChange, options);
   }
 
   async uploadFiles(sessionId, selector, files) {

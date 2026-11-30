@@ -1003,6 +1003,192 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   );
 
   await t.test(
+    "watch hears of the change from the page, long before its interval",
+    async () => {
+      const sessionId = await open("/deploy");
+      const startedAt = Date.now();
+      // The next look by the clock would come after ten seconds, past the
+      // step's eight.
+      const result = await call("run_steps", {
+        sessionId,
+        steps: [
+          { tool: "click", arguments: { selector: "#deploy" } },
+          {
+            tool: "watch",
+            arguments: { until: ["done"], timeoutMs: 8000, everyMs: 10000 },
+          },
+        ],
+        handlers: [done("baseline"), dialogs],
+      });
+      assert.equal(result.ok, true, JSON.stringify(result.steps));
+      assert.ok(Date.now() - startedAt < 4000, "it did not wait for the clock");
+      assert.equal(result.steps[1].result.wakeups, undefined);
+      // The page's own script sees nothing of the signal, during or after.
+      assert.equal(
+        await evaluate(
+          sessionId,
+          "Object.getOwnPropertyNames(window).filter((name) => /mcpBrowserDevToolsChange_|__state__mcp/.test(name)).join()",
+        ),
+        "",
+      );
+
+      // And a second wait on the same tab works as the first did.
+      await evaluate(
+        sessionId,
+        'document.getElementById("status").textContent = "Idle"',
+      );
+      const again = await call("run_steps", {
+        sessionId,
+        steps: [
+          { tool: "click", arguments: { selector: "#deploy" } },
+          {
+            tool: "watch",
+            arguments: { until: ["done"], timeoutMs: 8000, everyMs: 10000 },
+          },
+        ],
+        handlers: [done("baseline"), dialogs],
+      });
+      assert.equal(again.ok, true, JSON.stringify(again.steps));
+    },
+  );
+
+  await t.test(
+    "the page's change signal says when the page changed, and leaves nothing behind",
+    async () => {
+      const sessionId = await open("/deploy");
+      const session = manager.getSession(sessionId);
+      const pause = (ms = 350) =>
+        new Promise((resolve) => setTimeout(resolve, ms));
+      const change = () =>
+        evaluate(
+          sessionId,
+          'document.body.append(document.createElement("i")); 1',
+        );
+      // What there is of a watch in the current document, asked in its own
+      // world: the observer's state and the binding's function.
+      const left = async ({ world, binding }) => {
+        const { frameTree } = await session.send("Page.getFrameTree");
+        const { executionContextId } = await session.send(
+          "Page.createIsolatedWorld",
+          { frameId: frameTree.frame.id, worldName: world },
+        );
+        const { result } = await session.send("Runtime.evaluate", {
+          expression: `[typeof globalThis[${JSON.stringify("__state" + binding)}], typeof globalThis[${JSON.stringify(binding)}]].join()`,
+          contextId: executionContextId,
+          returnByValue: true,
+        });
+        return result.value;
+      };
+      const alive = async (watch) => (await left(watch)).startsWith("object,");
+
+      let signals = 0;
+      const watch = await manager.watchChanges(
+        sessionId,
+        () => {
+          signals += 1;
+        },
+        { lifeMs: 60000 },
+      );
+      const [installed] = session.changeWatches.values();
+      assert.equal(await alive(installed), true);
+      await pause();
+
+      // Many changes at once are one signal.
+      signals = 0;
+      await evaluate(
+        sessionId,
+        'for (let i = 0; i < 50; i += 1) document.body.append(document.createElement("i")); 1',
+      );
+      await pause();
+      assert.equal(signals, 1);
+
+      // A move inside the page, and a new document, which has the script
+      // again.
+      signals = 0;
+      await evaluate(sessionId, 'history.pushState({}, "", "?step=2"); 1');
+      await pause();
+      assert.ok(signals >= 1, "pushState");
+      await call("reload", { sessionId });
+      await pause();
+      assert.equal(await alive(installed), true);
+      signals = 0;
+      await change();
+      await pause();
+      assert.equal(signals, 1, "after a reload");
+
+      // Stopped: nothing in the page, nothing in a later document, and no
+      // event of it among those kept for get_events.
+      await watch.stop();
+      assert.equal(session.changeWatches.size, 0);
+      assert.equal(await left(installed), "undefined,undefined");
+      signals = 0;
+      await change();
+      await pause();
+      await call("reload", { sessionId });
+      await pause();
+      assert.equal(await left(installed), "undefined,undefined");
+      await change();
+      await pause();
+      assert.equal(signals, 0);
+      const { events } = await call("get_events", { sessionId, limit: 200 });
+      assert.equal(
+        events.filter((event) => event.method === "Runtime.bindingCalled")
+          .length,
+        0,
+      );
+
+      // One that is never stopped ends by itself at its time. In the
+      // page, with the server's own end held back to show it:
+      const brief = await manager.watchChanges(sessionId, () => {}, {
+        lifeMs: 500,
+      });
+      const [shortLived] = session.changeWatches.values();
+      clearTimeout(shortLived.expiry);
+      assert.equal(await alive(shortLived), true);
+      await pause(800);
+      assert.equal(await alive(shortLived), false);
+      // and a document that starts after that time does not begin.
+      await call("reload", { sessionId });
+      await pause();
+      assert.equal(await alive(shortLived), false);
+      await brief.stop();
+      // And here, where it is forgotten and removed.
+      await manager.watchChanges(sessionId, () => {}, { lifeMs: 300 });
+      assert.equal(session.changeWatches.size, 1);
+      await pause(600);
+      assert.equal(session.changeWatches.size, 0);
+
+      // A page left before the watch began, and come back to with the
+      // back button, has the script as well. (Last here: it opens a tab,
+      // and the browser slows the timers of the tab left behind.)
+      const before = await open("/deploy?first");
+      await call("navigate", {
+        sessionId: before,
+        url: `${pages.origin}/team`,
+      });
+      let returned = 0;
+      const later = await manager.watchChanges(
+        before,
+        () => {
+          returned += 1;
+        },
+        { lifeMs: 60000 },
+      );
+      await evaluate(before, "history.back(); 1");
+      await pause(700);
+      assert.match(await evaluate(before, "location.href"), /deploy\?first/);
+      returned = 0;
+      await evaluate(
+        before,
+        'document.body.append(document.createElement("i")); 1',
+      );
+      await pause();
+      assert.equal(returned, 1, "after going back");
+      await later.stop();
+    },
+  );
+
+  await t.test(
     "a return that is not the goal stops the batch during the wait",
     async () => {
       const result = await call("run_steps", {

@@ -268,6 +268,10 @@ export class MultiBrowserAdapter {
     return this.delegateSession(sessionId, "drag", [from, to, options]);
   }
 
+  watchChanges(sessionId, onChange, options) {
+    return this.delegateSession(sessionId, "watchChanges", [onChange, options]);
+  }
+
   uploadFiles(sessionId, selector, files) {
     return this.delegateSession(sessionId, "uploadFiles", [selector, files]);
   }
