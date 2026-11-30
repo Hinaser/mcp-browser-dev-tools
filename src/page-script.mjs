@@ -2267,8 +2267,9 @@ export function pageScript(payload) {
   // the probe and reading it. A recorder installed when the document started
   // runs before every page listener, so no count means nothing arrived. One
   // installed later can miss events that earlier page listeners stopped, so
-  // there a click also counts as delivered when the element under the pointer
-  // becomes hovered, and typing when the field's content changes: the
+  // a click also counts as delivered when the element under the pointer
+  // becomes hovered (in Chrome, only in a document that was shown when the
+  // click was aimed), and typing when the field's content changes: the
   // browser does both before any page listener runs.
   const INPUT_PROBE_KEY = Symbol.for("mcp-browser-dev-tools.inputProbe");
   const INPUT_RECORDER_KEY = Symbol.for("mcp-browser-dev-tools.inputRecorder");
@@ -2302,7 +2303,13 @@ export function pageScript(payload) {
       delete window[INPUT_PROBE_KEY];
       return;
     }
-    const hovered = options.pointerAt ?? null;
+    // Hovering shows only that the pointer moved there, and in Chrome a
+    // tab that is not in front gets the move without the press: in a
+    // document that is not shown, it is no sign of a click there.
+    const moveOnly =
+      payload.browserFamily !== "firefox" &&
+      document.visibilityState === "hidden";
+    const hovered = moveOnly ? null : (options.pointerAt ?? null);
     window[INPUT_PROBE_KEY] = {
       token,
       kind,

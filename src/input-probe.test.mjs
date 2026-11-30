@@ -88,3 +88,96 @@ test("without a recorder the probe is not armed", () => {
     assert.equal(read("probe-4").armed, false);
   });
 });
+
+// A pointer probe at a point, with a stand-in for the element under it.
+function withElementAt(run, { visibility = "visible" } = {}) {
+  return withWindow((page) => {
+    const element = {
+      tagName: "BUTTON",
+      hovered: false,
+      isConnected: false,
+      getAttribute: () => null,
+      matches(selector) {
+        return selector === ":hover" && this.hovered;
+      },
+    };
+    page.innerWidth = 800;
+    page.innerHeight = 600;
+    globalThis.document = {
+      activeElement: null,
+      body: null,
+      visibilityState: visibility,
+      elementFromPoint: () => element,
+    };
+    return run(page, element);
+  });
+}
+
+// The page's answer about the point needs more of a document than the
+// stand-in has; the probe is armed before it is put together.
+function armAtPoint(token, browserFamily = "chromium") {
+  try {
+    pageScript({
+      action: "point_target",
+      x: 10,
+      y: 10,
+      inputProbe: token,
+      browserFamily,
+    });
+  } catch {
+    // Only the arming is under test.
+  }
+}
+
+test("a pointer that only moved is not a click that arrived in a document that is not shown", () => {
+  withElementAt(
+    (page, element) => {
+      inputRecorder(true);
+      armAtPoint("probe-5");
+      // What a tab that is not in front gets: the move, and no press.
+      element.hovered = true;
+
+      const reading = read("probe-5");
+      assert.equal(reading.delivered, false);
+      assert.equal(reading.conclusive, true);
+      page.dispatchEvent(new TrustedEvent("pointerdown"));
+      assert.equal(read("probe-5").delivered, true);
+    },
+    { visibility: "hidden" },
+  );
+});
+
+test("in a document that is shown, hovering counts as a click that arrived", () => {
+  for (const early of [true, false]) {
+    withElementAt((page, element) => {
+      inputRecorder(early);
+      armAtPoint("probe-6");
+      assert.equal(read("probe-6").delivered, false);
+      element.hovered = true;
+      assert.equal(read("probe-6").delivered, true);
+    });
+  }
+});
+
+test("a document hidden after the click was aimed still takes hovering for it", () => {
+  withElementAt((page, element) => {
+    inputRecorder(false);
+    armAtPoint("probe-7");
+    // The click opened a tab in front of this one.
+    document.visibilityState = "hidden";
+    element.hovered = true;
+    assert.equal(read("probe-7").delivered, true);
+  });
+});
+
+test("in Firefox, hovering counts in a document that is not shown too", () => {
+  withElementAt(
+    (page, element) => {
+      inputRecorder(false);
+      armAtPoint("probe-8", "firefox");
+      element.hovered = true;
+      assert.equal(read("probe-8").delivered, true);
+    },
+    { visibility: "hidden" },
+  );
+});
