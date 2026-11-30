@@ -199,9 +199,11 @@ function lineWriter(output, onGone) {
   output.on?.("error", markGone);
   output.on?.("close", markGone);
   return {
-    // Stops listening to the stream.
+    // Stops listening for the stream's close. Its errors are listened
+    // for to the end of the process: a write that was still under way can
+    // fail after the command has returned, and that must not bring down
+    // whoever called it.
     release() {
-      output.off?.("error", markGone);
       output.off?.("close", markGone);
     },
     get gone() {
@@ -299,7 +301,8 @@ export async function runWatchCommand({
     ...WATCH_COMMAND_LIMITS,
     ...limits,
   };
-  // Nobody may be reading the notices: that is no reason to fail.
+  // Nobody may be reading the notices: that is no reason to fail, now or
+  // when a notice fails after the command has returned.
   let noticesGone = false;
   const onNoticeError = () => {
     noticesGone = true;
@@ -355,7 +358,6 @@ export async function runWatchCommand({
     registry.prepare(plan.arm, undefined);
   } catch (error) {
     notice(`watch: ${error.message}`);
-    errorOutput.off?.("error", onNoticeError);
     return WATCH_EXIT.failed;
   }
 
@@ -533,10 +535,10 @@ export async function runWatchCommand({
     Math.max(0, flushMs - (Date.now() - ending.at)),
   );
   clearInterval(running);
-  // Nothing of this run listens on after it.
+  // No signal is taken for this run after it. (The streams' error
+  // listeners stay: see lineWriter.)
   forgetSignals?.();
   writer.release();
-  errorOutput.off?.("error", onNoticeError);
   if (!ending.reason || ending.byReader) {
     return ending.code;
   }

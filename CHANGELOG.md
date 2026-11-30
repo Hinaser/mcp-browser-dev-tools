@@ -15,11 +15,14 @@ release history retroactively.
   reads the tab when the page changes and queues what is new as events;
   the agent pulls them with a cursor, and an event is returned again until
   the next pull acknowledges it. Triggers are those of `run_steps`
-  handlers, limited to steps that read (`if`, `return`): a tool watch
-  never acts on the page and runs no command. A watch is pinned to its tab
-  and origin, treats an item's key as its identity across reloads, and
-  ends with `unwatch`, after 10 minutes without a pull, or with the
-  server. See "Watching A Tab Across Calls" in `docs/tools.md`.
+  handlers, limited to steps that read (`if`, `return`): a watch only
+  reads its page, unless it is armed to act (below), and runs no command.
+  A watch is pinned to its tab and origin, treats an item's key as its
+  identity across reloads, and ends with `unwatch`, after 10 minutes
+  without a pull, or with the server. A fault that turns a trigger off is
+  queued even when the queue is full, and `list_watches` names the
+  triggers that are off. See "Watching A Tab Across Calls" in
+  `docs/tools.md`.
 - A watch can have a tab of its own: `"tab": "own"` with a `url` opens a
   background tab that the watch reads while the agent works elsewhere, and
   closes when the watch ends. It must end up on the origin it was sent to,
@@ -28,7 +31,6 @@ release history retroactively.
 - `urlPrefix` on a watch, for either kind of tab: readings are taken only
   on pages at or under that URL's path, checked by the page before it
   reads.
-
 - A watch can act. Armed with `"reactions": "act"`, on a tab of its own, a
   trigger's steps may `click`, `hover`, `type` and `select` inside the item
   that fired, and the watch goes on: a dialog that would end the session is
@@ -42,7 +44,6 @@ release history retroactively.
   dismissed, and the tab is never brought to the front. A reaction that
   acted queues an event with `handled: true`. See "A watch that acts" in
   `docs/tools.md`.
-
 - A `watch` command: `mcp-browser-dev-tools watch <file>` watches a page
   with no agent running. It opens a background tab of its own in the Chrome
   or Edge that is running, reads it as the `watch` tool does, and prints
@@ -54,13 +55,6 @@ release history retroactively.
 
 ### Changed
 
-- A watch's `ready` and `readyTimeoutMs` are checked by the watch itself,
-  not only by the `watch` tool: `ready` takes no `expression`, whoever arms
-  the watch.
-- A `steps-failed` fault of a watch carries the `fields` of the item its
-  steps failed on. A fault that turns a trigger off (`burst`,
-  `invalid-items`, `max-runs`) is queued even when the watch's queue is
-  full, and `list_watches` names the triggers that are off.
 - The `watch` step of `run_steps` looks at the page when the page says it
   may have changed, on Chromium, instead of only every `everyMs`: after a
   change to its elements, a new document, or a move inside the page. A goal
