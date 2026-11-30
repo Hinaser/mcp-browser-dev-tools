@@ -68,6 +68,8 @@
     "src/tools/more-tools.mjs",
     "src/tools/performance-tools.mjs",
     "src/tools/state-tools.mjs",
+    "src/tools/watch-tools.mjs",
+    "src/watches.mjs",
     "README.md"
   ],
   "bin": {

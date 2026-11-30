@@ -21,6 +21,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 | `compare`        | `compare_page_state`, `compare_selector`                                                                                                                                                                                                                                                                                |
 | `browser`        | `browser_status`, `launch_browser`, `list_sessions`, `detach_tab`                                                                                                                                                                                                                                                       |
 | `performance`    | `get_performance`, `record_trace`, `record_video`                                                                                                                                                                                                                                                                       |
+| `watch`          | `watch`, `unwatch`, `list_watches`                                                                                                                                                                                                                                                                                      |
 
 ## Tool List
 
@@ -60,6 +61,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 |                     | `capture_session_snapshot`, `restore_session_snapshot`       | Save cookies and storage, and restore them later on the same origin.                                                                                               |
 |                     | `compare_page_state`, `compare_selector`                     | Compare two attached sessions, for example Chrome against Firefox.                                                                                                 |
 |                     | `capture_debug_report`                                       | Page state, storage summary, recent console and network, and a screenshot in one bundle.                                                                           |
+| Watching            | `watch`, `unwatch`, `list_watches`                           | Watch a tab across calls: new items are queued as events and pulled with a cursor.                                                                                 |
 
 ## Browser And Tab Tools
 
@@ -395,6 +397,65 @@ On Chromium the page tells the step when it may have changed, and the step looks
 Either way the step samples the page; it does not record it. A state that comes and goes between two looks is not seen, and the step starts looking at once, without first waiting for the page to settle, so that what it waits for cannot slip by. When the client cancels the call, the wait ends and nothing more is done.
 
 `set_dialog_answers` is the same idea for the browser's own `alert`, `confirm`, and `prompt` dialogs, which are not elements in the page.
+
+## Watching A Tab Across Calls
+
+_Not in a release yet; it follows 0.6.0-beta.1. The tools are in the `watch` group: list them with `MCP_BROWSER_TOOLS=watch`, or call them through `more_tools`._
+
+The `watch` step above waits inside one call. The `watch` tool arms a watch that outlives the call: the server reads the tab when the page changes, queues what is new as events, and the agent pulls them when it likes, between other work or in a loop. It suits "tell me when a mail from this sender arrives" or "when a new row appears in this table".
+
+Arm it on an attached tab:
+
+```json
+{
+  "name": "inbox",
+  "tab": "attached",
+  "ready": { "selector": "table.inbox tr" },
+  "triggers": [
+    {
+      "name": "mail",
+      "items": "table.inbox tr",
+      "fields": {
+        "from": { "selector": ".from" },
+        "subject": { "selector": ".subject" }
+      },
+      "key": ["from", "subject"],
+      "where": { "from": { "includes": "billing@" } }
+    }
+  ]
+}
+```
+
+The reply is `{ "armed": true, "name": "inbox", "cursor": "k3v9q0x1ab.0", ... }`. What matches at that moment is the baseline and does not fire. Then pull:
+
+```json
+{ "since": "k3v9q0x1ab.0", "timeoutMs": 30000 }
+```
+
+A pull returns the next event at once if one is queued, else waits for one up to `timeoutMs` (default 30000, at most 600000; keep it under your client's limit for one call, 60 seconds in Codex). With an event the reply is `{ "name", "event", "cursor", "queued" }`; without, `{ "name", "timedOut": true, "cursor", "queued": 0 }`. Pass the returned `cursor` as `since` in the next pull. That acknowledges the event; until then a pull with the older cursor returns the same event again, so a reply that got lost costs nothing.
+
+| Event           | Fields                                                    | When                                                                                                                                                                    |
+| --------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A trigger fired | `trigger`, `fields`, and `returned` after a `return` step | A new item matched.                                                                                                                                                     |
+| A fault         | `fault`: `{ "trigger", "kind", ... }`                     | A guard turned a trigger off (`burst`, `invalid-items`, `max-runs`), its steps failed on an item (`steps-failed`), or a reading had more than 500 items (`item-limit`). |
+| Dropped         | `dropped`: a count                                        | The queue was full: 100 unacknowledged events, 256 KB, or one event over 32 KB.                                                                                         |
+| Ended           | `ended`: `"idle"`, `"tab"`, `"faults"` or `"readings"`    | The watch ended by itself. It is the last event; a pull after acknowledging it is an error.                                                                             |
+
+Every event has `seq` and `at`. `fields` and `returned` are page text: treat them as such.
+
+**Triggers** are the handlers of `run_steps` above, with two differences. `existing` defaults to `"baseline"`: use `"fire"` to get what is already there as the first events. And `steps` may hold only `if` and `return`: they decide whether an item is reported and what is returned with it, and nothing in a tool watch clicks or types. A trigger without `steps` reports every new item with its `fields`.
+
+**`ready`** takes the fields of `wait_for` (not `expression`) and is waited for before the baseline is read, up to `readyTimeoutMs` (default 10000). Give it whenever the items may not have rendered yet: a list read empty becomes the baseline, and everything in it is then new.
+
+**An item's key is its identity.** After a reload, or a move to another page of the site, an item with a key that was seen before does not fire again, and a page read while it still renders does not make everything new: a key counts as gone only once it was seen in the current document and then is not. With the default `refire`, a key that was gone and comes back fires again.
+
+**The watch stays with its tab and its origin.** It reads the tab it was armed on, wherever you attach meanwhile, and only while that tab is on the origin it was armed on. Elsewhere it reads nothing (`list_watches` shows `"away"`) and goes on when the tab is back. It follows the tab to other pages of the same origin, with the triggers' selectors as the only filter.
+
+**When it reads.** On Chromium, when the page says it changed (the signal of the `watch` step above), at most four times a second, and once a minute besides. On Firefox, every two seconds, and arming says so with `wakeups: false`.
+
+**How it ends.** `unwatch { "name" }` ends it. So do 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab or the browser going away (`"tab"`), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
+
+`list_watches` shows each watch's tab, state, queued events, and the cursor of the last acknowledged event, which is the one to pull with after losing track. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
 
 ## Several Tabs At Once
 

@@ -5,6 +5,8 @@ import { inspectionTools } from "./tools/inspection-tools.mjs";
 import { moreToolsTool } from "./tools/more-tools.mjs";
 import { performanceTools } from "./tools/performance-tools.mjs";
 import { stateTools } from "./tools/state-tools.mjs";
+import { watchTools } from "./tools/watch-tools.mjs";
+import { WatchRegistry } from "./watches.mjs";
 import { appendFile } from "node:fs/promises";
 import { launchBrowser as launchLocalBrowser } from "./browser-launch-service.mjs";
 import {
@@ -305,6 +307,10 @@ export class McpBrowserDevToolsServer {
 
   createTools() {
     this.changeTracker = new ChangeTracker(this.browserAdapter);
+    this.watches = new WatchRegistry({
+      browserAdapter: this.browserAdapter,
+      getTools: () => this.stepToolMap,
+    });
     // config.tools is the set listed to clients (null for all). The others
     // stay reachable through more_tools and as run_steps and run_tabs
     // steps, which can use every session tool.
@@ -317,6 +323,7 @@ export class McpBrowserDevToolsServer {
       ...actionTools(this),
       ...inspectionTools(this),
       ...performanceTools(this),
+      ...watchTools(this),
     ].map(([name, tool]) => [
       name,
       name === "inspect_element"
@@ -420,6 +427,8 @@ export class McpBrowserDevToolsServer {
       return;
     }
     this.inputClosed = true;
+    // Nobody is left to pull: the watches end with the client.
+    this.watches?.closeAll();
     for (const controller of this.inflight.values()) {
       controller.abort(new Error("the client disconnected"));
     }

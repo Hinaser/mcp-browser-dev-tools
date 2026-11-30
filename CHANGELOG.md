@@ -8,6 +8,19 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- The `watch` tool, with `unwatch` and `list_watches`, in a new tool group
+  `watch`: a watch on an attached tab that outlives the call. The server
+  reads the tab when the page changes and queues what is new as events;
+  the agent pulls them with a cursor, and an event is returned again until
+  the next pull acknowledges it. Triggers are those of `run_steps`
+  handlers, limited to steps that read (`if`, `return`): a tool watch
+  never acts on the page and runs no command. A watch is pinned to its tab
+  and origin, treats an item's key as its identity across reloads, and
+  ends with `unwatch`, after 10 minutes without a pull, or with the
+  server. See "Watching A Tab Across Calls" in `docs/tools.md`.
+
 ### Changed
 
 - The `watch` step of `run_steps` looks at the page when the page says it
