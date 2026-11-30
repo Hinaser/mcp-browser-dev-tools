@@ -1271,6 +1271,58 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   );
 
   await t.test(
+    "a watch opens a tab of its own, reads it while it is in the background, and closes it",
+    async () => {
+      // The tab the agent works in.
+      const front = await open("/team?front");
+      const armed = await call("watch", {
+        name: "own",
+        tab: "own",
+        url: `${pages.origin}/deploy?own`,
+        urlPrefix: `${pages.origin}/deploy`,
+        triggers: [{ name: "row", items: ".row", fields: { text: {} } }],
+      });
+      assert.equal(armed.tab, "own");
+      assert.equal(armed.origin, pages.origin);
+      assert.notEqual(armed.sessionId, front);
+      const listed = async () =>
+        (await call("list_tabs", {})).tabs.some(
+          (tab) => tab.targetId === armed.targetId,
+        );
+      assert.equal(await listed(), true);
+      // The agent's tab is still where a tool without a session lands.
+      assert.match(
+        (await call("evaluate_js", { expression: "location.search" })).result,
+        /front/,
+      );
+
+      // A row added in the watch's tab, by naming its session.
+      const waiting = call("watch", { since: armed.cursor, timeoutMs: 8000 });
+      await evaluate(
+        armed.sessionId,
+        `document.body.insertAdjacentHTML("beforeend", '<p class="row">order 7</p>'); 1`,
+      );
+      const first = await waiting;
+      assert.deepEqual(first.event.fields, { text: "order 7" });
+
+      // On another page of the site, outside urlPrefix, it is away.
+      await call("navigate", {
+        sessionId: armed.sessionId,
+        url: `${pages.origin}/team`,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const [watch] = (await call("list_watches", {})).watches;
+      assert.equal(watch.state, "away");
+      assert.equal(watch.tab, "own");
+
+      // Unwatched, its tab is closed.
+      await call("unwatch", { name: "own" });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      assert.equal(await listed(), false);
+    },
+  );
+
+  await t.test(
     "a return that is not the goal stops the batch during the wait",
     async () => {
       const result = await call("run_steps", {

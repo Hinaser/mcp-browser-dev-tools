@@ -1,3 +1,4 @@
+import { requestedBrowserFamily } from "../browser-requests.mjs";
 import { validateValue } from "../json-schema.mjs";
 import { conditionSchema, emptyObjectSchema } from "../tool-schemas.mjs";
 import {
@@ -19,7 +20,7 @@ export function watchTools(server) {
         definition: {
           name: "watch",
           description:
-            'Watch an attached tab across calls for items to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read, when it changes; fields are page text. Ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet.',
+            'Watch a tab across calls for items to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read, when it changes; fields are page text. Ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet.',
           inputSchema: {
             type: "object",
             properties: {
@@ -38,6 +39,12 @@ export function watchTools(server) {
                 maximum: MAX_READY_TIMEOUT_MS,
               },
               sessionId: { type: "string" },
+              url: { type: "string" },
+              urlPrefix: {
+                type: "string",
+                description: "Read only pages at or under this URL's path.",
+              },
+              browserFamily: { type: "string" },
               since: { type: "string" },
               timeoutMs: {
                 type: "integer",
@@ -58,18 +65,50 @@ export function watchTools(server) {
             validateValue("arguments.ready", args.ready, READY_SCHEMA);
           }
         },
-        handler: async (args, options) =>
-          watchCallMode(args) === "pull"
-            ? watches.pull(args, options)
-            : watches.arm(
-                // The session attached last, as for any session tool; a
-                // pull needs none, since its cursor names the watch.
-                {
-                  ...args,
-                  sessionId: args.sessionId ?? server.defaultSessionId(),
-                },
-                options,
-              ),
+        handler: async (args, options) => {
+          if (watchCallMode(args) === "pull") {
+            return watches.pull(args, options);
+          }
+          if (args.tab === "own") {
+            // The browser to open the tab in, as new_tab chooses it: named
+            // only on a server that runs both.
+            const configured = server.config.browserFamily;
+            if (configured !== "auto" && args.browserFamily !== undefined) {
+              throw new Error(
+                `browserFamily is for a server in auto mode; this one opens tabs in ${configured}`,
+              );
+            }
+            // (A call without url is refused for that, further on.)
+            if (
+              configured === "auto" &&
+              typeof args.url === "string" &&
+              !["chromium", "firefox"].includes(args.browserFamily)
+            ) {
+              throw new Error(
+                'browserFamily must be "chromium" or "firefox": this server runs both, and the watch has to open its tab in one',
+              );
+            }
+            return watches.arm(
+              {
+                ...args,
+                browserFamily: requestedBrowserFamily(
+                  configured,
+                  args.browserFamily,
+                ),
+              },
+              options,
+            );
+          }
+          // The session attached last, as for any session tool; a pull
+          // needs none, since its cursor names the watch.
+          return watches.arm(
+            {
+              ...args,
+              sessionId: args.sessionId ?? server.defaultSessionId(),
+            },
+            options,
+          );
+        },
       },
     ],
     [
@@ -86,7 +125,7 @@ export function watchTools(server) {
             additionalProperties: false,
           },
         },
-        handler: async (args) => watches.unwatch(args.name),
+        handler: async (args) => watches.unwatchAndClose(args.name),
       },
     ],
     [

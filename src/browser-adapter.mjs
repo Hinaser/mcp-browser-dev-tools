@@ -172,7 +172,9 @@ export class MultiBrowserAdapter {
       );
     }
 
-    const result = await this.getAdapter(browserFamily).createTab(url);
+    const result = await this.getAdapter(browserFamily).createTab(url, {
+      background: options.background === true,
+    });
     return {
       ...mapPrefixedFields(result, browserFamily),
       browserFamily,

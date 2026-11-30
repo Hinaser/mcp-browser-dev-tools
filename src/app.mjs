@@ -71,6 +71,9 @@ export function createBrowserDevToolsApp({
     let firstError = null;
 
     try {
+      // The tabs watches opened are closed while the browser still
+      // listens.
+      await server.watches?.closeAll();
       await browserAdapter.closeAll();
     } catch (error) {
       firstError = error;

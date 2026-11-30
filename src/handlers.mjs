@@ -433,6 +433,7 @@ export class HandlerSet {
     this.documentId = null;
     // Set while a watch step waits: readings elsewhere are refused.
     this.origin = null;
+    this.urlPrefix = null;
     // Set when a reading was given up on: whatever it still does must not
     // act on the page.
     this.halted = false;
@@ -458,8 +459,21 @@ export class HandlerSet {
     return this.halted || this.signal?.aborted === true;
   }
 
-  pinOrigin(origin) {
+  // With urlPrefix, pinned more narrowly: to the pages of the origin whose
+  // URL starts with it.
+  pinOrigin(origin, urlPrefix = null) {
     this.origin = origin;
+    this.urlPrefix = origin ? urlPrefix : null;
+  }
+
+  // What a reading tells the page to check before it reads.
+  get pin() {
+    return this.origin
+      ? {
+          origin: this.origin,
+          ...(this.urlPrefix ? { urlPrefix: this.urlPrefix } : {}),
+        }
+      : {};
   }
 
   turnOff(names) {
@@ -553,7 +567,7 @@ export class HandlerSet {
             where: handler.where,
             key: handler.key,
           })),
-          this.origin ? { origin: this.origin } : {},
+          this.pin,
         ),
       );
       if (!reading) {
@@ -562,8 +576,13 @@ export class HandlerSet {
       if (this.stopped) {
         return false;
       }
-      if (this.origin && reading.origin !== this.origin) {
-        throw new LeftOrigin(this.origin, reading.origin);
+      if (this.origin && (reading.origin !== this.origin || reading.outside)) {
+        throw new LeftOrigin(
+          this.urlPrefix ?? this.origin,
+          reading.origin !== this.origin
+            ? reading.origin
+            : "another page of the site",
+        );
       }
       // In a new document nothing seen before is still there: what looks
       // the same, such as the cookie banner of the next page, is new.
@@ -771,8 +790,8 @@ export class HandlerSet {
       this.browserAdapter.readTriggerItem(
         this.sessionId,
         item.ref,
-        // Pinned to an origin, the page checks it before it reads.
-        this.origin ? { ...query, origin: this.origin } : query,
+        // Pinned, the page checks where it is before it reads.
+        { ...query, ...this.pin },
       ),
     );
     if (!now) {

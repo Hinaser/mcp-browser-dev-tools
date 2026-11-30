@@ -20,6 +20,14 @@ release history retroactively.
   and origin, treats an item's key as its identity across reloads, and
   ends with `unwatch`, after 10 minutes without a pull, or with the
   server. See "Watching A Tab Across Calls" in `docs/tools.md`.
+- A watch can have a tab of its own: `"tab": "own"` with a `url` opens a
+  background tab that the watch reads while the agent works elsewhere, and
+  closes when the watch ends. It must end up on the origin it was sent to,
+  so a redirect to a sign-in page fails arming and says where it went. No
+  tool called without a `sessionId` lands on such a tab.
+- `urlPrefix` on a watch, for either kind of tab: readings are taken only
+  on pages at or under that URL's path, checked by the page before it
+  reads.
 
 ### Changed
 

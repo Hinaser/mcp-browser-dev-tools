@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { callTool, createFakeManager } from "./mcp-test-support.mjs";
-import { WatchRegistry } from "./watches.mjs";
+import { WatchRegistry, withinUrlPrefix } from "./watches.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -59,6 +59,33 @@ function tab(items) {
       },
     };
   };
+  // Tabs a watch opens for itself.
+  adapter.opened = [];
+  adapter.closed = [];
+  adapter.createTab = async (url, options) => {
+    adapter.opened.push({ url, ...options });
+    return { targetId: `own-${adapter.opened.length}`, url };
+  };
+  adapter.attachToTarget = async (targetId) => ({
+    sessionId: `session-of-${targetId}`,
+    targetId,
+  });
+  adapter.navigated = [];
+  adapter.navigate = async (sessionId, url, options) => {
+    adapter.navigated.push({ sessionId, url, ...options });
+    return { url };
+  };
+  adapter.closeTarget = async (targetId) => {
+    adapter.closed.push(targetId);
+    return { closed: true };
+  };
+  adapter.listSessions = () => [
+    { sessionId: "session-1", targetId: "tab-1" },
+    ...adapter.opened
+      .map((tab, index) => `own-${index + 1}`)
+      .filter((targetId) => !adapter.closed.includes(targetId))
+      .map((targetId) => ({ sessionId: `session-of-${targetId}`, targetId })),
+  ];
   return adapter;
 }
 
@@ -931,6 +958,433 @@ test("the page signal is renewed, and a watch without one looks on a timer", asy
   assert.equal((await arm(watches)).wakeups, false);
 });
 
+const armOwn = (watches, extra = {}, options) =>
+  watches.arm(
+    {
+      name: "inbox",
+      tab: "own",
+      url: "https://example.com/inbox",
+      browserFamily: "chromium",
+      triggers: [rows],
+      ...extra,
+    },
+    options,
+  );
+
+test("a watch with a tab of its own opens it in the background and closes it", async (t) => {
+  const present = [];
+  const adapter = tab(() => present);
+  const waits = [];
+  adapter.waitFor = async (sessionId, options) => {
+    waits.push({ sessionId, ...options });
+    return { matched: true };
+  };
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+
+  const armed = await armOwn(watches);
+  // Opened blank, so that its id is known before a page can fail to load,
+  // and in the background; then sent to the page.
+  assert.deepEqual(adapter.opened, [
+    { url: "about:blank", browserFamily: "chromium", background: true },
+  ]);
+  // The load is waited for as part of that request, so the blank page it
+  // starts on is never taken for the page.
+  assert.deepEqual(adapter.navigated, [
+    {
+      sessionId: "session-of-own-1",
+      url: "https://example.com/inbox",
+      waitUntil: "complete",
+      timeoutMs: 10000,
+    },
+  ]);
+  assert.equal(armed.tab, "own");
+  assert.equal(armed.targetId, "own-1");
+  assert.equal(armed.sessionId, "session-of-own-1");
+  assert.equal(armed.origin, "https://example.com");
+  // With no ready, the tab's load is all that is waited for.
+  assert.deepEqual(waits, []);
+  assert.equal(watches.ownsSession("session-of-own-1"), true);
+  assert.equal(watches.list().watches[0].tab, "own");
+
+  present.push(item("e1"));
+  await change(adapter);
+  const got = await watches.pull({ since: armed.cursor, timeoutMs: 20 });
+  assert.equal(got.event.trigger, "rows");
+
+  // The same call again is the same watch, and opens nothing.
+  assert.equal((await armOwn(watches)).already, true);
+  assert.equal(adapter.opened.length, 1);
+
+  assert.equal(watches.ownsSession("another-session", "own-1"), true);
+  assert.deepEqual(await watches.unwatchAndClose("inbox"), {
+    unwatched: true,
+    name: "inbox",
+    unread: 1,
+    tabClosed: true,
+  });
+  assert.deepEqual(adapter.closed, ["own-1"]);
+  assert.equal(watches.ownsSession("session-of-own-1", "own-1"), false);
+
+  // A tab the browser will not close stays out of the default session.
+  adapter.closeTarget = async () => {
+    throw new Error("Failed to close target");
+  };
+  const second = await armOwn(watches);
+  assert.equal((await watches.unwatchAndClose("inbox")).tabClosed, false);
+  assert.equal(watches.ownsSession(second.sessionId, second.targetId), true);
+  assert.equal(watches.ownTabCount(), 0, "its place is free all the same");
+});
+
+test("a watch that ends by itself closes its tab then, once", async (t) => {
+  const adapter = tab(() => []);
+  const watches = registry(adapter, { idleMs: 30, endedKeepMs: 60 });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armOwn(watches);
+  await sleep(60);
+  assert.equal(watches.list().watches[0].state, "ended");
+  assert.deepEqual(adapter.closed, ["own-1"]);
+  const ended = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(ended.event.ended, "idle");
+  await sleep(80);
+  assert.deepEqual(watches.list().watches, []);
+  assert.deepEqual(adapter.closed, ["own-1"], "not closed a second time");
+});
+
+test("an arming that fails or is cancelled closes the tab it opened", async (t) => {
+  const adapter = tab(() => []);
+  const watches = registry(adapter, { ownTabs: 1 });
+  t.after(() => watches.closeAll());
+  const settled = async () => {
+    await sleep(5);
+    assert.equal(adapter.closed.length, adapter.opened.length);
+    assert.deepEqual(watches.list().watches, []);
+    assert.equal(adapter.installed - adapter.removed, 0);
+  };
+
+  // The page never loads.
+  const waitFor = adapter.waitFor;
+  const navigate = adapter.navigate;
+  adapter.navigate = async () => {
+    throw new Error("net::ERR_NAME_NOT_RESOLVED");
+  };
+  await assert.rejects(armOwn(watches), /ERR_NAME_NOT_RESOLVED/);
+  await settled();
+  adapter.navigate = navigate;
+
+  // It ended up somewhere without an origin, or outside urlPrefix.
+  const getPageState = adapter.getPageState;
+  adapter.getPageState = async () => ({ url: "about:blank" });
+  await assert.rejects(
+    armOwn(watches),
+    /the tab ended up at about:blank, not on https:\/\/example.com; a redirect, or a sign-in page/,
+  );
+  await settled();
+  adapter.getPageState = async () => ({
+    url: "https://example.com/signin?next=inbox",
+  });
+  await assert.rejects(
+    armOwn(watches, { urlPrefix: "https://example.com/inbox" }),
+    /the tab ended up at https:\/\/example.com\/signin\?next=inbox, outside urlPrefix; a redirect, or a sign-in page/,
+  );
+  await settled();
+  await assert.rejects(
+    armOwn(watches, { urlPrefix: "https://other.example/inbox" }),
+    /the tab ended up at https:\/\/example.com\/signin\?next=inbox, not on https:\/\/other.example/,
+  );
+  await settled();
+  adapter.getPageState = getPageState;
+
+  // Cancelled while ready is waited for.
+  adapter.waitFor = (sessionId, options, hooks) =>
+    new Promise((resolve, reject) => {
+      hooks.signal.addEventListener("abort", () =>
+        reject(new Error("stopped: cancelled")),
+      );
+    });
+  const controller = new AbortController();
+  const cancelled = armOwn(
+    watches,
+    { ready: { selector: ".list" } },
+    { signal: controller.signal },
+  );
+  await sleep(10);
+  // One tab of its own at a time here, and that one is being armed.
+  await assert.rejects(
+    armOwn(watches, { name: "second" }),
+    /1 watches have a tab of their own, the most a server opens/,
+  );
+  controller.abort();
+  await assert.rejects(cancelled, /stopped/);
+  await settled();
+  adapter.waitFor = waitFor;
+
+  // A tab that opens after arming gave up on it is closed too.
+  const slow = registry(adapter, { openTabMs: 20 });
+  let open;
+  const createTab = adapter.createTab;
+  adapter.createTab = (url, options) =>
+    new Promise((resolve) => {
+      open = () => resolve(createTab(url, options));
+    });
+  await assert.rejects(armOwn(slow), /the tab did not open within 20ms/);
+  // Its place is held, and the server's exit waits for it, until the
+  // browser has answered.
+  assert.equal(slow.ownTabCount(), 1);
+  open();
+  await settled();
+  assert.equal(slow.ownTabCount(), 0);
+  adapter.createTab = createTab;
+
+  assert.equal((await armOwn(watches)).armed, true);
+});
+
+test("what a tab of its own takes, and what an attached one does not", async (t) => {
+  const adapter = tab(() => []);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  await assert.rejects(
+    armOwn(watches, { sessionId: "session-1" }),
+    /tab "own" opens a tab of its own and takes url, not sessionId/,
+  );
+  for (const url of [undefined, "inbox", "file:///etc/passwd", "about:blank"]) {
+    await assert.rejects(
+      armOwn(watches, { url }),
+      /tab "own" needs url, an http: or https: URL/,
+    );
+  }
+  await assert.rejects(
+    arm(watches, { url: "https://example.com/inbox" }),
+    /url belongs to tab "own"/,
+  );
+  await assert.rejects(
+    arm(watches, { browserFamily: "firefox" }),
+    /browserFamily belongs to tab "own"/,
+  );
+  for (const urlPrefix of [
+    "/inbox",
+    "javascript:1",
+    "https://example.com/inbox?tab=1",
+    "https://example.com/inbox#top",
+    "https://example.com/inbox?",
+    "https://example.com/inbox#",
+    `https://example.com/${"a".repeat(2000)}`,
+  ]) {
+    await assert.rejects(
+      arm(watches, { urlPrefix }),
+      /urlPrefix must be an http: or https: URL of at most 2000 characters/,
+    );
+  }
+  assert.equal(adapter.opened.length, 0);
+});
+
+test("urlPrefix pins the readings to part of the site", async (t) => {
+  const present = [];
+  const adapter = tab(() => present);
+  const pins = [];
+  const readTriggers = adapter.readTriggers;
+  let outside = false;
+  adapter.readTriggers = async (sessionId, triggers, options) => {
+    pins.push(options);
+    return outside
+      ? {
+          documentId: "doc-2",
+          origin: adapter.origin,
+          outside: true,
+          triggers: [],
+        }
+      : readTriggers(sessionId, triggers, options);
+  };
+  const itemPins = [];
+  const readItem = adapter.readTriggerItem;
+  adapter.readTriggerItem = async (sessionId, ref, query) => {
+    itemPins.push(query);
+    return readItem(sessionId, ref, query);
+  };
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const { cursor } = await arm(watches, {
+    urlPrefix: "https://example.com/inbox",
+  });
+  const pin = {
+    origin: "https://example.com",
+    urlPrefix: "https://example.com/inbox",
+  };
+  assert.deepEqual(pins[0], pin);
+
+  // On another page of the site the page refuses the reading: away.
+  outside = true;
+  await change(adapter);
+  assert.equal(watches.list().watches[0].state, "away");
+  outside = false;
+  present.push(item("e1"));
+  await change(adapter);
+  assert.equal(watches.list().watches[0].state, "watching");
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(got.event.trigger, "rows");
+  assert.equal(itemPins[0].urlPrefix, pin.urlPrefix);
+  assert.equal(itemPins[0].origin, pin.origin);
+
+  // Arming where the tab is outside it fails.
+  await assert.rejects(
+    arm(watches, {
+      name: "other",
+      urlPrefix: "https://example.com/settings",
+    }),
+    /the tab is at https:\/\/example.com\/inbox, outside urlPrefix$/,
+  );
+});
+
+test("urlPrefix takes the pages at or under its path, by whole segments", () => {
+  const prefix = "https://mail.example/mail/u/0";
+  for (const [url, expected] of [
+    ["https://mail.example/mail/u/0", true],
+    ["https://mail.example/mail/u/0/", true],
+    ["https://mail.example/mail/u/0/inbox?x=1#top", true],
+    ["https://mail.example/mail/u/01/inbox", false],
+    ["https://mail.example/mail/u/1", false],
+    ["https://mail.example/", false],
+    ["https://other.example/mail/u/0", false],
+    ["http://mail.example/mail/u/0", false],
+    ["about:blank", false],
+  ]) {
+    assert.equal(withinUrlPrefix(url, prefix), expected, url);
+  }
+  assert.equal(
+    withinUrlPrefix(
+      "https://mail.example/mail/x",
+      "https://mail.example/mail/",
+    ),
+    true,
+  );
+});
+
+test("a tab that is closed or detached ends its watch without waiting for a reading", async (t) => {
+  const adapter = tab(() => []);
+  const watches = registry(adapter, { aliveCheckMs: 20 });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armOwn(watches);
+  // Somebody closes the watch's tab.
+  adapter.closed.push("own-1");
+  await sleep(50);
+  const ended = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(ended.event.ended, "tab");
+});
+
+test("the server's exit closes the watches' tabs, and those being opened", async () => {
+  const adapter = tab(() => []);
+  const watches = registry(adapter);
+  await armOwn(watches);
+  let slowClose;
+  adapter.closeTarget = (targetId) =>
+    new Promise((resolve) => {
+      slowClose = () => {
+        adapter.closed.push(targetId);
+        resolve({ closed: true });
+      };
+    });
+  let done = false;
+  const closing = watches.closeAll().then(() => {
+    done = true;
+  });
+  await sleep(10);
+  assert.equal(done, false, "it waits for the tab to close");
+  slowClose();
+  await closing;
+  assert.deepEqual(adapter.closed, ["own-1"]);
+
+  // Nothing is armed after that.
+  await assert.rejects(armOwn(watches), /the server is shutting down/);
+
+  // A watch still being armed is cancelled, and its tab closed too.
+  const arming = registry(adapter);
+  adapter.closeTarget = async (targetId) => {
+    adapter.closed.push(targetId);
+    return { closed: true };
+  };
+  adapter.waitFor = (sessionId, options, hooks) =>
+    new Promise((resolve, reject) => {
+      hooks.signal.addEventListener("abort", () =>
+        reject(new Error("stopped: cancelled")),
+      );
+    });
+  const pending = assert.rejects(
+    armOwn(arming, { ready: { selector: ".list" } }),
+    /stopped/,
+  );
+  await sleep(10);
+  await arming.closeAll();
+  await pending;
+  assert.deepEqual(adapter.closed, ["own-1", "own-2"]);
+  adapter.waitFor = async () => ({ matched: true });
+
+  // And it does not wait for ever.
+  const stuck = registry(adapter, { closeTabsMs: 30 });
+  adapter.closeTarget = () => new Promise(() => {});
+  await armOwn(stuck);
+  const startedAt = Date.now();
+  await stuck.closeAll();
+  assert.ok(Date.now() - startedAt < 500);
+});
+
+test("a tool called without a session never lands on a watch's own tab", async () => {
+  const adapter = tab(() => []);
+  const server = createServer(adapter);
+  const own = {
+    name: "inbox",
+    tab: "own",
+    url: "https://example.com/inbox",
+    triggers: [rows],
+  };
+  // This server runs both browsers, so the watch must be told which.
+  assert.match(
+    (await callTool(server, "watch", own)).error.message,
+    /browserFamily must be "chromium" or "firefox": this server runs both/,
+  );
+  const armed = (
+    await callTool(server, "watch", { ...own, browserFamily: "chromium" })
+  ).result.structuredContent;
+  assert.equal(armed.tab, "own");
+  // The server's own browser family was used.
+  assert.equal(adapter.opened[0].background, true);
+
+  // On a server with one browser, naming one is refused, and the watch
+  // opens its tab in that browser.
+  const fixed = tab(() => []);
+  const chromiumOnly = new McpBrowserDevToolsServer({
+    config: loadConfig({
+      MCP_BROWSER_TOOLS: "all",
+      MCP_BROWSER_FAMILY: "chromium",
+    }),
+    browserAdapter: fixed,
+  });
+  assert.match(
+    (
+      await callTool(chromiumOnly, "watch", {
+        ...own,
+        browserFamily: "firefox",
+      })
+    ).error.message,
+    /browserFamily is for a server in auto mode; this one opens tabs in chromium/,
+  );
+  assert.equal(fixed.opened.length, 0);
+  assert.equal(
+    (await callTool(chromiumOnly, "watch", own)).result.structuredContent.tab,
+    "own",
+  );
+  assert.equal(fixed.opened[0].browserFamily, "chromium");
+  await chromiumOnly.watches.closeAll();
+
+  assert.equal(server.defaultSessionId(), "session-1");
+  // With the agent's tab gone, the watch's is the only one attached, and
+  // still not the default.
+  const all = adapter.listSessions;
+  adapter.listSessions = () =>
+    all().filter(({ sessionId }) => sessionId !== "session-1");
+  assert.throws(() => server.defaultSessionId(), /No tab is attached/);
+  await server.watches.closeAll();
+});
+
 function createServer(adapter, tools = "all") {
   return new McpBrowserDevToolsServer({
     config: loadConfig({ MCP_BROWSER_TOOLS: tools }),
@@ -981,7 +1435,11 @@ test("the watch tool arms and pulls, and tells the two calls apart", async () =>
   assert.match(await refused({ name: "x" }), /watch needs tab to arm/);
   assert.match(
     await refused({ name: "x", tab: "own", triggers: [rows] }),
-    /tab "own" .* is not in this beta/,
+    /tab "own" needs url, an http: or https: URL/,
+  );
+  assert.match(
+    await refused({ name: "x", tab: "elsewhere", triggers: [rows] }),
+    /tab must be one of: attached, own/,
   );
   assert.match(
     await refused({ name: "Not OK", tab: "attached", triggers: [rows] }),

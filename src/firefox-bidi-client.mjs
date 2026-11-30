@@ -880,13 +880,14 @@ export class FirefoxBidiSessionManager {
     );
   }
 
-  async createTab(url = "about:blank") {
+  async createTab(url = "about:blank", { background = false } = {}) {
     const targetUrl =
       typeof url === "string" && url.trim() ? url.trim() : "about:blank";
     assertPageUrlAllowed(targetUrl, this.config);
     await this.ensureConnected();
     const result = await this.send("browsingContext.create", {
       type: "tab",
+      ...(background ? { background: true } : {}),
     });
     const targetId = result.context;
     if (!targetId) {
@@ -903,7 +904,9 @@ export class FirefoxBidiSessionManager {
       });
     }
 
-    const target = (await this.listTargets()).find(
+    // The tab exists from here on: a listing that fails must not lose its
+    // id, or nobody could close it.
+    const target = (await this.listTargets().catch(() => [])).find(
       (candidate) => candidate.targetId === targetId,
     );
 
@@ -2279,7 +2282,9 @@ export class FirefoxBidiSessionManager {
     return this.runSnapshotAction(sessionId, {
       action: "triggers",
       triggers,
+      // The pin: the page checks it before it reads anything.
       ...(options.origin ? { origin: options.origin } : {}),
+      ...(options.urlPrefix ? { urlPrefix: options.urlPrefix } : {}),
     });
   }
 
