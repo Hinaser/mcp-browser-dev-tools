@@ -846,6 +846,153 @@ test("CdpSession click brings the tab to the front and resends a click the page 
   );
 });
 
+test("CdpSession neither brings a background tab to the front nor sends its click again", async () => {
+  const probe = inputProbe({ dropped: 4 });
+  const { session, sentCommands } = createInputSession({
+    pointer_target: pointerTarget,
+    input_probe: probe.input_probe,
+  });
+  session.background = { signal: null };
+
+  await assert.rejects(
+    session.click("button.cta"),
+    /was not sent again: this tab stays in the background/,
+  );
+  assert.deepEqual(
+    sentCommands.map(({ method, params }) => params?.type ?? method),
+    ["mouseMoved", "mousePressed", "mouseReleased"],
+  );
+});
+
+test("CdpSession sends nothing to a tab whose watch has ended", async () => {
+  const { session, sentCommands, runActions } = createInputSession({
+    pointer_target: pointerTarget,
+    focus: () => ({ found: true, target: {} }),
+    select: () => ({ found: true }),
+  });
+  const ended = new AbortController();
+  session.background = { signal: ended.signal };
+
+  // The watch ends while the click is looking for its element.
+  session.runPageAction = async (payload) => {
+    runActions.push(payload.action);
+    ended.abort();
+    return pointerTarget(payload);
+  };
+  await assert.rejects(session.click("button.cta"), /the watch .* has ended/);
+  // The element was looked for, and the probe set for the click taken
+  // out again.
+  assert.deepEqual(runActions, ["pointer_target", "input_probe"]);
+  // From here on the page is not asked to aim, focus or set anything
+  // either.
+  await assert.rejects(session.click("button.cta"), /has ended/);
+  await assert.rejects(session.hover("button.cta"), /has ended/);
+  await assert.rejects(session.pressKey("Enter", "#name"), /has ended/);
+  await assert.rejects(session.type("#name", "Ada"), /has ended/);
+  await assert.rejects(session.select("#pick", { value: "a" }), /has ended/);
+  await assert.rejects(session.drag("button.cta", "button.cta"), /has ended/);
+  await assert.rejects(
+    session.scroll({ selector: "button.cta", deltaY: 10 }),
+    /has ended/,
+  );
+  assert.deepEqual(runActions, ["pointer_target", "input_probe"]);
+  assert.deepEqual(sentCommands, []);
+});
+
+test("CdpSession does not let a press that was sent become a click once the watch has ended", async () => {
+  const { session } = createInputSession({ pointer_target: pointerTarget });
+  const ended = new AbortController();
+  session.background = { signal: ended.signal };
+  const sent = [];
+  session.send = async (method, params) => {
+    sent.push(params?.type ?? method);
+    if (params?.type === "mousePressed") {
+      // The watch ends while the browser has the press.
+      ended.abort();
+    }
+    return {};
+  };
+
+  await assert.rejects(session.click("button.cta"), /has ended/);
+  assert.deepEqual(
+    sent.filter((type) => type.startsWith("mouse")),
+    ["mouseMoved", "mousePressed"],
+  );
+});
+
+test("CdpSession sends nothing into a frame on the tab of a watch that acts", async () => {
+  const { session, sentCommands } = createInputSession({});
+  session.background = {
+    signal: null,
+    pin: { origin: "https://example.com", urlPrefix: null },
+  };
+  // The real page-action runner, which is where frames are told apart.
+  delete session.runPageAction;
+
+  const result = await session.click("ref=f1e3");
+  assert.equal(result.found, false);
+  assert.match(result.error, /nothing is sent into a frame there/);
+  assert.deepEqual(sentCommands, []);
+});
+
+test("CdpSessionManager makes a tab one that is acted on in the background, for every session on it", async () => {
+  const manager = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9222",
+  });
+  const sessionOn = (id, targetId) => {
+    const { session } = createInputSession({});
+    session.id = id;
+    session.target.targetId = targetId;
+    manager.sessions.set(id, session);
+    return session;
+  };
+  const own = sessionOn("s1", "tab-1");
+  const second = sessionOn("s2", "tab-1");
+  const other = sessionOn("s3", "tab-2");
+  const ended = new AbortController();
+  const pin = { origin: "https://example.com", urlPrefix: null };
+
+  assert.equal(
+    await manager.actInBackground("s1", { signal: ended.signal, pin }),
+    true,
+  );
+  assert.equal(own.background.pin, pin);
+  assert.equal(second.background, own.background);
+  assert.equal(other.background, null);
+  // Nobody is there to read a confirm.
+  assert.deepEqual(own.dialogAnswers.confirm, { accept: false });
+  // No way to bring it to the front, and none to send input twice.
+  assert.equal(own.inputRecovery(), null);
+  assert.equal(typeof other.inputRecovery(), "function");
+
+  // Kept while a session is on the tab, dropped with the last one.
+  manager.sessions.delete("s1");
+  manager.forgetBackgroundTab("tab-1");
+  assert.equal(manager.backgroundTabs.has("tab-1"), true);
+  manager.sessions.delete("s2");
+  manager.forgetBackgroundTab("tab-1");
+  assert.equal(manager.backgroundTabs.has("tab-1"), false);
+});
+
+test("CdpSessionManager does not agree to act in the background where a file chooser could still open", async () => {
+  const manager = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9222",
+  });
+  const { session } = createInputSession({});
+  session.id = "s1";
+  manager.sessions.set("s1", session);
+  session.send = async (method) => {
+    if (method === "Page.setInterceptFileChooserDialog") {
+      throw new Error("not supported");
+    }
+    return {};
+  };
+
+  assert.equal(await manager.actInBackground("s1"), false);
+});
+
 test("CdpSession click reports an error when the browser never delivers the click", async () => {
   const probe = inputProbe({ dropped: Infinity });
   const { session, sentCommands } = createInputSession({

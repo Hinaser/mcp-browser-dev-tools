@@ -15,6 +15,12 @@ const RECHECK_DELAYS_MS = [50, 150];
 // probe cannot be sure, because page listeners might have hidden the input,
 // it is not sent again, so an action is never repeated.
 //
+// With recover: null, for a tab that must stay in the background, input
+// that did not arrive is not sent again either: the second sending is part
+// of the recovery, and goes to the point resolved for the first. (Left
+// out, there is nothing to recover with and the input is still sent once
+// more, as on Firefox.)
+//
 // readProbe(disarm) returns the probe reading ({ delivered, conclusive,
 // node }), or null when delivery cannot be checked, for example because the
 // page navigated away. The page removes the probe once input arrives;
@@ -27,6 +33,7 @@ export async function sendCheckedInput({ send, readProbe, recover, describe }) {
   };
 
   let resent = false;
+  let lost;
   try {
     await send();
     let reading = await awaitDelivery(readProbe);
@@ -34,7 +41,8 @@ export async function sendCheckedInput({ send, readProbe, recover, describe }) {
       return settle(reading, false);
     }
 
-    if (reading.conclusive) {
+    lost = Boolean(reading.conclusive);
+    if (reading.conclusive && recover !== null) {
       await recover?.();
       // The first input may have arrived, or the page navigated, while
       // recovering; sending again then would repeat it or reach another page.
@@ -59,7 +67,9 @@ export async function sendCheckedInput({ send, readProbe, recover, describe }) {
   const error = new Error(
     resent
       ? `${describe} was sent twice, but the browser delivered no input events to the page, so it had no effect. The tab may not be accepting input yet, for example just after a navigation. Wait and try again, or act from the page with evaluate_js (for example element.click()).`
-      : `${describe} was sent, but no input events reached the page, so it most likely had no effect. It was not sent again, because a page listener may have hidden it. Check the page; if nothing changed, wait and try again, or act from the page with evaluate_js (for example element.click()).`,
+      : lost
+        ? `${describe} was sent, but the browser delivered no input events to the page, so it had no effect. It was not sent again: this tab stays in the background, and the usual retry would bring it to the front.`
+        : `${describe} was sent, but no input events reached the page, so it most likely had no effect. It was not sent again, because a page listener may have hidden it. Check the page; if nothing changed, wait and try again, or act from the page with evaluate_js (for example element.click()).`,
   );
   error.code = INPUT_NOT_DELIVERED;
   throw error;

@@ -355,11 +355,13 @@ export class HandlerStop extends Error {
   }
 }
 
-// A handler step failed. The step that was waiting fails with this.
+// A handler step failed. The step that was waiting fails with this. acted
+// says that one of the handler's own actions had been started by then.
 export class HandlerFailure extends Error {
-  constructor(name, cause) {
+  constructor(name, cause, acted = false) {
     super(`handler ${name}: ${cause.message}`, { cause });
     this.handler = name;
+    this.acted = acted;
   }
 }
 
@@ -383,8 +385,30 @@ class ItemStepError extends Error {}
 // The item a reaction was started for is gone or is no longer the same.
 class StaleItem extends Error {}
 
+// A reading failed after a reaction had acted on its item: the reading
+// fails with the cause, and the item is not new again.
+class FailedAfterActing extends Error {}
+
+// An action of a watch's reaction that the browser did not answer in time.
+// What it may still do cannot be taken back, so the watch ends on it.
+export class ActionUnanswered extends Error {}
+
+// The page's own words for a ref whose element is gone (resolveRef in
+// page-script.mjs), at the start of the message, or after the words that
+// name the ref as a part of a longer locator. A selector that quotes them
+// further in is not one.
 function isStaleRef(message) {
-  return /\b(Stale|Unknown) ref /.test(String(message ?? ""));
+  return /^(Part "ref=[^" ]+" of the locator: )?(Stale ref \S+: its element left|Unknown ref \S+: refs come from )/.test(
+    String(message ?? ""),
+  );
+}
+
+// What the page answers an action on the tab of a watch that acts, when
+// the tab has moved outside the watch's pages since the item was read.
+function isOutsidePin(message) {
+  return /^the tab is outside the pages its watch is pinned to/.test(
+    String(message ?? ""),
+  );
 }
 
 // The handlers of one run_steps batch: what each has seen, and what they
@@ -397,8 +421,12 @@ function isStaleRef(message) {
 // seen new again, and a key counts as gone only once it was seen in the
 // current document and then is not, so a document read while it still
 // renders does not empty the list. And a reading that does not answer in
-// time is given up on without halting the set, which is safe only because
-// such a watch's steps never act on the page.
+// time is given up on without halting the set: what was waiting for it
+// ends with that failure, so nothing goes on to act.
+//
+// Where such a watch's steps act, an item is done with once one of its
+// actions has been started: whatever fails after that, the action or a
+// reading, the item does not fire again, so no action is sent twice.
 export class HandlerSet {
   constructor({
     handlers,
@@ -407,10 +435,13 @@ export class HandlerSet {
     getTools,
     signal,
     readTimeoutMs = HANDLER_READ_TIMEOUT_MS,
+    actionTimeoutMs = null,
     onFire = null,
     onFault = null,
   }) {
     this.onFire = onFire;
+    // With onFire: how long one action of a reaction may take in all.
+    this.actionTimeoutMs = actionTimeoutMs;
     // Told of each fault as it is noted, so that it keeps its place among
     // what onFire is told.
     this.onFault = onFault;
@@ -538,13 +569,18 @@ export class HandlerSet {
   }
 
   // A handler step that failed where no batch step was waiting for it.
-  noteFailure(error) {
+  noteFailure(error, detail = {}) {
     const fault = {
       ...(error.handler ? { name: error.handler } : {}),
       kind: "steps-failed",
       error: error.message,
+      ...detail,
     };
-    this.faults.push(fault);
+    // A batch reports its faults at its end. A watch is told of each as
+    // it happens and may live long: it keeps none of these.
+    if (!this.onFire) {
+      this.faults.push(fault);
+    }
     this.onFault?.(fault);
   }
 
@@ -678,11 +714,13 @@ export class HandlerSet {
           await this.fire(entry, item);
         } catch (error) {
           // The reading failed here. What it had not got to is new again
-          // at the next one: this item, and those after it.
-          for (const { key } of fresh.slice(index)) {
+          // at the next one: this item, unless it was acted on, and those
+          // after it.
+          const acted = error instanceof FailedAfterActing;
+          for (const { key } of fresh.slice(acted ? index + 1 : index)) {
             seen.delete(key);
           }
-          throw error;
+          throw acted ? error.cause : error;
         }
         if (entry.off) {
           break;
@@ -705,10 +743,7 @@ export class HandlerSet {
       const outcome = await this.runSteps(handler, item);
       if (outcome === "handled") {
         acted = true;
-        this.handled.set(
-          handler.name,
-          (this.handled.get(handler.name) ?? 0) + 1,
-        );
+        this.noteHandled(handler);
       } else if (outcome === "stale") {
         // Nothing was sent to it, so it may fire again.
         seen.delete(item.key);
@@ -756,7 +791,10 @@ export class HandlerSet {
         return;
       }
       const outcome = await this.runSteps(handler, item);
-      if (outcome === "stale") {
+      if (outcome === "handled") {
+        this.noteHandled(handler);
+        this.onFire(handler.name, { fields: item.fields, handled: true });
+      } else if (outcome === "stale") {
         seen.delete(item.key);
         this.stale += 1;
       } else {
@@ -764,21 +802,55 @@ export class HandlerSet {
       }
     } catch (error) {
       if (error instanceof HandlerStop) {
+        if (error.detail.handled) {
+          this.noteHandled(handler);
+        }
         this.onFire(error.handler, error.detail);
         return;
       }
       // Only what the page says is wrong with the step is the step's
-      // failure. Anything else, a request the browser refused or did not
-      // answer, fails the reading.
+      // failure, and what an action of its own failed with. Anything else,
+      // a reading the browser refused or did not answer, fails the reading.
       if (
         error instanceof HandlerFailure &&
         error.cause instanceof ItemStepError
       ) {
-        this.noteFailure(error);
+        if (error.acted) {
+          this.noteHandled(handler);
+        }
+        // Which item, and whether an action had gone through before the
+        // step that failed.
+        this.noteFailure(error, {
+          fields: item.fields,
+          ...(error.acted ? { handled: true } : {}),
+        });
         return;
+      }
+      if (error instanceof HandlerFailure && error.acted) {
+        // An action of its own went through, and then a reading failed or
+        // a later action was not answered (an action that fails is the
+        // case above): told as handled, and done with.
+        this.noteHandled(handler);
+        this.onFire(handler.name, { fields: item.fields, handled: true });
+        throw new FailedAfterActing(error.cause.message, {
+          cause: error.cause,
+        });
+      }
+      if (
+        error instanceof HandlerFailure &&
+        error.cause instanceof ActionUnanswered
+      ) {
+        // Its first action was not answered: it may still have been sent.
+        throw new FailedAfterActing(error.cause.message, {
+          cause: error.cause,
+        });
       }
       throw error instanceof HandlerFailure ? error.cause : error;
     }
+  }
+
+  noteHandled(handler) {
+    this.handled.set(handler.name, (this.handled.get(handler.name) ?? 0) + 1);
   }
 
   // The item as it is now. In another document than the one the reading
@@ -815,10 +887,44 @@ export class HandlerSet {
     return Boolean(now.found && now.passes && now.key === item.key);
   }
 
+  // One action of a reaction. In a watch it is given up on after
+  // actionTimeoutMs, since nothing else bounds a browser that stops
+  // answering in the middle of it.
+  async act(action) {
+    if (!this.actionTimeoutMs) {
+      return action();
+    }
+    const work = Promise.resolve().then(action);
+    work.catch(() => {});
+    let timer;
+    try {
+      return await Promise.race([
+        work,
+        new Promise((resolve, reject) => {
+          timer = setTimeout(
+            () =>
+              reject(
+                new ActionUnanswered(
+                  `an action of a reaction was not answered within ${this.actionTimeoutMs}ms`,
+                ),
+              ),
+            this.actionTimeoutMs,
+          );
+          timer.unref?.();
+        }),
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   // "handled" when an action was sent, "ignored" when none was, "stale"
   // when the item went away or changed before anything was sent.
   async runSteps(handler, item) {
     let dispatched = false;
+    // What the check before an action's next try failed with: nothing has
+    // been sent when that check is made.
+    let checkFailure = null;
     // True right after a check that found the item as the reading saw it.
     let fresh = true;
     // Before anything is sent the item must be the one the reading saw.
@@ -836,6 +942,14 @@ export class HandlerSet {
         throw new StaleItem();
       }
       fresh = true;
+    };
+    const beforeRetry = async () => {
+      try {
+        await ensureItem();
+      } catch (error) {
+        checkFailure = error;
+        throw error;
+      }
     };
 
     const run = async (steps) => {
@@ -892,29 +1006,51 @@ export class HandlerSet {
           // The action retries while its element is missing or covered, and
           // only before it sends input; the item is checked again right
           // before each later try.
-          const result = await this.getTools()
-            .get(step.tool)
-            .handler(
-              {
-                ...step.args,
-                selector: scoped(item.ref, step.args.selector),
-                sessionId: this.sessionId,
-              },
-              {
-                reportChanges: false,
-                beforeRetry: ensureItem,
-                signal: this.signal,
-              },
+          let result;
+          try {
+            result = await this.act(() =>
+              this.getTools()
+                .get(step.tool)
+                .handler(
+                  {
+                    ...step.args,
+                    selector: scoped(item.ref, step.args.selector),
+                    sessionId: this.sessionId,
+                  },
+                  { reportChanges: false, beforeRetry, signal: this.signal },
+                ),
             );
+          } catch (error) {
+            // Not failures of the action: the item gone before anything
+            // was sent, the check before a next try (nothing sent yet), a
+            // stop, an action given up on.
+            if (
+              !this.onFire ||
+              error === checkFailure ||
+              error instanceof StaleItem ||
+              error instanceof ActionUnanswered ||
+              isStaleRef(error.message) ||
+              this.stopped
+            ) {
+              throw error;
+            }
+            // In a watch an action that fails is the reaction's failure,
+            // also where the browser could not carry it out. Input may
+            // have been sent, so the item is not tried again.
+            throw new ItemStepError(error.message);
+          }
           fresh = false;
           if (result?.found === false) {
-            if (isStaleRef(result.error)) {
+            // Nothing was sent: the item is gone, or the page has moved
+            // outside the watch's pages, where it will be read again once
+            // it is back.
+            if (isStaleRef(result.error) || isOutsidePin(result.error)) {
               throw new StaleItem();
             }
-            throw new Error(
+            const missing =
               result.error ??
-                `no element matches ${step.args.selector ?? "the item"} inside the item`,
-            );
+              `no element matches ${step.args.selector ?? "the item"} inside the item`;
+            throw this.onFire ? new ItemStepError(missing) : new Error(missing);
           }
           dispatched = true;
         }
@@ -936,10 +1072,16 @@ export class HandlerSet {
         // of a reaction, a closed dialog, and the key stays seen.
         return dispatched ? "handled" : "stale";
       }
-      throw new HandlerFailure(handler.name, error);
+      throw new HandlerFailure(handler.name, error, dispatched);
     }
     if (returned) {
-      throw new HandlerStop(handler.name, { fields: item.fields, returned });
+      throw new HandlerStop(handler.name, {
+        fields: item.fields,
+        returned,
+        // Told only by a watch: a batch that a handler stops reports what
+        // it returned.
+        ...(this.onFire && dispatched ? { handled: true } : {}),
+      });
     }
     return dispatched ? "handled" : "ignored";
   }

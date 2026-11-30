@@ -230,6 +230,8 @@ export function loadConfig(env = process.env) {
       env.MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS,
     ),
     allowFileUrls: isTruthyFlag(env.MCP_BROWSER_ALLOW_FILE_URLS),
+    // A watch may click and type on its own tab with no call in flight.
+    enableWatchReactions: isTruthyFlag(env.MCP_BROWSER_ENABLE_WATCH_REACTIONS),
     eventBufferSize: parsePositiveInteger(
       env.MCP_BROWSER_EVENT_BUFFER_SIZE,
       DEFAULT_EVENT_BUFFER_SIZE,

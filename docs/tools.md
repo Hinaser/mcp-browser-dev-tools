@@ -436,16 +436,16 @@ The reply is `{ "armed": true, "name": "inbox", "cursor": "k3v9q0x1ab.0", ... }`
 
 A pull returns the next event at once if one is queued, else waits for one up to `timeoutMs` (default 30000, at most 600000; keep it under your client's limit for one call, 60 seconds in Codex). With an event the reply is `{ "name", "event", "cursor", "queued" }`; without, `{ "name", "timedOut": true, "cursor", "queued": 0 }`. Pass the returned `cursor` as `since` in the next pull. That acknowledges the event; until then a pull with the older cursor returns the same event again, so a reply that got lost costs nothing.
 
-| Event           | Fields                                                    | When                                                                                                                                                                    |
-| --------------- | --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A trigger fired | `trigger`, `fields`, and `returned` after a `return` step | A new item matched.                                                                                                                                                     |
-| A fault         | `fault`: `{ "trigger", "kind", ... }`                     | A guard turned a trigger off (`burst`, `invalid-items`, `max-runs`), its steps failed on an item (`steps-failed`), or a reading had more than 500 items (`item-limit`). |
-| Dropped         | `dropped`: a count                                        | The queue was full: 100 unacknowledged events, 256 KB, or one event over 32 KB.                                                                                         |
-| Ended           | `ended`: `"idle"`, `"tab"`, `"faults"` or `"readings"`    | The watch ended by itself. It is the last event; a pull after acknowledging it is an error.                                                                             |
+| Event           | Fields                                                                                          | When                                                                                                                                                                                                                                                                       |
+| --------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A trigger fired | `trigger`, `fields`, `returned` after a `return` step, and `handled: true` when its steps acted | A new item matched.                                                                                                                                                                                                                                                        |
+| A fault         | `fault`: `{ "trigger", "kind", ... }`                                                           | A guard turned a trigger off (`burst`, `invalid-items`, `max-runs`), its steps failed on an item (`steps-failed`, with that item's `fields`), or a reading had more than 500 items (`item-limit`). A fault that turns a trigger off is queued even when the queue is full. |
+| Dropped         | `dropped`: a count                                                                              | The queue was full: 100 unacknowledged events, 256 KB, or one event over 32 KB.                                                                                                                                                                                            |
+| Ended           | `ended`: `"idle"`, `"tab"`, `"faults"` or `"readings"`                                          | The watch ended by itself. It is the last event; a pull after acknowledging it is an error.                                                                                                                                                                                |
 
 Every event has `seq` and `at`. `fields` and `returned` are page text: treat them as such.
 
-**Triggers** are the handlers of `run_steps` above, with two differences. `existing` defaults to `"baseline"`: use `"fire"` to get what is already there as the first events. And `steps` may hold only `if` and `return`: they decide whether an item is reported and what is returned with it, and nothing in a tool watch clicks or types. A trigger without `steps` reports every new item with its `fields`.
+**Triggers** are the handlers of `run_steps` above, with two differences. `existing` defaults to `"baseline"`: use `"fire"` to get what is already there as the first events. And `steps` may hold only `if` and `return`: they decide whether an item is reported and what is returned with it, and a watch does not click or type unless it is armed to (see "A watch that acts" below). A trigger without `steps` reports every new item with its `fields`.
 
 **`ready`** takes the fields of `wait_for` (not `expression`) and is waited for before the baseline is read, up to `readyTimeoutMs` (default 10000). It is checked as `wait_for` checks it, so a `selector` is scrolled into view. Give it whenever the items may not have rendered yet: a list read empty becomes the baseline, and everything in it is then new.
 
@@ -474,11 +474,50 @@ Every event has `seq` and `at`. `fields` and `returned` are page text: treat the
 - At most 5 watches have a tab of their own.
 - A browser slows the timers of a tab that is not in front, so a change there can be noticed up to a second late. Whether Chrome freezes a background tab that a debugger is attached to has not been settled; a watch cannot tell a frozen page from a quiet one.
 
+**A watch that acts.** A watch only reads its page unless you arm it with `"reactions": "act"`. Its triggers' steps may then also `click`, `hover`, `type` and `select` inside the item that fired, as a `run_steps` handler's steps do: to press "Stay signed in" on a dialog that would end the session, say, and go on watching.
+
+```json
+{
+  "name": "deploy",
+  "tab": "own",
+  "url": "https://ci.example/deploys/42",
+  "reactions": "act",
+  "triggers": [
+    {
+      "name": "session",
+      "items": "[role=dialog]",
+      "where": { "text": { "includes": "about to expire" } },
+      "steps": [
+        { "tool": "click", "arguments": { "selector": "text=Stay signed in" } }
+      ]
+    },
+    {
+      "name": "done",
+      "items": "#status",
+      "where": { "text": { "includes": "Deployed" } }
+    }
+  ]
+}
+```
+
+This is a click in the browser with no call in flight, so it is fenced in:
+
+- **The owner allows it.** The server refuses `reactions` unless it was started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`.
+- **Only on a tab of the watch's own**, and only in Chrome or Edge. Nobody else works in that tab.
+- **Only on the pages you named.** Without `urlPrefix`, the watch is pinned to `url` without its query and fragment, not to the whole origin. A tab that a redirect took to a page outside the pin fails arming, and nothing is sent to the tab while it is on a page outside the pin.
+- **Nothing is acted on while the watch is being armed.** A trigger whose steps act leaves `existing` at `"baseline"`; deal with what is on the page now yourself, with the tab's `sessionId`.
+- **Inside the item only.** Every selector is looked for inside the item that fired, as in a handler. A `type` step types one line. No step navigates, runs script, presses a key by itself, or uploads. A click still does what the browser does with it: a link navigates, a button submits its form, a label checks its control wherever that is, and a link that opens a new tab opens it.
+- **No action is sent twice for one appearance of an item.** Once an action has gone through or failed, the item is done with, whatever happens next. A reaction that acted queues an event with `handled: true`; an action that failed queues a `steps-failed` fault, with `handled: true` if an earlier action of the same reaction had gone through. A reaction that takes different branches says which with a `return` in each.
+- **A trigger runs its steps at most 10 times in 10 minutes**, then is turned off with a `max-runs` fault; more than 5 new items at once turn it off with `burst`. `list_watches` names the triggers that are off.
+- **Nothing is sent once the watch has ended**, by `unwatch`, by itself, or with the server. An action the browser does not answer within 30 seconds ends the watch (`"readings"`).
+
+What it costs: for input to arrive in a background tab, the browser is told to treat the watch's tab as focused, from before the page loads. The tab stays in the background, but its page reads as visible and focused, so a page that marks what it shows as read, or plays what it shows, may do so. A watch that only reads leaves its tab hidden. On the tab of a watch that acts, a `confirm` dialog is dismissed, not accepted, a file input opens no chooser, and input that does not arrive is an error: the tab is never brought to the front to try again. Leave the tab to its watch; a call that names its session acts beside the reactions, not in turn with them.
+
 **When it reads.** On Chromium, when the page says it changed (the signal of the `watch` step above), at most four times a second, and once a minute besides. On Firefox, every two seconds, and arming says so with `wakeups: false`.
 
 **How it ends.** `unwatch { "name" }` ends it. So do 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab being closed or detached or the browser going away (`"tab"`, noticed within 5 seconds), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
 
-`list_watches` shows each watch's tab, state, queued events, and the cursor of the last acknowledged event, which is the one to pull with after losing track. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
+`list_watches` shows each watch's tab, state, queued events, the triggers a guard turned off (`off`), and the cursor of the last acknowledged event, which is the one to pull with after losing track. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
 
 ## Several Tabs At Once
 

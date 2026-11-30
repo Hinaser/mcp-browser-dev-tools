@@ -1457,7 +1457,7 @@ test("the watch tool arms and pulls, and tells the two calls apart", async () =>
         },
       ],
     }),
-    /may use only if and return; steps that act on the page \(click\)/,
+    /may use only if and return, unless the watch is armed with reactions: "act" on a tab of its own; click acts/,
   );
   assert.match(
     await refused({
@@ -1523,4 +1523,581 @@ test("the watch tools are a group of their own, outside the default list", async
   for (const name of ["watch", "unwatch", "list_watches"]) {
     assert.equal(names.includes(name), true, name);
   }
+});
+
+// Watches that act (reactions: "act"). The tools are stand-ins that note
+// what they were asked to do.
+function acting(items, { limits = {}, allow = true } = {}) {
+  const adapter = tab(items);
+  adapter.background = [];
+  adapter.actInBackground = async (sessionId, options) => {
+    adapter.background.push({ sessionId, ...options });
+    return true;
+  };
+  const sent = [];
+  const tool = (name) => [
+    name,
+    {
+      definition: { name, inputSchema: { type: "object" } },
+      handler: async (args, options) => {
+        sent.push({ tool: name, ...args });
+        return adapter.act ? adapter.act(name, args, options) : { found: true };
+      },
+    },
+  ];
+  const watches = new WatchRegistry({
+    browserAdapter: adapter,
+    getTools: () => new Map(["click", "hover", "type", "select"].map(tool)),
+    limits: { ...QUICK, ...limits },
+    allowReactions: allow,
+  });
+  return { adapter, watches, sent };
+}
+
+const dismiss = {
+  name: "dialogs",
+  items: "[role=dialog]",
+  steps: [{ tool: "click", arguments: { selector: "text=Dismiss" } }],
+};
+const armActing = (watches, extra = {}, options) =>
+  armOwn(watches, { reactions: "act", triggers: [dismiss], ...extra }, options);
+
+test("a watch acts only when it is asked to, on a tab of its own, where the owner allows it", async (t) => {
+  const { adapter, watches } = acting(() => []);
+  t.after(() => watches.closeAll());
+
+  await assert.rejects(
+    armOwn(watches, { triggers: [dismiss] }),
+    /unless the watch is armed with reactions: "act" on a tab of its own; click acts/,
+  );
+  await assert.rejects(
+    arm(watches, { reactions: "act", triggers: [dismiss] }),
+    /reactions: "act" needs tab: "own"/,
+  );
+  await assert.rejects(
+    armActing(watches, { reactions: "yes" }),
+    /reactions must be "act"/,
+  );
+  await assert.rejects(
+    armActing(watches, { triggers: [{ ...dismiss, existing: "fire" }] }),
+    /existing cannot be "fire" for a trigger whose steps act/,
+  );
+  await assert.rejects(
+    armActing(watches, {
+      triggers: [
+        {
+          ...dismiss,
+          steps: [
+            {
+              tool: "if",
+              arguments: {
+                condition: { selector: "input" },
+                then: [
+                  {
+                    tool: "type",
+                    arguments: { selector: "input", text: "yes\nno" },
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      ],
+    }),
+    /steps\[0\]\.arguments\.then\[0\]\.arguments\.text must be one line/,
+  );
+  assert.deepEqual(adapter.opened, [], "refused before a tab is opened");
+
+  const off = acting(() => [], { allow: false });
+  await assert.rejects(
+    armActing(off.watches),
+    /MCP_BROWSER_ENABLE_WATCH_REACTIONS=1/,
+  );
+  assert.deepEqual(off.adapter.opened, []);
+});
+
+test("the tab of a watch that acts is treated as focused before it loads, and pinned to its page", async (t) => {
+  const { adapter, watches } = acting(() => []);
+  t.after(() => watches.closeAll());
+  const order = [];
+  const navigate = adapter.navigate;
+  adapter.navigate = async (...args) => {
+    order.push("navigate");
+    return navigate(...args);
+  };
+  const actInBackground = adapter.actInBackground;
+  adapter.actInBackground = async (...args) => {
+    order.push("background");
+    return actInBackground(...args);
+  };
+  adapter.getPageState = async () => ({
+    url: "https://example.com/inbox?tab=1",
+  });
+
+  const armed = await armActing(watches, {
+    url: "https://example.com/inbox?tab=1#top",
+  });
+  assert.deepEqual(order, ["background", "navigate"]);
+  // Without urlPrefix, the pin is the page it was sent to.
+  assert.equal(armed.urlPrefix, "https://example.com/inbox");
+  assert.equal(armed.reactions, "act");
+  const [asked] = adapter.background;
+  assert.equal(asked.sessionId, "session-of-own-1");
+  assert.deepEqual(asked.pin, {
+    origin: "https://example.com",
+    urlPrefix: "https://example.com/inbox",
+  });
+  assert.equal(asked.signal.aborted, false);
+  assert.equal(watches.list().watches[0].reactions, "act");
+
+  // The same call is the same watch; without reactions it is another.
+  assert.equal(
+    (await armActing(watches, { url: "https://example.com/inbox?tab=1#top" }))
+      .already,
+    true,
+  );
+  await assert.rejects(
+    armOwn(watches, { url: "https://example.com/inbox?tab=1#top" }),
+    /another definition/,
+  );
+
+  // Ended, nothing more may be sent to its tab.
+  await watches.unwatchAndClose("inbox");
+  assert.equal(asked.signal.aborted, true);
+});
+
+test("a watch that acts is not armed on a page a redirect took it to, nor where the browser cannot act in the background", async (t) => {
+  const { adapter, watches } = acting(() => []);
+  t.after(() => watches.closeAll());
+  adapter.getPageState = async () => ({ url: "https://example.com/signin" });
+  await assert.rejects(
+    armActing(watches),
+    /ended up at https:\/\/example\.com\/signin, outside urlPrefix/,
+  );
+  assert.deepEqual(adapter.closed, ["own-1"]);
+
+  adapter.getPageState = async () => ({ url: "https://example.com/inbox" });
+  adapter.actInBackground = async () => false;
+  await assert.rejects(
+    armActing(watches),
+    /cannot act on a tab in the background/,
+  );
+  assert.deepEqual(adapter.closed, ["own-1", "own-2"]);
+  assert.equal(adapter.navigated.length, 1, "the second never loaded a page");
+});
+
+test("a reaction acts inside its item and says so", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+
+  present.push(item("e1", { text: "Session expires soon" }));
+  await change(adapter);
+  assert.deepEqual(sent, [
+    {
+      tool: "click",
+      selector: "ref=e1 >> text=Dismiss",
+      sessionId: "session-of-own-1",
+    },
+  ]);
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.deepEqual(
+    { ...got.event, seq: undefined, at: undefined },
+    {
+      seq: undefined,
+      at: undefined,
+      trigger: "dialogs",
+      fields: { text: "Session expires soon" },
+      handled: true,
+    },
+  );
+  const [listed] = watches.list().watches;
+  assert.equal(listed.handled, 1);
+  assert.equal(listed.ignored, 0);
+
+  // Seen: another reading does not click again.
+  await change(adapter);
+  assert.equal(sent.length, 1);
+});
+
+test("a reaction that acts and returns says both", async (t) => {
+  const present = [];
+  const { adapter, watches } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches, {
+    triggers: [
+      {
+        ...dismiss,
+        steps: [
+          ...dismiss.steps,
+          { tool: "return", arguments: { value: { did: "dismiss" } } },
+        ],
+      },
+    ],
+  });
+  present.push(item("e1"));
+  await change(adapter);
+  const { event } = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.deepEqual(event.returned, { did: "dismiss" });
+  assert.equal(event.handled, true);
+});
+
+test("an action that fails is a fault of its item, and the item is not tried again", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const twoSteps = {
+    ...dismiss,
+    steps: [
+      { tool: "click", arguments: { selector: "text=Dismiss" } },
+      { tool: "type", arguments: { selector: "input", text: "ok" } },
+    ],
+  };
+  const { cursor } = await armActing(watches, { triggers: [twoSteps] });
+
+  // e1: the first action fails, with whatever the browser said. e2: the
+  // first goes through and the second finds nothing. e3 is fine.
+  adapter.act = (name, args) => {
+    if (args.selector.startsWith("ref=e1 ")) {
+      throw new Error("CDP session closed");
+    }
+    if (name === "type" && args.selector.startsWith("ref=e2 ")) {
+      return { found: false };
+    }
+    return { found: true };
+  };
+  present.push(
+    item("e1", { text: "one" }),
+    item("e2", { text: "two" }),
+    item("e3", { text: "three" }),
+  );
+  await change(adapter);
+
+  const first = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.deepEqual(first.event.fault, {
+    trigger: "dialogs",
+    kind: "steps-failed",
+    error: "handler dialogs: CDP session closed",
+    fields: { text: "one" },
+  });
+  const second = await watches.pull({ since: first.cursor, timeoutMs: 20 });
+  assert.deepEqual(second.event.fault, {
+    trigger: "dialogs",
+    kind: "steps-failed",
+    error: "handler dialogs: no element matches input inside the item",
+    fields: { text: "two" },
+    handled: true,
+  });
+  const third = await watches.pull({ since: second.cursor, timeoutMs: 20 });
+  assert.equal(third.event.handled, true);
+  assert.deepEqual(third.event.fields, { text: "three" });
+  assert.equal(third.queued, 0);
+
+  // None of the three is tried again, and the watch goes on.
+  const before = sent.length;
+  await change(adapter);
+  assert.equal(sent.length, before);
+  assert.equal(watches.list().watches[0].state, "watching");
+  assert.equal(watches.list().watches[0].handled, 2);
+});
+
+test("a reading that fails after an action went through does not send the action again", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const readItem = adapter.readTriggerItem;
+  let broken = true;
+  adapter.readTriggerItem = async (sessionId, ref, query) => {
+    if (query.condition && broken) {
+      throw new Error("Execution context was destroyed");
+    }
+    return readItem(sessionId, ref, query);
+  };
+  const { cursor } = await armActing(watches, {
+    triggers: [
+      {
+        ...dismiss,
+        steps: [
+          ...dismiss.steps,
+          {
+            tool: "if",
+            arguments: {
+              condition: { textIncludes: "text" },
+              then: [{ tool: "return", arguments: {} }],
+            },
+          },
+        ],
+      },
+    ],
+  });
+  present.push(item("e1"), item("e2"));
+  await change(adapter);
+
+  // e1 was clicked, and then the reading failed: told as handled, and
+  // e2 was not got to.
+  const first = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(first.event.handled, true);
+  assert.equal(first.event.returned, undefined);
+  assert.equal(first.queued, 0);
+  assert.deepEqual(
+    sent.map(({ selector }) => selector),
+    ["ref=e1 >> text=Dismiss"],
+  );
+
+  broken = false;
+  await change(adapter);
+  // e1 is done with; e2 is new again.
+  assert.deepEqual(
+    sent.map(({ selector }) => selector),
+    ["ref=e1 >> text=Dismiss", "ref=e2 >> text=Dismiss"],
+  );
+  const second = await watches.pull({ since: first.cursor, timeoutMs: 20 });
+  assert.deepEqual(second.event.fields, { text: "text of e2" });
+  assert.equal(second.queued, 0);
+});
+
+test("the check before an action is tried again is a reading: failing, it leaves the item new", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+  let broken = true;
+  adapter.act = async (name, args, options) => {
+    if (broken) {
+      // Covered, nothing sent; then the check before the next try.
+      const failure = new Error("Execution context was destroyed");
+      await assert.rejects(async () => {
+        const original = adapter.readTriggerItem;
+        adapter.readTriggerItem = async () => {
+          throw failure;
+        };
+        try {
+          await options.beforeRetry();
+        } finally {
+          adapter.readTriggerItem = original;
+        }
+      }, failure);
+      throw failure;
+    }
+    return { found: true };
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  assert.equal(
+    (await watches.pull({ since: cursor, timeoutMs: 20 })).timedOut,
+    true,
+    "no event and no fault: the reading failed",
+  );
+
+  broken = false;
+  await change(adapter);
+  assert.equal(sent.length, 2);
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(got.event.handled, true);
+});
+
+test("on a page outside the pin an action sends nothing, and the item fires again once the tab is back", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+  let outside = true;
+  adapter.act = () =>
+    outside
+      ? {
+          found: false,
+          error:
+            "the tab is outside the pages its watch is pinned to, so nothing is sent to it there",
+        }
+      : { found: true };
+  present.push(item("e1"));
+  await change(adapter);
+  assert.equal(
+    (await watches.pull({ since: cursor, timeoutMs: 20 })).timedOut,
+    true,
+  );
+  assert.equal(watches.list().watches[0].stale, 1);
+
+  outside = false;
+  await change(adapter);
+  assert.equal(sent.length, 2);
+  assert.equal(
+    (await watches.pull({ since: cursor, timeoutMs: 20 })).event.handled,
+    true,
+  );
+});
+
+test("an action the browser does not answer ends the watch", async (t) => {
+  const present = [];
+  const { adapter, watches } = acting(() => present, {
+    limits: { actionMs: 30 },
+  });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+  const [asked] = adapter.background;
+  adapter.act = () => new Promise(() => {});
+  present.push(item("e1"));
+  adapter.signal();
+  await sleep(80);
+
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(got.event.ended, "readings");
+  assert.match(got.event.error, /an action of a reaction was not answered/);
+  // Whatever that action still does, nothing reaches the tab.
+  assert.equal(asked.signal.aborted, true);
+  assert.deepEqual(adapter.closed, ["own-1"]);
+});
+
+test("an action that went through is told even when the next one is never answered", async (t) => {
+  const present = [];
+  const { adapter, watches } = acting(() => present, {
+    limits: { actionMs: 30 },
+  });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches, {
+    triggers: [
+      {
+        ...dismiss,
+        steps: [
+          { tool: "click", arguments: { selector: "text=Approve" } },
+          { tool: "click", arguments: { selector: "text=Confirm" } },
+        ],
+      },
+    ],
+  });
+  adapter.act = (name, args) =>
+    args.selector.endsWith("Approve") ? { found: true } : new Promise(() => {});
+  present.push(item("e1"));
+  adapter.signal();
+  await sleep(80);
+
+  const first = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(first.event.handled, true);
+  const second = await watches.pull({ since: first.cursor, timeoutMs: 20 });
+  assert.equal(second.event.ended, "readings");
+});
+
+test("a watch that ends in the middle of a reaction starts no further action", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  await armActing(watches, {
+    triggers: [
+      {
+        ...dismiss,
+        steps: [
+          { tool: "click", arguments: { selector: "text=Dismiss" } },
+          { tool: "click", arguments: { selector: "text=Confirm" } },
+        ],
+      },
+    ],
+  });
+  let signalSeen = null;
+  adapter.act = async (name, args, options) => {
+    signalSeen = options.signal;
+    await watches.unwatchAndClose("inbox");
+    return { found: true };
+  };
+  present.push(item("e1"), item("e2"));
+  await change(adapter);
+  assert.equal(signalSeen.aborted, true, "the action is told to stop too");
+  assert.deepEqual(
+    sent.map(({ selector }) => selector),
+    ["ref=e1 >> text=Dismiss"],
+  );
+});
+
+test("a trigger that is turned off is told even when the queue is full, and listed", async (t) => {
+  const present = [];
+  const { adapter, watches } = acting(() => present, {
+    limits: { queueEvents: 2 },
+  });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches, {
+    triggers: [dismiss, { name: "rows", items: ".row" }],
+  });
+  // Two events fill the queue.
+  let rowsNow = [item("r1"), item("r2")];
+  const dialogsNow = [];
+  present.length = 0;
+  adapter.readTriggers = async (sessionId, triggers) => ({
+    documentId: adapter.documentId,
+    origin: adapter.origin,
+    triggers: triggers.map(({ name }) => ({
+      name,
+      invalid: 0,
+      items: name === "rows" ? rowsNow : dialogsNow,
+    })),
+  });
+  await change(adapter);
+  // Six dialogs at once turn the acting trigger off.
+  dialogsNow.push(...[1, 2, 3, 4, 5, 6].map((n) => item(`d${n}`)));
+  rowsNow = [...rowsNow, item("r3")];
+  await change(adapter);
+
+  const events = [];
+  let since = cursor;
+  for (;;) {
+    const got = await watches.pull({ since, timeoutMs: 20 });
+    if (got.timedOut) {
+      break;
+    }
+    events.push(got.event);
+    since = got.cursor;
+  }
+  assert.deepEqual(
+    events.map((event) => event.fault?.kind ?? Object.keys(event)[2]),
+    ["trigger", "trigger", "burst", "dropped"],
+  );
+  assert.deepEqual(watches.list().watches[0].off, ["dialogs"]);
+});
+
+test("an action whose selector quotes the words for a stale ref fails as any other, and is not sent again", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const quoting = {
+    ...dismiss,
+    steps: [
+      { tool: "click", arguments: { selector: "text=Stale ref e1: gone" } },
+    ],
+  };
+  const { cursor } = await armActing(watches, { triggers: [quoting] });
+  adapter.act = () => {
+    throw new Error(
+      'The click on "ref=e1 >> text=Stale ref e1: gone" was sent, but the browser delivered no input events to the page',
+    );
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(got.event.fault.kind, "steps-failed");
+  await change(adapter);
+  assert.equal(sent.length, 1);
+});
+
+test("an item that is gone when its action looks for it is stale, and fires again when it is back", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+  let gone = true;
+  adapter.act = () =>
+    gone
+      ? {
+          found: false,
+          error:
+            'Part "ref=e1" of the locator: Stale ref e1: its element left the document; call get_snapshot again',
+        }
+      : { found: true };
+  present.push(item("e1"));
+  await change(adapter);
+  assert.equal(
+    (await watches.pull({ since: cursor, timeoutMs: 20 })).timedOut,
+    true,
+  );
+  gone = false;
+  await change(adapter);
+  assert.equal(sent.length, 2);
 });

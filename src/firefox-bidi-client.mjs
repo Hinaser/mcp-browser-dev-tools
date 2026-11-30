@@ -1692,6 +1692,11 @@ export class FirefoxBidiSessionManager {
     return null;
   }
 
+  // Input to a tab that is not in front has not been checked on Firefox.
+  async actInBackground() {
+    return false;
+  }
+
   async uploadFiles(sessionId, selector, files) {
     const session = this.getSession(sessionId);
     const token = crypto.randomUUID();

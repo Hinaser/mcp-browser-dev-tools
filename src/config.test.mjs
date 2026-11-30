@@ -268,6 +268,7 @@ test("loadConfig applies defaults", () => {
     allowRemoteCdp: false,
     enableEvaluate: true,
     enableUnsafeLaunchArgs: false,
+    enableWatchReactions: false,
     allowFileUrls: false,
     eventBufferSize: DEFAULT_EVENT_BUFFER_SIZE,
     logLevel: DEFAULT_LOG_LEVEL,

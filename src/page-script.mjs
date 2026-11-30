@@ -2576,18 +2576,18 @@ export function pageScript(payload) {
   // a key missing from the list is not known to be gone.
   // Whether this page is one the reading is pinned to: its origin, and
   // with urlPrefix the start of its URL.
-  function outsidePin() {
-    if (payload.origin && location.origin !== payload.origin) {
+  function outsidePin(pin = payload) {
+    if (pin.origin && location.origin !== pin.origin) {
       return true;
     }
-    if (!payload.urlPrefix) {
+    if (!pin.urlPrefix) {
       return false;
     }
     // At or under the prefix's path, by whole segments: /mail/u/0 takes
     // /mail/u/0/inbox and not /mail/u/01. The server sends the prefix as
     // its origin followed by its path, so it is taken apart as text here.
     const origin = location.origin;
-    const prefix = payload.urlPrefix;
+    const prefix = pin.urlPrefix;
     if (prefix.slice(0, origin.length + 1) !== origin + "/") {
       return true;
     }
@@ -2703,6 +2703,30 @@ export function pageScript(payload) {
   }
 
   function runAction() {
+    // On the tab of a watch that acts, nothing is aimed or set outside the
+    // pages the watch is pinned to: the page may have moved on since the
+    // item was last looked at.
+    if (
+      payload.actWithin &&
+      [
+        "pointer_target",
+        "point_target",
+        "prepare_type",
+        "select",
+        "focus",
+        "html5_drag",
+        "file_input",
+      ].indexOf(payload.action) !== -1 &&
+      outsidePin(payload.actWithin)
+    ) {
+      return {
+        browserFamily: payload.browserFamily,
+        selector: payload.selector,
+        found: false,
+        error:
+          "the tab is outside the pages its watch is pinned to, so nothing is sent to it there",
+      };
+    }
     switch (payload.action) {
       case "read_text":
         return readText();

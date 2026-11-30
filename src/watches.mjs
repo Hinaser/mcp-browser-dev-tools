@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 
 import { stoppedError } from "./action-retry.mjs";
 import {
+  ActionUnanswered,
   HANDLER_READ_TIMEOUT_MS,
   HandlerSet,
   LeftOrigin,
@@ -13,7 +14,10 @@ import { normalizeWaitForOptions } from "./wait-for.mjs";
 // Watches that outlive a call: the watch tool arms one on an attached tab,
 // the server reads the page when the page says it changed, what fires is
 // queued as events, and the agent pulls them with a cursor. Nothing here
-// acts on the page or runs a command.
+// runs a command. A watch only reads its page, unless it was armed with
+// reactions: "act" on a tab of its own, where the server's settings allow
+// that: then a trigger's steps may click and type inside the item that
+// fired.
 
 export const WATCH_LIMITS = {
   // Live watches, those being armed included, and ended ones still kept.
@@ -55,6 +59,9 @@ export const WATCH_LIMITS = {
   // many readings in a row may fail before the watch ends.
   readTimeoutMs: HANDLER_READ_TIMEOUT_MS,
   failedReadings: 5,
+  // One action of a reaction, its waiting for the element included: not
+  // answered in this time, it ends the watch.
+  actionMs: 30_000,
   errorCharacters: 500,
 };
 
@@ -65,8 +72,8 @@ export const MAX_PULL_TIMEOUT_MS = 600_000;
 
 const NAME_PATTERN = /^[a-z0-9_-]{1,40}$/;
 const CURSOR_PATTERN = /^([a-z0-9]{10})\.(0|[1-9][0-9]{0,8})$/;
-// The steps a trigger of a tool watch may use: they read and decide, and
-// none acts on the page.
+// The steps a trigger of a watch that only reads may use: they read and
+// decide, and none acts on the page.
 const WATCH_STEP_TOOLS = new Set(["if", "return"]);
 
 // The faults that turn a trigger off.
@@ -82,6 +89,7 @@ const ARM_FIELDS = [
   "url",
   "urlPrefix",
   "browserFamily",
+  "reactions",
 ];
 
 const MAX_URL_PREFIX = 2000;
@@ -111,12 +119,62 @@ export function withinUrlPrefix(url, prefix) {
 }
 const PULL_FIELDS = ["since", "timeoutMs"];
 
+// Every step of a trigger, those inside if branches included.
+function* allSteps(steps, path) {
+  for (const [index, step] of (Array.isArray(steps) ? steps : []).entries()) {
+    const stepPath = `${path}[${index}]`;
+    yield [step, stepPath];
+    if (step?.tool === "if") {
+      const args = step.arguments ?? {};
+      yield* allSteps(args.then, `${stepPath}.arguments.then`);
+      yield* allSteps(args.else, `${stepPath}.arguments.else`);
+      for (const [branch, elseIf] of (Array.isArray(args.elseIf)
+        ? args.elseIf
+        : []
+      ).entries()) {
+        yield* allSteps(
+          elseIf?.then,
+          `${stepPath}.arguments.elseIf[${branch}].then`,
+        );
+      }
+    }
+  }
+}
+
+// What a watch that acts adds to the rules of a handler's steps. Whether
+// the steps hold one that acts.
+function assertReactionSteps(trigger, path) {
+  let acts = false;
+  for (const [step, stepPath] of allSteps(trigger?.steps, `${path}.steps`)) {
+    if (WATCH_STEP_TOOLS.has(step?.tool)) {
+      continue;
+    }
+    acts = true;
+    // type presses Enter for a line break, and what follows goes to
+    // whatever has the focus then, which need not be in the item.
+    if (
+      step?.tool === "type" &&
+      /[\r\n]/.test(String(step.arguments?.text ?? ""))
+    ) {
+      throw new Error(
+        `${stepPath}.arguments.text must be one line: a reaction's type step does not press Enter`,
+      );
+    }
+  }
+  if (acts && trigger.existing === "fire") {
+    throw new Error(
+      `${path}.existing cannot be "fire" for a trigger whose steps act: nothing is acted on while a watch is being armed, so deal with what is on the page now yourself`,
+    );
+  }
+  return acts;
+}
+
 function assertObservingSteps(steps, path) {
   for (const [index, step] of (steps ?? []).entries()) {
     const stepPath = `${path}[${index}]`;
     if (!WATCH_STEP_TOOLS.has(step?.tool)) {
       throw new Error(
-        `${stepPath}: a trigger of the watch tool may use only if and return; steps that act on the page (${step?.tool}) are not in this beta's watch tool, only in run_steps handlers`,
+        `${stepPath}: a trigger of a watch may use only if and return, unless the watch is armed with reactions: "act" on a tab of its own; ${step?.tool} acts on the page`,
       );
     }
     if (step.tool === "if") {
@@ -155,9 +213,16 @@ export function watchCallMode(args) {
 }
 
 export class WatchRegistry {
-  constructor({ browserAdapter, getTools, limits = {} }) {
+  constructor({
+    browserAdapter,
+    getTools,
+    limits = {},
+    allowReactions = false,
+  }) {
     this.browserAdapter = browserAdapter;
     this.getTools = getTools;
+    // Whether a watch may act on its page at all: the owner's setting.
+    this.allowReactions = allowReactions;
     this.limits = { ...WATCH_LIMITS, ...limits };
     this.byName = new Map();
     this.byInstance = new Map();
@@ -284,6 +349,22 @@ export class WatchRegistry {
         }
       }
     }
+    const acting = args.reactions !== undefined;
+    if (acting) {
+      if (args.reactions !== "act") {
+        throw new Error('reactions must be "act", or left out');
+      }
+      if (!own) {
+        throw new Error(
+          'reactions: "act" needs tab: "own": a watch acts only on a tab nobody else works in',
+        );
+      }
+      if (!this.allowReactions) {
+        throw new Error(
+          'reactions: "act" is off: a watch that clicks and types with no call in flight has to be allowed by the owner, with MCP_BROWSER_ENABLE_WATCH_REACTIONS=1 in the server\'s environment',
+        );
+      }
+    }
     let urlPrefix = null;
     if (args.urlPrefix !== undefined) {
       const prefix =
@@ -297,6 +378,16 @@ export class WatchRegistry {
         );
       }
       urlPrefix = `${prefix.origin}${prefix.pathname}`;
+    } else if (acting) {
+      // A watch that acts is pinned to a path, never to the origin alone:
+      // without urlPrefix, to the page it was sent to.
+      const page = webUrl(own.url);
+      urlPrefix = `${page.origin}${page.pathname}`;
+      if (urlPrefix.length > MAX_URL_PREFIX) {
+        throw new Error(
+          `url is longer than urlPrefix may be (${MAX_URL_PREFIX} characters); give a urlPrefix`,
+        );
+      }
     }
     if (!Array.isArray(args.triggers) || args.triggers.length === 0) {
       throw new Error("triggers must list at least one trigger");
@@ -305,10 +396,14 @@ export class WatchRegistry {
       throw new Error(`triggers allows at most ${MAX_HANDLERS} triggers`);
     }
     for (const [index, trigger] of args.triggers.entries()) {
-      assertObservingSteps(
-        trigger?.steps,
-        `arguments.triggers[${index}].steps`,
-      );
+      if (acting) {
+        assertReactionSteps(trigger, `arguments.triggers[${index}]`);
+      } else {
+        assertObservingSteps(
+          trigger?.steps,
+          `arguments.triggers[${index}].steps`,
+        );
+      }
     }
     const triggers = prepareHandlers(
       args.triggers.map((trigger) =>
@@ -316,7 +411,13 @@ export class WatchRegistry {
           ? { ...trigger, existing: trigger.existing ?? "baseline" }
           : trigger,
       ),
-      { getTools: this.getTools, sessionId, path: "arguments.triggers" },
+      {
+        getTools: this.getTools,
+        // A tab of its own has no session yet; an action step is checked
+        // against its tool with a stand-in.
+        sessionId: sessionId ?? "session-of-the-watch",
+        path: "arguments.triggers",
+      },
     );
     let ready = null;
     const readyTimeoutMs = args.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
@@ -335,10 +436,12 @@ export class WatchRegistry {
       loadTimeoutMs: readyTimeoutMs,
       own,
       urlPrefix,
+      acting,
       // The arguments after defaults: two calls that mean the same watch
       // compare equal however they were written.
       definition: JSON.stringify({
         ...(own ? { own, readyTimeoutMs } : { sessionId }),
+        ...(acting ? { reactions: "act" } : {}),
         urlPrefix,
         triggers,
         ready: readyAfterDefaults,
@@ -354,6 +457,7 @@ export class WatchRegistry {
       origin: watch.origin,
       ...(watch.own ? { tab: "own", targetId: watch.own.targetId } : {}),
       ...(watch.urlPrefix ? { urlPrefix: watch.urlPrefix } : {}),
+      ...(watch.acting ? { reactions: "act" } : {}),
       ...(watch.wakeups ? {} : { wakeups: false }),
     };
   }
@@ -364,8 +468,15 @@ export class WatchRegistry {
 
   async arm(args, { signal } = {}) {
     let sessionId = args.sessionId;
-    const { triggers, ready, loadTimeoutMs, own, urlPrefix, definition } =
-      this.prepare(args, sessionId);
+    const {
+      triggers,
+      ready,
+      loadTimeoutMs,
+      own,
+      urlPrefix,
+      acting,
+      definition,
+    } = this.prepare(args, sessionId);
     const name = args.name;
     if (this.closed) {
       throw new Error("the server is shutting down");
@@ -534,6 +645,29 @@ export class WatchRegistry {
         );
         sessionId = session.sessionId;
         this.ownSessions.add(sessionId);
+        if (acting) {
+          // Before the page loads, so that it is the same page from the
+          // first reading to the last: the browser treats the tab as
+          // focused, which lets input arrive there in the background.
+          // From here on nothing brings the tab to the front, nothing is
+          // sent to it outside the pin, and nothing at all once the watch
+          // has ended.
+          const agreed = await bounded(
+            Promise.resolve().then(() =>
+              this.browserAdapter.actInBackground(sessionId, {
+                signal: controller.signal,
+                pin: { origin: new URL(urlPrefix).origin, urlPrefix },
+              }),
+            ),
+            this.limits.openTabMs,
+            "the browser did not say whether it can act on a background tab",
+          );
+          if (!agreed) {
+            throw new Error(
+              'this browser cannot act on a tab in the background, so reactions: "act" is not available here; it needs Chrome or Edge',
+            );
+          }
+        }
         // The page is asked for and its load waited for, as one request:
         // a wait of its own could take the blank page it starts on for
         // the page that has loaded.
@@ -600,6 +734,7 @@ export class WatchRegistry {
         sessionId,
         origin,
         urlPrefix,
+        acting,
         own: ownTab,
         armedAt: new Date().toISOString(),
         state: "arming",
@@ -635,11 +770,18 @@ export class WatchRegistry {
         getTools: this.getTools,
         signal: controller.signal,
         readTimeoutMs: this.limits.readTimeoutMs,
+        actionTimeoutMs: acting ? this.limits.actionMs : null,
         // Both in the order they happen in a reading.
         onFire: (trigger, detail) =>
           this.enqueue(watch, { trigger, ...detail }),
+        // A fault that turns a trigger off is never dropped for a full
+        // queue: there is at most one per trigger.
         onFault: ({ name: trigger, ...detail }) =>
-          this.enqueue(watch, { fault: { trigger, ...detail } }),
+          this.enqueue(
+            watch,
+            { fault: { trigger, ...detail } },
+            { always: DISABLING_FAULTS.has(detail.kind) },
+          ),
       });
       watch.set.pinOrigin(origin, urlPrefix);
 
@@ -862,6 +1004,10 @@ export class WatchRegistry {
       watch.failed += 1;
       if (!this.sessionAlive(watch)) {
         this.end(watch, "tab");
+      } else if (failure instanceof ActionUnanswered) {
+        // What that action may still do cannot be taken back: ending the
+        // watch stops every input to its tab.
+        this.end(watch, "readings", failure.message);
       } else if (watch.failed >= this.limits.failedReadings) {
         this.end(watch, "readings", failure.message);
       }
@@ -1152,11 +1298,29 @@ export class WatchRegistry {
           watch.state === "ended" ? "ended" : watch.away ? "away" : "watching",
         ...(watch.own ? { tab: "own", targetId: watch.own.targetId } : {}),
         ...(watch.urlPrefix ? { urlPrefix: watch.urlPrefix } : {}),
+        ...(watch.acting
+          ? {
+              reactions: "act",
+              handled: [...watch.set.handled.values()].reduce(
+                (sum, count) => sum + count,
+                0,
+              ),
+            }
+          : {}),
         ignored: watch.set.ignored,
         stale: watch.set.stale,
+        ...this.offTriggers(watch),
         ...(watch.wakeups || watch.state === "ended" ? {} : { wakeups: false }),
       })),
     };
+  }
+
+  // The triggers a guard turned off, by name.
+  offTriggers(watch) {
+    const off = watch.set.entries
+      .filter((entry) => entry.off)
+      .map((entry) => entry.handler.name);
+    return off.length > 0 ? { off } : {};
   }
 
   // The server is going away: nothing more is armed, every watch ends,

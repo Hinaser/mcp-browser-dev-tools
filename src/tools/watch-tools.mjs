@@ -10,7 +10,8 @@ import {
 const READY_SCHEMA = conditionSchema({ expression: false });
 
 // Watches that outlive a call (see watches.mjs). They read a tab and queue
-// what fires; nothing here acts on a page or runs a command.
+// what fires, and run no command. One armed with reactions: "act" on a tab
+// of its own also acts inside the items that fire.
 export function watchTools(server) {
   const watches = server.watches;
   return [
@@ -20,7 +21,7 @@ export function watchTools(server) {
         definition: {
           name: "watch",
           description:
-            'Watch a tab across calls for items to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read, when it changes; fields are page text. Ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet.',
+            'Watch a tab across calls for items to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read (unless reactions), when it changes; fields are page text. Ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet.',
           inputSchema: {
             type: "object",
             properties: {
@@ -30,7 +31,7 @@ export function watchTools(server) {
                 type: "array",
                 items: { type: "object" },
                 description:
-                  'Also key (field names, or "presence"), existing ("fire" for what is there at arming), refire, steps (if and return only).',
+                  'Also key (field names, or "presence"), existing ("fire" for what is there at arming), refire, steps (if, return).',
               },
               ready: { type: "object" },
               readyTimeoutMs: {
@@ -45,6 +46,12 @@ export function watchTools(server) {
                 description: "Read only pages at or under this URL's path.",
               },
               browserFamily: { type: "string" },
+              reactions: {
+                type: "string",
+                enum: ["act"],
+                description:
+                  'On tab "own", if the server allows it: steps may also click, hover, type, select in the item. The page then reads as visible and focused.',
+              },
               since: { type: "string" },
               timeoutMs: {
                 type: "integer",
@@ -76,6 +83,18 @@ export function watchTools(server) {
             if (configured !== "auto" && args.browserFamily !== undefined) {
               throw new Error(
                 `browserFamily is for a server in auto mode; this one opens tabs in ${configured}`,
+              );
+            }
+            // Input to a tab that is not in front is not known to arrive
+            // in Firefox, so no watch acts there. Said before a tab is
+            // opened for it.
+            if (
+              args.reactions !== undefined &&
+              requestedBrowserFamily(configured, args.browserFamily) ===
+                "firefox"
+            ) {
+              throw new Error(
+                'reactions: "act" needs Chrome or Edge: acting on a background tab has not been checked in Firefox',
               );
             }
             // (A call without url is refused for that, further on.)
