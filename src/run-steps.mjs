@@ -543,8 +543,18 @@ export class StepRunner {
   // settle is false for an if that polls with timeoutMs: like wait_for, it
   // watches for its condition from the start, and a wait for the page
   // first could let a state it is looking for come and go unseen.
-  async checkStepCondition(condition, context, { settle = true } = {}) {
-    const settled = settle ? await this.settlePage(context) : null;
+  // With handlers, they are checked after that wait, so that what came up
+  // while the page settled is dealt with before the look, and the page is
+  // left to settle again when one acted.
+  async checkStepCondition(
+    condition,
+    context,
+    { settle = true, handlers = false } = {},
+  ) {
+    let settled = settle ? await this.settlePage(context) : null;
+    if (handlers && (await this.checkHandlers(context)) && settle) {
+      settled = { ...settled, ...(await this.settlePage(context)) };
+    }
     const check = await checkPageCondition({
       getPageState: () => this.browserAdapter.getPageState(context.sessionId),
       inspectElement: (selector, options) =>
@@ -599,8 +609,9 @@ export class StepRunner {
 
       let until;
       try {
-        await this.checkHandlers(context);
-        until = await this.checkStepCondition(step.until, context);
+        until = await this.checkStepCondition(step.until, context, {
+          handlers: true,
+        });
       } catch (error) {
         if (error instanceof HandlerStop) {
           throw error;
@@ -643,16 +654,21 @@ export class StepRunner {
     while (true) {
       attempts += 1;
       checked = [];
-      // Before every look at the conditions, the first one included. What
-      // the handlers take is not time spent waiting for a condition.
-      const checkStartedAt = Date.now();
-      await this.checkHandlers(context);
-      handlerMs += Date.now() - checkStartedAt;
-      for (const branch of step.branches) {
+      // Handlers are checked before every look at the conditions, the first
+      // one included: here for an if that polls, where what they take is
+      // not time spent waiting for a condition, and after the page has
+      // settled for one that looks once.
+      if (step.timeoutMs > 0) {
+        const checkStartedAt = Date.now();
+        await this.checkHandlers(context);
+        handlerMs += Date.now() - checkStartedAt;
+      }
+      for (const [branchIndex, branch] of step.branches.entries()) {
         let check;
         try {
           check = await this.checkStepCondition(branch.condition, context, {
             settle: step.timeoutMs === 0,
+            handlers: step.timeoutMs === 0 && branchIndex === 0,
           });
         } catch (error) {
           if (context.signal?.aborted) {
@@ -883,7 +899,7 @@ export class StepRunner {
         if (error instanceof HandlerStop) {
           context.stopped = { name: error.handler, ...error.detail };
         } else {
-          context.handlers.noteFailure(error.message);
+          context.handlers.noteFailure(error);
         }
       }
     };
@@ -907,7 +923,10 @@ export class StepRunner {
       : {};
     // No step reads the page after this, so nothing is left watching it.
     context.settles = false;
-    await checkAtBoundary();
+    // After a failed step the page is reported as the failure left it.
+    if (results.every((result) => result.ok)) {
+      await checkAtBoundary();
+    }
     const ok =
       !context.stopped &&
       results.length === steps.length &&
