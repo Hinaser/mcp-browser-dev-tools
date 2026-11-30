@@ -252,6 +252,8 @@ Text conditions compare the element's full visible text with whitespace collapse
 
 ### Handlers: what may appear meanwhile
 
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.1`. Not in 0.5.9._
+
 A cookie banner, a survey, or a "your session is about to expire" dialog can appear in the middle of a batch and cover the next button. `handlers` tells `run_steps` what to do about them without ending the batch or spending a model turn:
 
 ```json
@@ -316,6 +318,8 @@ The result reports what the handlers did, leaving out what is empty: `handled` (
 Guards that report a fault in `handlerFaults`: more than 5 new elements in one check (`burst`: the key is probably unstable), 10 runs within 10 minutes (`max-runs`: its steps bring its own trigger back), and a bad `items` selector or elements that all lack a key field (`invalid-items`); each of these turns the handler off for the rest of the batch. More than 500 matching elements is reported once as `item-limit`: only the first 500 are read. At most 5 handlers, each with at most 20 steps and `if` nested 3 deep. Handlers belong to `run_steps`; `run_tabs` does not take them. A check that the page does not answer within 10 seconds fails the step that was waiting, and the handlers do nothing more in that batch.
 
 ### Waiting for a handler: the `watch` step
+
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.1`. Not in 0.5.9._
 
 A batch often ends with a wait for a result: a deploy to finish, a payment to go through, a reply to appear. The `watch` step waits for one of the batch's handlers to return, while the other handlers go on dealing with what gets in the way:
 

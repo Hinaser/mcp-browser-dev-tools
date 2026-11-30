@@ -6,7 +6,12 @@ The format is based on Keep a Changelog, and this file starts tracking
 changes from the point it was introduced rather than reconstructing older
 release history retroactively.
 
-## [Unreleased]
+## [0.6.0-beta.1] - 2026-12-01
+
+A beta, published under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.1`. What it adds may still
+change before 0.6.0.
 
 ### Added
 
