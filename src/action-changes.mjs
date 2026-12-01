@@ -259,10 +259,14 @@ export class ChangeTracker {
       owner: this.owner,
       ...(frameKey ? { frameKey } : {}),
     };
-    let pending;
+    let pending = [];
     let status;
     let timedOut = false;
     let polls = 0;
+    // Whether a request or a timer the wait counts was seen under way,
+    // and when the page was first found without one after that.
+    let sawBusy = false;
+    let idleAt = null;
     while (true) {
       // The caller gave up, as run_tabs does when a tab times out.
       if (signal?.aborted) {
@@ -270,7 +274,6 @@ export class ChangeTracker {
       }
       polls += 1;
       const elapsed = Date.now() - endedAt;
-      pending = await this.pending(sessionId, since ?? startedAt);
       try {
         status = await this.browserAdapter.trackChanges(
           sessionId,
@@ -284,6 +287,22 @@ export class ChangeTracker {
       if (status.lost) {
         break;
       }
+      // The requests are looked at after the page has answered, not
+      // before: a timer that fired while the page was being asked has no
+      // timer left to show, and the request it started is on the list
+      // only by now.
+      pending = await this.pending(sessionId, since ?? startedAt);
+      if (pending.length > 0 || status.timers > 0) {
+        sawBusy = true;
+        idleAt = null;
+      } else if (sawBusy && idleAt === null) {
+        idleAt = Date.now();
+      }
+      // What a request or a timer leads to comes a moment after it is
+      // over: from the first look that finds them all over, the page is
+      // given the quiet time once more before it counts as settled.
+      const rested =
+        !sawBusy || (idleAt !== null && Date.now() - idleAt >= this.quietMs);
 
       // A new document has settled like the old one would: its DOM quiet
       // and its own fetches done.
@@ -293,7 +312,8 @@ export class ChangeTracker {
         status.quietMs >= this.quietMs &&
         !(status.timers > 0) &&
         !(animations && status.animations > 0) &&
-        pending.length === 0;
+        pending.length === 0 &&
+        rested;
       if (
         status.document === "new" &&
         status.readyState !== "loading" &&

@@ -8,8 +8,27 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The files of `MCP_BROWSER_LOG_FILE` and `MCP_BROWSER_TIMING_LOG` are
+  created readable and writable by the owner alone. A file that is already
+  there keeps its permissions.
+
 ### Fixed
 
+- A `run_steps` batch could read the page a moment too early after a step
+  that changed it: when a timer the step had started fired while the page
+  was being asked whether it had settled, neither the timer nor the
+  request it began was seen, and the read returned what was there before.
+  The page is now asked first and its requests are looked at after, and
+  once a request or a timer is over the page gets its quiet time again
+  before it counts as settled. The same wait is behind the `changes` an
+  action reports.
+- `take_screenshot` with a `selector`: when reaching the element scrolled
+  the page, the picture could be taken before the browser had drawn the
+  page where it now was, and showed what had been at that place before.
+  The capture now waits for two frames after such a scroll (150 ms at most
+  in a tab that draws none). Seen with Chrome on Windows.
 - On Windows a path for a screenshot, a trace or a video with a colon
   after the drive, such as `name.cmd:x.png`, named a data stream of
   `name.cmd`: the capture went into the stream and an empty `name.cmd` was
