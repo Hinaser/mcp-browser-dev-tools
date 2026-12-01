@@ -848,7 +848,8 @@ test('with "afterGap": "fire", a watcher started again reports what came while i
     "utf8",
   );
   assert.equal(JSON.parse(saved).triggers.rows.here.length, 1);
-  assert.doesNotMatch(saved, /text of|e1|example\.com|\.row/);
+  // (The item's key is ["e1"]; its hash may hold any two characters.)
+  assert.doesNotMatch(saved, /text of|\["e1"\]|example\.com|\.row/);
   assert.deepEqual((await readdir(nameDirectory(stateDir))).sort(), [
     "lock.db",
     "state.json",
