@@ -1,0 +1,40 @@
+{
+  "url": "https://mail.example.com/inbox",
+  "ready": { "selector": ".inbox" },
+  "afterGap": "fire",
+  "triggers": [
+    {
+      "name": "mail",
+      "items": ".inbox .unread",
+      "fields": {
+        "from": { "selector": ".from" },
+        "subject": { "selector": ".subject" },
+        "preview": { "selector": ".preview" }
+      },
+      "key": ["from", "subject"]
+    }
+  ],
+  "on": {
+    "event": {
+      "exec": [
+        "/Users/me/watch-notify/notify.mjs",
+        "/Users/me/watch-notify/config.json"
+      ],
+      "timeout": 90
+    },
+    "fault": {
+      "exec": [
+        "/Users/me/watch-notify/notify.mjs",
+        "/Users/me/watch-notify/config.json"
+      ],
+      "timeout": 30
+    },
+    "ended": {
+      "exec": [
+        "/Users/me/watch-notify/notify.mjs",
+        "/Users/me/watch-notify/config.json"
+      ],
+      "timeout": 30
+    }
+  }
+}

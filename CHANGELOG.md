@@ -26,6 +26,13 @@ release history retroactively.
   tab is on, one watch that acts per tab, and a `confirm` on the tab is
   dismissed while the watch lives. `1` keeps meaning a tab of the watch's
   own only. Chrome and Edge.
+- `examples/watch-notify` in the repository (not in the npm package): a
+  program for `on` in a watch file that asks a model which events are
+  worth interrupting you for, and sends those to ntfy, a chat webhook or
+  the Mac's notifications. It tells of faults and of the watcher's end
+  too. It only reads: the model gets no tools, and what is sent is cut to
+  size and cleared of what a phone or a chat would make a link or a
+  mention of.
 - An agent skill for the watcher, in `skills/browser-watch` of the
   repository (not in the npm package): which of handlers, the `watch`
   step, the `watch` tool and the `watch` command fits a task, and how to

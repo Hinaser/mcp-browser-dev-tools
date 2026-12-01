@@ -226,6 +226,7 @@ Playwright is the better choice for deterministic automation and end-to-end test
 - [Tools](docs/tools.md): every tool, locator syntax, and `run_steps` in full
 - [The `watch` command](docs/watch-command.md): watch a page with no agent, and get what happens as JSON lines
 - [A skill for the watcher](skills/browser-watch/SKILL.md): teaches an agent which of handlers, the `watch` step, the `watch` tool and the `watch` command fits a task, and how to write each. It is not in the npm package: copy the `skills/browser-watch` folder into your agent's skills folder (Claude Code: `~/.claude/skills/`)
+- [watch-notify](examples/watch-notify/README.md): an example program for `on` in a watch file. It asks a model which of the watcher's events are worth interrupting you for and sends those to your phone or chat; it only reads, and is not in the npm package
 - [Configuration](docs/configuration.md): MCP clients, browser launching and profiles, environment variables
 - [Manual Verification And Troubleshooting](docs/setup.md): Windows, WSL, Linux, and macOS walkthroughs
 - [Performance](PERFORMANCE.md): how the benchmark works and runs, and earlier results; the latest are on the [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)

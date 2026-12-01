@@ -1,0 +1,5 @@
+- Tell me about mail from a person that asks me something or needs an answer today.
+- Tell me about invoices, payment problems and anything about my accounts' security.
+- Tell me when a build of the `main` branch fails.
+- Stay quiet for newsletters, product announcements, digests and social notifications.
+- Stay quiet for automated mail I am only copied on.

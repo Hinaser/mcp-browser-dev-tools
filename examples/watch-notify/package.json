@@ -1,0 +1,12 @@
+{
+  "name": "watch-notify-example",
+  "private": true,
+  "description": "A program for \"on\" in a watch file that turns the watcher's lines into notifications worth reading.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0"
+  }
+}

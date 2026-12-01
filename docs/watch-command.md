@@ -215,6 +215,8 @@ The hash shows you what will act and ties the permission to it. It is no protect
 
 A pipe (top of this page) runs your program wherever there is a shell. `on` in the watch file is for a watcher with no shell around it, such as a service or a watcher on Windows, and for running a program once for each item where keys are kept.
 
+A program to start from is in the repository: [`examples/watch-notify`](https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/examples/watch-notify) asks a model which events are worth interrupting you for and sends those to your phone or chat.
+
 ```json
 {
   "url": "https://mail.example.com/inbox",
