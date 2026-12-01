@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import path from "node:path";
@@ -6,6 +6,13 @@ import path from "node:path";
 import { createBrowserAdapter } from "./browser-adapter.mjs";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { openWatchMemory } from "./watch-memory.mjs";
+import {
+  WatchNameTaken,
+  openWatchStore,
+  watchNameDirectory,
+  watchStateRoot,
+} from "./watch-state.mjs";
 import {
   WATCH_LANDED_ELSEWHERE,
   WatchRegistry,
@@ -22,7 +29,14 @@ import {
 export const WATCH_FILE_BYTES = 64 * 1024;
 export const WATCH_EXIT = { ok: 0, failed: 1, ended: 3, timeout: 124 };
 
-const FILE_FIELDS = ["url", "urlPrefix", "ready", "readyTimeoutMs", "triggers"];
+const FILE_FIELDS = [
+  "url",
+  "urlPrefix",
+  "ready",
+  "readyTimeoutMs",
+  "triggers",
+  "afterGap",
+];
 const VALUE_OPTIONS = ["name", "timeout", "heartbeat", "allow-steps"];
 const FLAG_OPTIONS = ["once", "verbose", "dry-run"];
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
@@ -32,6 +46,9 @@ const WATCH_COMMAND_LIMITS = {
   // How long the last lines are waited for once the command has decided
   // to end.
   flushMs: 5000,
+  // With "afterGap": "fire", how often what the watch has seen is saved
+  // at most.
+  saveEveryMs: 2000,
 };
 
 // Seconds, or a number with s, m or h, as milliseconds.
@@ -136,6 +153,13 @@ export async function readWatchPlan(positional, options) {
     }
   }
 
+  // What happens to items that appeared while nobody was looking: taken
+  // as the baseline, or kept track of across runs and reported.
+  const { afterGap = "baseline", ...armFields } = definition;
+  if (afterGap !== "baseline" && afterGap !== "fire") {
+    throw new Error('afterGap in the watch file must be "baseline" or "fire"');
+  }
+
   const name =
     flags.name === undefined ? path.basename(file, ".json") : flags.name;
   if (!isWatchName(name)) {
@@ -168,6 +192,7 @@ export async function readWatchPlan(positional, options) {
     acting,
     once: flags.once === true,
     dryRun,
+    afterGap,
     verbose: flags.verbose === true,
     timeoutMs:
       flags.timeout === undefined
@@ -180,7 +205,7 @@ export async function readWatchPlan(positional, options) {
     arm: {
       name,
       tab: "own",
-      ...definition,
+      ...armFields,
       ...(acting ? { reactions: "act" } : {}),
     },
   };
@@ -359,9 +384,10 @@ export async function runWatchCommand({
   exitNow = (code) => process.exit(code),
   limits = {},
   Registry = WatchRegistry,
+  openStore = openWatchStore,
 } = {}) {
   const startedAt = Date.now();
-  const { pullMs, flushMs, ...registryLimits } = {
+  const { pullMs, flushMs, saveEveryMs, ...registryLimits } = {
     ...WATCH_COMMAND_LIMITS,
     ...limits,
   };
@@ -386,6 +412,11 @@ export async function runWatchCommand({
   let plan;
   let adapter;
   let registry;
+  // The name's lock and what is kept under it; with "afterGap": "fire",
+  // what the watch remembers.
+  let store = null;
+  let remembered = null;
+  let prepared;
   try {
     plan = await readWatchPlan(positional, options);
     const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
@@ -419,7 +450,7 @@ export async function runWatchCommand({
       allowReactions: plan.acting,
     });
     // The file's own mistakes are said in full, before a tab is opened.
-    registry.prepare(plan.arm, undefined);
+    prepared = registry.prepare(plan.arm, undefined);
   } catch (error) {
     notice(`watch: ${error.message}`);
     return WATCH_EXIT.failed;
@@ -456,7 +487,67 @@ export async function runWatchCommand({
     finish("stopped", WATCH_EXIT.ok, { byReader: true }),
   );
 
+  // Takes the name and, where the watch file asks for it, reads what the
+  // watch has seen before. A name is one watcher at a time. What it
+  // throws is said in the owner's own words: the name, and where the
+  // state directory is.
+  const ownersError = (message, options) =>
+    Object.assign(new Error(message, options), { owners: true });
+  const saveFailed = () => {
+    notice(`watch ${name}: what it has seen could not be saved`);
+    finish("error", WATCH_EXIT.failed);
+  };
+  const openState = async () => {
+    const root = watchStateRoot({ env });
+    try {
+      store = await openStore({ root, name: plan.name });
+      await store.writeRecord({
+        instance: randomBytes(8).toString("hex"),
+        pid: process.pid,
+        startedAt: new Date(startedAt).toISOString(),
+      });
+    } catch (error) {
+      throw error instanceof WatchNameTaken
+        ? ownersError(
+            `${error.message}. Stop that one first, or give this one another --name`,
+            { cause: error },
+          )
+        : ownersError(
+            `the state directory cannot be used (${error.message}). It is ${root}; MCP_BROWSER_STATE_DIR names another`,
+            { cause: error },
+          );
+    }
+    if (plan.afterGap === "fire") {
+      try {
+        remembered = await openWatchMemory({
+          store,
+          url: plan.arm.url,
+          // As the file gives it: the path a watch that acts is pinned
+          // to by itself is not part of what its keys mean.
+          urlPrefix: plan.arm.urlPrefix,
+          triggers: prepared.triggers,
+          onFailed: saveFailed,
+          saveEveryMs,
+        });
+      } catch (error) {
+        throw ownersError(
+          `the saved state of ${plan.name} cannot be used (${error.message}). To start fresh, delete ${watchNameDirectory(root, plan.name)}`,
+          { cause: error },
+        );
+      }
+      if (remembered.fresh.length > 0) {
+        notice(
+          `watch ${plan.name}: starting fresh, by existing, for ${remembered.fresh.join(", ")}: new in the watch file, or what their keys mean was changed`,
+        );
+      }
+    }
+  };
+
   let armedOnce = false;
+  // Set once the armed line is on its way: no other line comes before it.
+  let announced = false;
+  // The event line that was being written when the command began to end.
+  let lastWrite = null;
   let signalled = false;
   const forgetSignals = onSignal((signal) => {
     if (signalled) {
@@ -484,7 +575,7 @@ export async function runWatchCommand({
       setInterval(
         () => {
           // Only of a watch that is armed: no line comes before armed.
-          if (!ending && armedOnce && writer.idleMs >= every) {
+          if (!ending && announced && writer.idleMs >= every) {
             void writer.write({ type: "alive", name, at: stamp() });
           }
         },
@@ -495,6 +586,11 @@ export async function runWatchCommand({
   }
 
   try {
+    // A dry run takes no name: it can run beside the watcher it is a
+    // rehearsal for.
+    if (!plan.dryRun) {
+      await openState();
+    }
     // Not waited for past the command's end, like everything after it.
     const status = await unlessStopped(
       Promise.resolve().then(() => adapter.getBrowserStatus()),
@@ -528,8 +624,16 @@ export async function runWatchCommand({
       }
     } else if (!ending) {
       notice(`watch ${name}: opening its tab`);
-      const armed = await registry.arm(plan.arm, { signal: stop.signal });
+      const armed = await registry.arm(plan.arm, {
+        signal: stop.signal,
+        memory: remembered?.memory ?? null,
+      });
       armedOnce = true;
+      // What the watch starts from is on disk before it says it is armed,
+      // so that a watcher that dies right after finds it at the next
+      // start. From here on its state is saved as it changes.
+      await remembered?.save();
+      announced = true;
       await unlessStopped(
         writer.write({
           type: "armed",
@@ -539,6 +643,14 @@ export async function runWatchCommand({
           ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
           ...(armed.reactions ? { reactions: armed.reactions } : {}),
           ...(armed.wakeups === false ? { wakeups: false } : {}),
+          ...(remembered
+            ? {
+                afterGap: "fire",
+                ...(remembered.resumed.length > 0
+                  ? { resumed: remembered.resumed }
+                  : {}),
+              }
+            : {}),
         }),
       );
       let { cursor } = armed;
@@ -559,12 +671,17 @@ export async function runWatchCommand({
           );
           break;
         }
-        const taken = await unlessStopped(writer.write(eventLine(name, event)));
+        const writing = writer.write(eventLine(name, event));
+        const taken = await unlessStopped(writing);
         // Acknowledged, by the next pull, only once its line was taken.
         if (ending || !taken) {
+          // It may still be taken while the command ends.
+          lastWrite = { writing, seq: event.seq };
           break;
         }
         cursor = got.cursor;
+        // Taken: where keys are kept, this one is seen from now on.
+        registry.acknowledged(cursor);
         if (plan.once && countsForOnce(event)) {
           finish("stopped", WATCH_EXIT.ok);
         }
@@ -573,7 +690,9 @@ export async function runWatchCommand({
   } catch (error) {
     // A cancelled arming or pull is how the command stops.
     if (!ending) {
-      if (error.noBrowser) {
+      if (error.owners) {
+        notice(`watch: ${error.message}`);
+      } else if (error.noBrowser) {
         notice(
           'watch: no browser answers at the debugging endpoint. Start one with "mcp-browser-dev-tools open", or set CDP_BASE_URL',
         );
@@ -608,6 +727,38 @@ export async function runWatchCommand({
   await Promise.resolve()
     .then(() => adapter.closeAll())
     .catch(() => {});
+  // A line that was on its way when the command began to end may have
+  // been taken since, or be taken yet: it is waited for as the last lines
+  // are, and if it was, its item is seen. Otherwise a clean stop would
+  // report it again at the next start.
+  if (remembered && lastWrite) {
+    let timer;
+    const taken = await Promise.race([
+      lastWrite.writing,
+      new Promise((resolve) => {
+        timer = setTimeout(
+          () => resolve(false),
+          Math.max(0, flushMs - (Date.now() - ending.at)),
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (taken === true) {
+      remembered.memory.taken?.(lastWrite.seq);
+    }
+  }
+  // What the watch has seen is saved before its last line says it ended.
+  // A watch that was never armed has seen nothing that counts.
+  if (remembered && !(await remembered.close({ save: armedOnce }))) {
+    if (ending.reason && ending.reason !== "error") {
+      notice(`watch ${name}: what it has seen could not be saved`);
+    }
+    ending = {
+      ...ending,
+      reason: ending.reason ? "error" : null,
+      code: WATCH_EXIT.failed,
+      byReader: false,
+    };
+  }
   if (ending.reason && !writer.gone) {
     void writer.write({
       type: "ended",
@@ -627,6 +778,8 @@ export async function runWatchCommand({
   // listeners stay: see lineWriter.)
   forgetSignals?.();
   writer.release();
+  // The name is given up last: until here this watcher was still running.
+  await store?.close().catch(() => {});
   if (!ending.reason || ending.byReader) {
     return ending.code;
   }

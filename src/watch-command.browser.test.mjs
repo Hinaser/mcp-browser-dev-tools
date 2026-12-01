@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -36,7 +36,9 @@ const INBOX = `<!doctype html><html><head><title>Inbox</title></head><body>
     row.textContent = text;
     document.getElementById("rows").append(row);
   };
-  for (let n = 1; n <= Number(new URLSearchParams(location.search).get("rows")); n += 1) {
+  // As many rows as the address asks for, else as the server has.
+  const rows = Number(new URLSearchParams(location.search).get("rows")) || __ROWS__;
+  for (let n = 1; n <= rows; n += 1) {
     window.addRow("invoice " + n);
   }
   window.addDialog = (text) => {
@@ -74,9 +76,11 @@ test("the watch command watches a page in a real browser", async (t) => {
     ],
     { stdio: "ignore" },
   );
+  // How many rows the inbox has when it is loaded.
+  let serverRows = 0;
   const site = http.createServer((request, response) => {
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-    response.end(INBOX);
+    response.end(INBOX.replace("__ROWS__", String(serverRows)));
   });
   await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${site.address().port}`;
@@ -115,7 +119,13 @@ test("the watch command watches a page in a real browser", async (t) => {
   // Runs the command; lines are what it has printed so far.
   const run = (file, args) => {
     const child = spawn(process.execPath, [CLI, "watch", file, ...args], {
-      env: { ...process.env, CDP_BASE_URL: endpoint, MCP_BROWSER_FAMILY: "" },
+      env: {
+        ...process.env,
+        CDP_BASE_URL: endpoint,
+        MCP_BROWSER_FAMILY: "",
+        // Never the state directory of whoever runs the tests.
+        MCP_BROWSER_STATE_DIR: path.join(workDir, "state"),
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     const lines = [];
@@ -251,6 +261,60 @@ test("the watch command watches a page in a real browser", async (t) => {
     assert.equal((await watchTabs()).length, 0);
     assert.doesNotMatch(reading.notices(), /invoice|127\.0\.0\.1|\.row/);
   });
+
+  await t.test(
+    'with "afterGap": "fire", a watcher started again reports what came meanwhile, and a name is one watcher',
+    async () => {
+      const file = path.join(workDir, "kept.json");
+      await writeFile(
+        file,
+        JSON.stringify({
+          url: `${origin}/inbox?kept`,
+          ready: { selector: "#rows", state: "present" },
+          afterGap: "fire",
+          triggers: [{ name: "mail", items: ".row", fields: { text: {} } }],
+        }),
+      );
+      // The first run: one row is there, a second comes and is reported.
+      serverRows = 1;
+      const first = run(file, ["--once", "--timeout", "40"]);
+      const armed = await first.line("armed");
+      assert.equal(armed.afterGap, "fire");
+      assert.equal(armed.resumed, undefined);
+
+      // While it runs, its name is taken.
+      const second = run(file, []);
+      assert.equal(await second.exited, 1);
+      assert.match(second.notices(), /a watcher named kept is running/);
+      assert.deepEqual(second.lines, []);
+
+      await inWatchTab(`addRow("invoice 2"); 1`);
+      assert.equal(await first.exited, 0);
+      assert.deepEqual(first.lines[1].fields, { text: "invoice 2" });
+      assert.equal(first.lines[1].late, undefined);
+
+      // Away. A third row comes; started again, only that one is late.
+      serverRows = 3;
+      const again = run(file, ["--once", "--timeout", "40"]);
+      assert.equal(await again.exited, 0);
+      assert.deepEqual(
+        again.lines.map(({ type }) => type),
+        ["armed", "event", "ended"],
+      );
+      assert.deepEqual(again.lines[0].resumed, ["mail"]);
+      assert.deepEqual(again.lines[1].fields, { text: "invoice 3" });
+      assert.equal(again.lines[1].late, true);
+
+      // What was kept says nothing of the page.
+      const saved = await readFile(
+        path.join(workDir, "state", "watch", "w-kept", "state.json"),
+        "utf8",
+      );
+      assert.equal(JSON.parse(saved).triggers.mail.here.length, 3);
+      assert.doesNotMatch(saved, /invoice|127\.0\.0\.1|inbox|\.row/);
+      assert.equal((await watchTabs()).length, 0);
+    },
+  );
 
   await t.test(
     "with its content allowed, a watch file's steps act, and the watcher is stopped",

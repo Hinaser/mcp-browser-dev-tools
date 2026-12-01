@@ -495,7 +495,16 @@ export class WatchRegistry {
     return this.arm(args, { ...options, dry: true });
   }
 
-  async arm(args, { signal, dry = false } = {}) {
+  // memory is for a caller that keeps what the watch has seen, between
+  // runs or from one tab to the next: { entries, checkpoint, onChange }.
+  // entries gives each trigger, in order, what HandlerSet takes as memory:
+  // how its keys are told apart, what it has seen, and whether it resumes
+  // from that. checkpoint is waited for where what is kept must be on
+  // disk before the watch goes on (a reaction's first action, a report
+  // for a key that is back); onChange is told when what should be kept
+  // may have changed.
+  // Arming adds memory.snapshot, which gives what to keep at that moment.
+  async arm(args, { signal, dry = false, memory = null } = {}) {
     let sessionId = args.sessionId;
     const {
       triggers,
@@ -878,8 +887,14 @@ export class WatchRegistry {
         readTimeoutMs: this.limits.readTimeoutMs,
         actionTimeoutMs: acting ? this.limits.actionMs : null,
         // Both in the order they happen in a reading.
-        onFire: (trigger, detail) =>
-          this.enqueue(watch, { trigger, ...detail }),
+        onFire: (trigger, detail, memo) =>
+          this.enqueue(
+            watch,
+            { trigger, ...detail },
+            // A report is kept as seen once it was taken; what a reaction
+            // acted on was written down before it acted.
+            { memo: memory && detail.handled !== true ? memo : null },
+          ),
         // A fault that turns a trigger off is never dropped for a full
         // queue: there is at most one per trigger.
         onFault: ({ name: trigger, ...detail }) =>
@@ -888,8 +903,39 @@ export class WatchRegistry {
             { fault: { trigger, ...detail } },
             { always: DISABLING_FAULTS.has(detail.kind) },
           ),
+        memory: memory?.entries ?? null,
+        checkpoint: memory?.checkpoint ?? null,
+        onChange: memory?.onChange ?? null,
       });
       watch.set.pinOrigin(origin, urlPrefix);
+      if (memory) {
+        watch.memory = memory;
+        // What to keep of each trigger: the keys it has seen, without
+        // those whose report nobody has taken yet, which are to fire again
+        // if the watcher goes before they are; and what its guards count.
+        memory.snapshot = () => {
+          const waiting = new Map();
+          for (const { memo } of watch.queue) {
+            if (memo) {
+              waiting.set(
+                memo.entry,
+                (waiting.get(memo.entry) ?? new Set()).add(memo.id),
+              );
+            }
+          }
+          return watch.set.entries.map((entry) => ({
+            name: entry.handler.name,
+            ...watch.set.kept(entry, waiting.get(entry)),
+            runs: [...entry.runs],
+            off: entry.off,
+          }));
+        };
+        // For a caller that took an event's line and can no longer say so
+        // with a cursor, the watch having been forgotten by then.
+        memory.taken = (seq) => this.acknowledge(watch, seq);
+        // A trigger that resumes fires nothing until the watch is armed.
+        watch.set.holding = true;
+      }
 
       // The first reading: the baseline, and the events of triggers whose
       // existing is "fire".
@@ -924,6 +970,7 @@ export class WatchRegistry {
       await this.installSignal(watch);
       stopIfCancelled();
 
+      watch.set.holding = false;
       watch.state = "watching";
       // One look soon: what changed between the first reading and the
       // signal being in place was not signalled.
@@ -1126,8 +1173,10 @@ export class WatchRegistry {
 
   // Adds an event, or counts it as dropped when the queue is full. always
   // is for the events that are outside the caps.
-  enqueue(watch, body, { always = false } = {}) {
+  enqueue(watch, body, { always = false, memo = null } = {}) {
     if (watch.state === "ended") {
+      // Nobody will be told of it: where keys are kept, it is new again.
+      memo?.entry.seen.delete(memo.id);
       return;
     }
     const event = {
@@ -1152,7 +1201,7 @@ export class WatchRegistry {
       return;
     }
     watch.lastSeq = event.seq;
-    watch.queue.push({ event, size, capped: !always, returned: false });
+    watch.queue.push({ event, size, capped: !always, returned: false, memo });
     if (!always) {
       watch.cappedEvents += 1;
       watch.cappedBytes += size;
@@ -1161,14 +1210,27 @@ export class WatchRegistry {
   }
 
   acknowledge(watch, seq) {
+    let taken = false;
     while (watch.queue.length > 0 && watch.queue[0].event.seq <= seq) {
       const entry = watch.queue.shift();
+      taken ||= Boolean(entry.memo);
       if (entry.capped) {
         watch.cappedEvents -= 1;
         watch.cappedBytes -= entry.size;
       }
     }
     watch.acked = Math.max(watch.acked, seq);
+    if (taken) {
+      // A report that was taken is one to keep as seen.
+      watch.memory?.onChange?.();
+    }
+  }
+
+  // Acknowledges the events up to a cursor without waiting for the next
+  // one: for a caller that has taken an event and will not pull again.
+  acknowledged(since) {
+    const { watch, seq } = this.parseCursor(since);
+    this.acknowledge(watch, seq);
   }
 
   result(watch) {

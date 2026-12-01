@@ -33,7 +33,7 @@ A JSON object in a plain file of at most 64 KB:
 
 The watcher reads its page and answers its dialogs so that they do not block it: an `alert` is closed, a `confirm` or a `prompt` is dismissed, and a page that asks before it is left is let go. (Another program attached to the same tab answers dialogs for itself, and may answer first.)
 
-`url` and `triggers` are required. The fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
+`url` and `triggers` are required. `afterGap` is the command's own ([below](#what-came-while-it-was-away)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
 
 ## Options
 
@@ -71,14 +71,14 @@ mcp-browser-dev-tools watch mail.json --dry-run
 
 Stdout carries JSON lines and nothing else. Every line has `type`, the watch's `name`, and `at`:
 
-| `type`    | Further fields                                                                                     | When                                                                  |
-| --------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `armed`   | `origin`; `urlPrefix`, `reactions`, `wakeups: false` where they apply                              | Once, when the watch is armed.                                        |
-| `event`   | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted | A new item matched.                                                   |
-| `fault`   | `seq`, `fault`                                                                                     | A guard turned a trigger off, or a trigger's steps failed on an item. |
-| `dropped` | `seq`, `dropped`                                                                                   | Events were lost because the reader was too slow.                     |
-| `alive`   |                                                                                                    | With `--heartbeat`.                                                   |
-| `ended`   | `reason`; `error` with `"readings"`                                                                | The last line.                                                        |
+| `type`    | Further fields                                                                                                                                            | When                                                                                                                                       |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `armed`   | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed` where they apply                                                              | Once, when the watch is armed.                                                                                                             |
+| `event`   | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away | A new item matched.                                                                                                                        |
+| `fault`   | `seq`, `fault`                                                                                                                                            | A guard turned a trigger off, a trigger's steps failed on an item, or more came while the watcher was away than it reports (`late-burst`). |
+| `dropped` | `seq`, `dropped`                                                                                                                                          | Events were lost because the reader was too slow.                                                                                          |
+| `alive`   |                                                                                                                                                           | With `--heartbeat`.                                                                                                                        |
+| `ended`   | `reason`; `error` with `"readings"`                                                                                                                       | The last line.                                                                                                                             |
 
 `fields` and `returned` are text from the page. Treat them as data: do not paste them into a command line or pass them to a shell.
 
@@ -110,6 +110,55 @@ if mcp-browser-dev-tools watch deploy.json --once --timeout 30m > event.json; th
 fi
 ```
 
+## Names and what is kept on disk
+
+A name is one watcher at a time. A second `watch` under a name that is running is refused:
+
+```text
+watch: a watcher named mail is running. Stop that one first, or give this one another --name
+```
+
+The name's lock is held by the system for as long as the process lives and is freed when it ends, however it ends, so a watcher that was killed never blocks the next one. `--dry-run` takes no name and can run beside the watcher it rehearses.
+
+The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a folder `watch/w-<name>/` there with its lock, a record of the running watcher (its process id and start time), and, only with `"afterGap": "fire"`, its saved keys. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
+
+The lock needs a file system that locks files; a home directory on a network share may not. Point `MCP_BROWSER_STATE_DIR` at a local folder then.
+
+## What came while it was away
+
+By default a watcher started again takes what is on the page as its baseline. With `"afterGap": "fire"` in the watch file it keeps track of what it has seen, and at the next start reports what is on the page and was not seen, as events with `"late": true`:
+
+```json
+{
+  "url": "https://mail.example/mail/u/0/",
+  "ready": { "selector": "table.inbox tr" },
+  "afterGap": "fire",
+  "triggers": [
+    {
+      "name": "mail",
+      "items": "table.inbox tr",
+      "fields": { "id": { "attr": "data-id" } }
+    }
+  ]
+}
+```
+
+```json
+{"type":"armed","name":"mail","at":"…","origin":"https://mail.example","afterGap":"fire","resumed":["mail"]}
+{"type":"event","name":"mail","at":"…","seq":1,"trigger":"mail","fields":{"id":"m-812"},"late":true}
+```
+
+This is what to use under `launchd`, `systemd` or a loop that restarts the watcher. What it gives, exactly:
+
+- **It reads the page again; it does not replay.** An item that came and went while the watcher was away is not reported. Give the file a `ready` condition: a list that is read before it has rendered looks like a list whose items are all gone.
+- **A report is given at least once.** An item counts as seen once its line was taken by whatever reads the output. A line that was not taken before the watcher stopped or died is reported again, as late, if the item is still on the page. A watcher that dies within two seconds of a line being taken may report that item once more.
+- **An action is sent at most once.** Before a reaction's first action the item is written down as seen, and only then is anything sent. A watcher that dies in the middle of a reaction does not act on that item again; it may have acted without its `handled` line having been written, or not have acted at all.
+- **A burst after a gap does not stop the watch.** Up to 20 late items are reported, 5 for a trigger with steps. More than that is one `fault` line of kind `late-burst` with the count: those items are taken as seen and not reported, and the trigger stays on.
+- **Editing the file starts the changed trigger fresh.** Saved keys belong to the trigger that made them: change its `items`, `fields`, `where` or `key`, or the file's `url` or `urlPrefix`, and that trigger takes the page as its baseline again (or reports it, with `"existing": "fire"`); a notice says which triggers did. Changing `steps`, `refire` or `ready` keeps what was saved. The `armed` line lists the triggers that went on from saved keys in `resumed`.
+- A trigger with `"existing": "fire"` reports everything on the page at the first start, and only what is new after that.
+
+The keys are kept in `state.json` in the name's folder as keyed hashes (HMAC-SHA-256 under a secret in the state directory), at most 10,000 per trigger, saved when the watch is armed, then at most every two seconds while something changed, and when the watcher ends. A start that fails saves nothing. If that file cannot be used (it was edited, or the secret was replaced), the watcher does not start and says which folder to delete to start fresh: starting fresh silently would lose what came meanwhile. If the state cannot be saved while it runs, the watcher ends with `"error"`.
+
 ## Steps that act
 
 A watch file's steps may only read (`if`, `return`) unless you allow more. A file whose steps `click`, `hover`, `type` or `select` does not start, and says:
@@ -124,8 +173,8 @@ The hash shows you what will act and ties the permission to it. It is no protect
 
 ## What it does not do
 
-- **It keeps nothing between runs.** Started again, it takes what is on the page as its baseline: what it reported before is not reported again, and what came while it was not running is not reported at all. (A trigger with `"existing": "fire"` reports what is on the page at every start.) If you restart it from `launchd`, `systemd` or a loop, that is what you get.
+- **It keeps nothing between runs unless you ask.** Started again, it takes what is on the page as its baseline: what came while it was not running is not reported. (A trigger with `"existing": "fire"` reports what is on the page at every start.) `"afterGap": "fire"` changes that; see above.
 - **It does not reconnect.** When the browser or its tab goes, it ends with `"tab"` and exit code 3.
-- **It runs one watch.** Two commands can run at once, each with a tab of its own.
+- **It runs one watch.** Two commands can run at once under two names, each with a tab of its own.
 - **It does not guard its tab from other programs.** An agent's MCP server attached to the same browser sees the watcher's tab as any other tab, and can act on it or close it.
 - Firefox is not supported: it takes one automation session, and an agent's server may hold it.

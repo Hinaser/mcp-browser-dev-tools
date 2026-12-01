@@ -2159,3 +2159,542 @@ test("a single reading opens a tab of its own, keeps nothing, and leaves no watc
   await sleep(5);
   assert.deepEqual(adapter.closed, ["own-1", "own-3", "own-4"]);
 });
+
+// A watch whose caller keeps what it has seen (the watch command with
+// "afterGap": "fire"). Ids are the keys with a mark, so that a test can
+// tell them from keys.
+const idOf = (ref) => `id:["${ref}"]`;
+function remembering(parts = [{}]) {
+  const memory = {
+    entries: parts.map(({ here = [], gone = [], ...part }) => ({
+      idOf: (key) => `id:${key}`,
+      cap: 100,
+      seen: new Map([
+        ...gone.map((ref) => [idOf(ref), false]),
+        ...here.map((ref) => [idOf(ref), true]),
+      ]),
+      resumed: here.length + gone.length > 0,
+      runs: [],
+      off: false,
+      ...part,
+    })),
+    saves: 0,
+    changes: 0,
+    checkpoint: async () => {
+      memory.saves += 1;
+    },
+    onChange: () => {
+      memory.changes += 1;
+    },
+  };
+  return memory;
+}
+const pullAll = async (watches, cursor) => {
+  const events = [];
+  let since = cursor;
+  for (;;) {
+    const got = await watches.pull({ since, timeoutMs: 30 });
+    if (got.timedOut) {
+      return { events, cursor: since };
+    }
+    events.push(got.event);
+    since = got.cursor;
+    if (got.event.ended !== undefined) {
+      return { events, cursor: since };
+    }
+  }
+};
+
+test("a trigger that resumes fires nothing while arming, then what came while it was away", async (t) => {
+  // Saved: e1 and e2 on the page, e0 gone. Now: e1, e0 back, e3 new.
+  const present = [item("e1"), item("e0"), item("e3")];
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{ here: ["e1", "e2"], gone: ["e0"] }]);
+
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  // Armed, and nothing has fired or been taken as seen for it.
+  assert.deepEqual(memory.snapshot(), [
+    {
+      name: "rows",
+      here: [idOf("e2"), idOf("e1")],
+      gone: [idOf("e0")],
+      runs: [],
+      off: false,
+    },
+  ]);
+
+  await sleep(40);
+  const { events, cursor } = await pullAll(watches, armed.cursor);
+  assert.deepEqual(
+    events.map(({ trigger, fields, late }) => ({ trigger, fields, late })),
+    [
+      { trigger: "rows", fields: { text: "text of e0" }, late: true },
+      { trigger: "rows", fields: { text: "text of e3" }, late: true },
+    ],
+  );
+  // What was taken is kept as seen; e2, which left while nobody looked,
+  // stays as it was saved until this tab has seen it.
+  watches.acknowledged(cursor);
+  assert.deepEqual(memory.snapshot()[0], {
+    name: "rows",
+    here: [idOf("e2"), idOf("e1"), idOf("e0"), idOf("e3")],
+    gone: [],
+    runs: [],
+    off: false,
+  });
+
+  // After the late reading the usual rules hold, and nothing is late.
+  present.push(item("e4"));
+  await change(adapter);
+  const next = await watches.pull({ since: cursor, timeoutMs: 30 });
+  assert.equal(next.event.late, undefined);
+  assert.deepEqual(next.event.fields, { text: "text of e4" });
+  assert.ok(memory.changes > 0);
+});
+
+test("a report nobody has taken is not kept as seen, and one that was dropped is", async (t) => {
+  const present = [item("e1")];
+  const adapter = tab(() => present);
+  const watches = registry(adapter, { queueEvents: 2 });
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  // Not resumed: what is there is the baseline, as without memory.
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1")]);
+
+  present.push(item("e2"), item("e3"), item("e4"));
+  await change(adapter);
+  // e2 and e3 wait in the queue; e4 did not fit and is counted as dropped.
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1"), idOf("e4")]);
+  const first = await watches.pull({ since: armed.cursor, timeoutMs: 30 });
+  assert.deepEqual(first.event.fields, { text: "text of e2" });
+  // Returned by a pull is not taken yet.
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1"), idOf("e4")]);
+  const changes = memory.changes;
+  watches.acknowledged(first.cursor);
+  assert.deepEqual(memory.snapshot()[0].here, [
+    idOf("e1"),
+    idOf("e2"),
+    idOf("e4"),
+  ]);
+  assert.equal(memory.changes, changes + 1);
+
+  // The watch ends with e3 untaken: it is still not kept, so it fires
+  // again for whoever resumes from this.
+  watches.unwatch("inbox");
+  assert.deepEqual(memory.snapshot()[0].here, [
+    idOf("e1"),
+    idOf("e2"),
+    idOf("e4"),
+  ]);
+});
+
+test("an item is not kept as seen while it is still being reacted to", async (t) => {
+  const present = [];
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  // What would be saved if a save ran while the item is looked at again,
+  // before its report is queued.
+  const during = [];
+  const readItem = adapter.readTriggerItem;
+  adapter.readTriggerItem = async (...args) => {
+    during.push(memory.snapshot()[0].here);
+    return readItem(...args);
+  };
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  present.push(item("e1"));
+  await change(adapter);
+  assert.deepEqual(during, [[]]);
+  // Queued, and still not kept until it is taken.
+  assert.deepEqual(memory.snapshot()[0].here, []);
+  const got = await watches.pull({ since: armed.cursor, timeoutMs: 30 });
+  watches.acknowledged(got.cursor);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1")]);
+});
+
+test("many items after a gap are a late burst: told, taken as seen, and the trigger stays on", async (t) => {
+  const present = Array.from({ length: 22 }, (unused, index) =>
+    item(`e${index}`),
+  );
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{ here: ["e0"] }]);
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  await sleep(40);
+  const late = await pullAll(watches, armed.cursor);
+  assert.deepEqual(
+    late.events.map(({ fault }) => fault),
+    [{ trigger: "rows", kind: "late-burst", dropped: 21 }],
+  );
+  assert.equal(memory.snapshot()[0].here.length, 22);
+  assert.equal(memory.snapshot()[0].off, false);
+  assert.deepEqual(watches.list().watches[0].off, undefined);
+
+  present.push(item("new"));
+  await change(adapter);
+  const next = await watches.pull({ since: late.cursor, timeoutMs: 30 });
+  assert.deepEqual(next.event.fields, { text: "text of new" });
+
+  // Twenty are taken, each marked late.
+  const twenty = Array.from({ length: 21 }, (unused, index) =>
+    item(`f${index}`),
+  );
+  const other = tab(() => twenty);
+  const more = registry(other);
+  t.after(() => more.closeAll());
+  const again = await more.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory: remembering([{ here: ["f0"] }]) },
+  );
+  await sleep(60);
+  const all = await pullAll(more, again.cursor);
+  assert.equal(all.events.length, 20);
+  assert.ok(all.events.every((event) => event.late === true));
+});
+
+test("a trigger with steps takes five late items, and writes each down before it acts", async (t) => {
+  const present = Array.from({ length: 4 }, (unused, index) =>
+    item(`d${index}`),
+  );
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{ here: ["d0"] }]);
+  const order = [];
+  memory.checkpoint = async () => {
+    order.push(`save with ${memory.snapshot()[0].here.length} seen`);
+  };
+  adapter.act = async () => {
+    order.push("click");
+    return { found: true };
+  };
+  const armed = await armActing(watches, {}, { memory });
+  // Nothing was acted on while arming.
+  assert.deepEqual(sent, []);
+  await sleep(60);
+  const late = await pullAll(watches, armed.cursor);
+  assert.deepEqual(
+    late.events.map(({ handled, late: wasLate }) => ({ handled, wasLate })),
+    Array(3).fill({ handled: true, wasLate: true }),
+  );
+  // Each key was among the seen ones when its save ran, before its click.
+  assert.deepEqual(order, [
+    "save with 2 seen",
+    "click",
+    "save with 3 seen",
+    "click",
+    "save with 4 seen",
+    "click",
+  ]);
+  assert.equal(memory.snapshot()[0].runs.length, 3);
+
+  // Six at once after a gap are a late burst for a trigger with steps.
+  const six = Array.from({ length: 7 }, (unused, index) => item(`g${index}`));
+  const second = acting(() => six);
+  t.after(() => second.watches.closeAll());
+  const again = await armActing(
+    second.watches,
+    {},
+    { memory: remembering([{ here: ["g0"] }]) },
+  );
+  await sleep(60);
+  const burst = await pullAll(second.watches, again.cursor);
+  assert.deepEqual(
+    burst.events.map(({ fault }) => fault),
+    [{ trigger: "dialogs", kind: "late-burst", dropped: 6 }],
+  );
+  assert.deepEqual(second.sent, []);
+});
+
+test("a key that could not be written down is not acted on", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  memory.checkpoint = async () => {
+    throw new Error("disk full");
+  };
+  const armed = await armActing(watches, {}, { memory });
+  present.push(item("d1"));
+  await change(adapter);
+  assert.deepEqual(sent, []);
+  // The reading failed there, and the item is new again.
+  assert.deepEqual(memory.snapshot()[0].here, []);
+  assert.deepEqual(await watches.pull({ since: armed.cursor, timeoutMs: 30 }), {
+    name: "inbox",
+    timedOut: true,
+    cursor: armed.cursor,
+    queued: 0,
+  });
+});
+
+test("memory keeps so many keys, letting go of the ones seen longest ago", async (t) => {
+  let present = [item("e1"), item("e2"), item("e3")];
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{ cap: 4 }]);
+  await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  // e1 goes; e4 and e5 come: five keys, of which the latest reading
+  // returned four, so the one that is gone is let go.
+  present = [item("e2"), item("e3"), item("e4"), item("e5")];
+  await change(adapter);
+  const kept = memory.snapshot()[0];
+  assert.deepEqual([...kept.here, ...kept.gone].sort(), [
+    idOf("e2"),
+    idOf("e3"),
+  ]);
+  // (e4 and e5 wait in the queue, untaken.)
+  assert.equal(watches.list().watches[0].queued, 2);
+
+  // More on the page than it keeps: none that the reading returned goes.
+  present = Array.from({ length: 6 }, (unused, index) => item(`h${index}`));
+  adapter.documentId = "doc-2";
+  const memoryTwo = remembering([{ cap: 4 }]);
+  const second = registry(adapter);
+  t.after(() => second.closeAll());
+  await second.arm(
+    { name: "big", tab: "attached", triggers: [rows], sessionId: "session-1" },
+    { memory: memoryTwo },
+  );
+  assert.equal(memoryTwo.snapshot()[0].here.length, 6);
+});
+
+test("a trigger's guards go on from what memory carries", async (t) => {
+  const present = [item("d1")];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  // Ten runs in the last minutes already, and a second trigger that was
+  // turned off.
+  const runs = Array(10).fill(Date.now() - 1000);
+  const memory = remembering([
+    { runs, here: ["d0"] },
+    { off: true, here: ["x"] },
+  ]);
+  const armed = await armActing(
+    watches,
+    { triggers: [dismiss, { name: "other", items: ".other" }] },
+    { memory },
+  );
+  await sleep(60);
+  const { events } = await pullAll(watches, armed.cursor);
+  // The eleventh run is refused. The trigger that was off stayed off and
+  // was not read, so with that every trigger is off and the watch ends.
+  assert.deepEqual(
+    events.map(({ fault, ended }) => fault?.kind ?? ended),
+    ["max-runs", "faults"],
+  );
+  assert.deepEqual(sent, []);
+  assert.deepEqual(adapter.readNames.at(-1), ["dialogs"]);
+});
+
+test("a key that is back is kept as gone until its report is told, and that is written down first", async (t) => {
+  let present = [item("e1")];
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{ here: ["e1"] }]);
+  const checkpoints = [];
+  memory.checkpoint = async () => {
+    const { here, gone } = memory.snapshot()[0];
+    checkpoints.push({ here, gone });
+  };
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  await sleep(40);
+  present = [];
+  await change(adapter);
+  assert.deepEqual(checkpoints, []);
+  // Back: before its report is queued, what is kept says it was gone.
+  present = [item("e1")];
+  await change(adapter);
+  assert.deepEqual(checkpoints, [{ here: [], gone: [idOf("e1")] }]);
+  const got = await watches.pull({ since: armed.cursor, timeoutMs: 30 });
+  assert.deepEqual(got.event.fields, { text: "text of e1" });
+  // Untaken, it is in neither list; taken, it is there again.
+  assert.deepEqual(memory.snapshot()[0].here, []);
+  assert.deepEqual(memory.snapshot()[0].gone, []);
+  watches.acknowledged(got.cursor);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1")]);
+});
+
+test("a key a reaction is about to act on is kept, even while an older report of it waits", async (t) => {
+  let present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  // Reports the item while its text asks for that, and clicks otherwise.
+  let reporting = true;
+  const readItem = adapter.readTriggerItem;
+  adapter.readTriggerItem = async (sessionId, ref, query) => ({
+    ...(await readItem(sessionId, ref, query)),
+    matched: reporting,
+  });
+  const memory = remembering([{}]);
+  const atAction = [];
+  memory.checkpoint = async () => {
+    atAction.push(memory.snapshot()[0].here);
+  };
+  const armed = await armActing(
+    watches,
+    {
+      triggers: [
+        {
+          ...dismiss,
+          steps: [
+            {
+              tool: "if",
+              arguments: {
+                condition: { textIncludes: "report" },
+                then: [{ tool: "return", arguments: {} }],
+                else: dismiss.steps,
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { memory },
+  );
+  present = [item("d1")];
+  await change(adapter);
+  // Reported, and nobody has taken the report.
+  assert.equal(watches.list().watches[0].queued, 1);
+  assert.deepEqual(memory.snapshot()[0].here, []);
+
+  present = [];
+  await change(adapter);
+  reporting = false;
+  present = [item("d1")];
+  await change(adapter);
+  assert.equal(sent.length, 1);
+  // Written down before the click, although the older report waits: a
+  // watcher that dies now must not click it again.
+  assert.deepEqual(atAction.at(-1), [idOf("d1")]);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+  assert.equal(armed.reactions, "act");
+});
+
+test("a key whose first action was under way when the watch ended is kept as seen", async (t) => {
+  const present = [];
+  const { adapter, watches } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  // The click is handed to the browser and never answered; the watch
+  // ends, and the browser connection going away fails the call.
+  let fail;
+  adapter.act = () =>
+    new Promise((resolve, reject) => {
+      fail = reject;
+    });
+  await armActing(watches, {}, { memory });
+  present.push(item("d1"));
+  await change(adapter);
+  assert.equal(typeof fail, "function");
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+
+  watches.unwatch("inbox");
+  fail(new Error("the browser connection closed"));
+  await sleep(20);
+  // Its input may have been sent: a watcher started from this must not
+  // click it again.
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+});
+
+test("a key that was acted on and is seen to be gone is kept as gone, so its return is new", async (t) => {
+  let present = [item("d1")];
+  const { adapter, watches, sent } = acting(() => []);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  await armActing(watches, {}, { memory });
+  adapter.readTriggers = async (sessionId, triggers) => ({
+    documentId: "doc-1",
+    origin: adapter.origin,
+    triggers: triggers.map(({ name }) => ({
+      name,
+      invalid: 0,
+      items: present,
+    })),
+  });
+  await change(adapter);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+  present = [];
+  await change(adapter);
+  const { here, gone } = memory.snapshot()[0];
+  assert.deepEqual({ here, gone }, { here: [], gone: [idOf("d1")] });
+
+  // The same for a trigger that never fires twice: what is kept says
+  // that the item is gone, whatever was done to it.
+  let shown = [item("n1")];
+  const never = acting(() => shown);
+  t.after(() => never.watches.closeAll());
+  const kept = remembering([{}]);
+  await armActing(
+    never.watches,
+    { triggers: [{ ...dismiss, refire: "never", existing: "baseline" }] },
+    { memory: kept },
+  );
+  shown = [item("n1"), item("n2")];
+  await change(never.adapter);
+  assert.equal(never.sent.length, 1);
+  shown = [item("n1")];
+  await change(never.adapter);
+  assert.deepEqual(kept.snapshot()[0].here, [idOf("n1")]);
+  assert.deepEqual(kept.snapshot()[0].gone, [idOf("n2")]);
+});

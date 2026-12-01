@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { openWatchMemory } from "./watch-memory.mjs";
+import {
+  WATCH_STATE_KEYS,
+  keyId,
+  triggerDefinitionHash,
+} from "./watch-state.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const secret = Buffer.alloc(32, 3);
+const url = "https://example.com/inbox";
+const rows = {
+  name: "rows",
+  items: ".row",
+  fields: { text: {} },
+  key: ["text"],
+};
+const definition = triggerDefinitionHash({ url, trigger: rows });
+const id = (key) => keyId(secret, definition, key);
+
+// A store that keeps what it is given in memory.
+function fakeStore(saved = null) {
+  const store = {
+    saved,
+    saves: 0,
+    fail: false,
+    load: async () => store.saved,
+    secret: async () => secret,
+    save: async (state) => {
+      if (store.fail) {
+        throw new Error("ENOSPC");
+      }
+      store.saves += 1;
+      store.saved = state;
+    },
+  };
+  return store;
+}
+const open = (store, extra = {}) =>
+  openWatchMemory({ store, url, triggers: [rows], saveEveryMs: 10, ...extra });
+
+test("memory resumes a trigger from the keys saved for its definition, and no other", async () => {
+  const saved = {
+    triggers: new Map([
+      ["rows", { def: definition, here: [id("a")], gone: [id("b")] }],
+    ]),
+  };
+  const resumed = await open(fakeStore(saved));
+  assert.deepEqual(resumed.resumed, ["rows"]);
+  assert.deepEqual(resumed.fresh, []);
+  const [entry] = resumed.memory.entries;
+  assert.equal(entry.resumed, true);
+  assert.deepEqual(
+    [...entry.seen],
+    [
+      [id("b"), false],
+      [id("a"), true],
+    ],
+  );
+  assert.equal(entry.idOf("a"), id("a"));
+  assert.equal(entry.cap, WATCH_STATE_KEYS);
+
+  // The same name with other items is another trigger: it starts fresh.
+  const changed = await open(fakeStore(saved), {
+    triggers: [{ ...rows, items: ".line" }],
+  });
+  assert.deepEqual(changed.resumed, []);
+  assert.deepEqual(changed.fresh, ["rows"]);
+  assert.equal(changed.memory.entries[0].resumed, false);
+  assert.equal(changed.memory.entries[0].seen.size, 0);
+
+  // With nothing saved, nothing is said to start fresh.
+  const first = await open(fakeStore());
+  assert.deepEqual(first.resumed, []);
+  assert.deepEqual(first.fresh, []);
+
+  // What its steps are, or how it refires, is not what its keys mean.
+  const stepped = await open(fakeStore(saved), {
+    triggers: [{ ...rows, refire: "never", steps: [{ tool: "return" }] }],
+  });
+  assert.deepEqual(stepped.resumed, ["rows"]);
+});
+
+test("nothing is saved before the watch is armed, and then only what changed", async () => {
+  const store = fakeStore();
+  const kept = await open(store);
+  let here = ["one"];
+  kept.memory.snapshot = () => [{ name: "rows", here, gone: [] }];
+  // While the watch is being armed its readings change things, and
+  // nothing is written: a start that fails leaves no trace.
+  kept.memory.onChange();
+  await sleep(30);
+  assert.equal(store.saves, 0);
+  assert.equal(await kept.close({ save: false }), true);
+  assert.equal(store.saves, 0);
+
+  // Armed: saved at once, then when something changed.
+  const armed = await open(store);
+  armed.memory.snapshot = () => [{ name: "rows", here, gone: [] }];
+  await armed.save();
+  assert.equal(store.saves, 1);
+  assert.deepEqual(store.saved.triggers.get("rows"), {
+    def: definition,
+    here: ["one"],
+    gone: [],
+  });
+  armed.memory.onChange();
+  await sleep(30);
+  assert.equal(store.saves, 1, "the same again is not written again");
+  here = ["one", "two"];
+  armed.memory.onChange();
+  armed.memory.onChange();
+  await sleep(30);
+  assert.equal(store.saves, 2);
+  // A checkpoint is a save that is waited for.
+  here = ["one", "two", "three"];
+  await armed.memory.checkpoint();
+  assert.equal(store.saves, 3);
+  assert.equal(await armed.close(), true);
+  assert.equal(store.saves, 3);
+});
+
+test("a save holds no more keys than the file may, letting the oldest go", async () => {
+  const store = fakeStore();
+  const kept = await open(store);
+  const here = Array.from({ length: WATCH_STATE_KEYS }, (unused, n) => `h${n}`);
+  kept.memory.snapshot = () => [{ name: "rows", here, gone: ["g0", "g1"] }];
+  await kept.save();
+  assert.deepEqual(store.saved.triggers.get("rows").gone, []);
+  assert.equal(store.saved.triggers.get("rows").here.length, WATCH_STATE_KEYS);
+
+  here.push("newest");
+  await kept.save();
+  const saved = store.saved.triggers.get("rows").here;
+  assert.equal(saved.length, WATCH_STATE_KEYS);
+  assert.equal(saved[0], "h1");
+  assert.equal(saved.at(-1), "newest");
+});
+
+test("a save that fails is told once, and nothing is saved after it", async () => {
+  const store = fakeStore();
+  let told = 0;
+  const kept = await open(store, { onFailed: () => (told += 1) });
+  let here = ["one"];
+  kept.memory.snapshot = () => [{ name: "rows", here, gone: [] }];
+  await kept.save();
+  store.fail = true;
+  here = ["one", "two"];
+  await assert.rejects(kept.memory.checkpoint(), /ENOSPC/);
+  store.fail = false;
+  await assert.rejects(kept.save(), /ENOSPC/);
+  kept.memory.onChange();
+  await sleep(30);
+  assert.equal(told, 1);
+  assert.equal(store.saves, 1);
+  assert.equal(await kept.close(), false);
+});
+
+test("a new tab goes on from what the tab before knew, its guards included", async () => {
+  const store = fakeStore();
+  const kept = await open(store);
+  const first = kept.memory;
+  first.snapshot = () => [
+    { name: "rows", here: ["a"], gone: ["b"], runs: [1, 2], off: true },
+  ];
+  await kept.save();
+  const next = kept.carryOver();
+  assert.notEqual(next, first);
+  assert.equal(kept.memory, next);
+  const [entry] = next.entries;
+  assert.equal(entry.resumed, true);
+  assert.deepEqual(
+    [...entry.seen],
+    [
+      ["b", false],
+      ["a", true],
+    ],
+  );
+  assert.deepEqual(entry.runs, [1, 2]);
+  assert.equal(entry.off, true);
+  // Nothing is saved for the new tab until it is armed.
+  next.onChange();
+  await sleep(30);
+  assert.equal(store.saves, 1);
+});

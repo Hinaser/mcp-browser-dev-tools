@@ -1,0 +1,456 @@
+import { createHash, createHmac, randomBytes } from "node:crypto";
+import { constants } from "node:fs";
+import { link, mkdir, open, rename, stat, unlink } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+// What the watch command keeps on disk: for each watch name a lock that
+// makes the name one watcher at a time, a record of who holds it, and,
+// where the watch file asks for it, the keys its triggers have seen, so
+// that a watcher started again can tell what came while it was away.
+//
+// Nothing of a page is written here: no URL, no selector, no field value.
+// A key is kept as a keyed hash under a secret of this installation.
+
+export const WATCH_STATE_VERSION = 1;
+// Seen keys kept per trigger; beyond that the ones seen longest ago go.
+export const WATCH_STATE_KEYS = 10_000;
+
+const SECRET_BYTES = 32;
+const ID_PATTERN = /^[A-Za-z0-9_-]{22}$/;
+const DEF_PATTERN = /^[0-9a-f]{64}$/;
+// How long a rename is tried again where another program has the file
+// open (Windows).
+const RENAME_RETRY_MS = 1000;
+
+export class WatchNameTaken extends Error {
+  constructor(name) {
+    super(`a watcher named ${name} is running`);
+    this.code = "WATCH_NAME_TAKEN";
+  }
+}
+
+// A state directory or a state file that cannot be used as it is.
+export class WatchStateUnusable extends Error {
+  constructor(message, options) {
+    super(message, options);
+    this.code = "WATCH_STATE_UNUSABLE";
+  }
+}
+
+// The directory watchers keep their state in.
+export function watchStateRoot({
+  env = process.env,
+  platform = process.platform,
+  home = os.homedir(),
+} = {}) {
+  const given = (env.MCP_BROWSER_STATE_DIR ?? "").trim();
+  let base;
+  if (given) {
+    base = path.resolve(
+      given === "~" || given.startsWith("~/")
+        ? path.join(home, given.slice(2))
+        : given,
+    );
+  } else if (platform === "darwin") {
+    base = path.join(
+      home,
+      "Library",
+      "Application Support",
+      "mcp-browser-dev-tools",
+    );
+  } else if (platform === "win32") {
+    base = path.join(
+      (env.LOCALAPPDATA ?? "").trim() || path.join(home, "AppData", "Local"),
+      "mcp-browser-dev-tools",
+    );
+  } else {
+    base = path.join(
+      (env.XDG_STATE_HOME ?? "").trim() || path.join(home, ".local", "state"),
+      "mcp-browser-dev-tools",
+    );
+  }
+  return path.join(base, "watch");
+}
+
+// A name's directory. The prefix keeps a watch named "secret", or "con"
+// on Windows, from meaning another file.
+export function watchNameDirectory(root, name) {
+  return path.join(root, `w-${name}`);
+}
+
+// Makes a directory that only its owner can use, or refuses one that is
+// not: whoever can write there can stop a watcher or forge its state.
+async function privateDirectory(directory) {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  if (process.platform === "win32") {
+    // No such modes there; the folder is under the user's profile.
+    return;
+  }
+  const info = await stat(directory);
+  if (!info.isDirectory()) {
+    throw new WatchStateUnusable("the state directory is not a directory");
+  }
+  if (info.uid !== process.getuid()) {
+    throw new WatchStateUnusable("the state directory belongs to another user");
+  }
+  if ((info.mode & 0o022) !== 0) {
+    throw new WatchStateUnusable(
+      "the state directory can be written by its group or by others; make it yours alone (chmod 700)",
+    );
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Reads a file of the state directory. Opened without waiting, and looked
+// at before it is read: something that is not a plain file, a pipe say,
+// would hold the watcher while it has the name. A missing file is ENOENT.
+async function readPlainFile(file, encoding) {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new WatchStateUnusable(
+        `${path.basename(file)} in the state directory is not a plain file`,
+      );
+    }
+    return await handle.readFile(encoding);
+  } finally {
+    await handle.close();
+  }
+}
+
+// Replaces a file as one step: written whole under another name, synced,
+// and renamed into place.
+async function replaceFile(file, text) {
+  const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+  const handle = await open(temporary, "wx", 0o600);
+  try {
+    await handle.writeFile(text);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+  try {
+    const giveUpAt = Date.now() + RENAME_RETRY_MS;
+    for (;;) {
+      try {
+        await rename(temporary, file);
+        break;
+      } catch (error) {
+        const shared = ["EPERM", "EACCES", "EBUSY"].includes(error.code);
+        if (!shared || process.platform !== "win32" || Date.now() > giveUpAt) {
+          throw error;
+        }
+        await sleep(25);
+      }
+    }
+  } catch (error) {
+    await unlink(temporary).catch(() => {});
+    throw error;
+  }
+  // The rename itself is on disk once its directory is. A file system
+  // that has no such thing to do says so, and that is fine; one that
+  // fails to do it has not saved the file.
+  if (process.platform !== "win32") {
+    const directory = await open(path.dirname(file), "r");
+    try {
+      await directory.sync();
+    } catch (error) {
+      if (!["EINVAL", "ENOTSUP", "ENOSYS"].includes(error.code)) {
+        throw error;
+      }
+    } finally {
+      await directory.close();
+    }
+  }
+}
+
+// The secret keys are hashed under: 32 random bytes, made at first use.
+// It is written whole and then linked to its name, which fails if the
+// name exists: of two first starts one makes it and the other reads it.
+async function installationSecret(root) {
+  const file = path.join(root, "secret");
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const secret = await readPlainFile(file);
+      if (secret.length !== SECRET_BYTES) {
+        throw new WatchStateUnusable(
+          "the state directory's secret is not what this program wrote",
+        );
+      }
+      return secret;
+    } catch (error) {
+      if (error.code !== "ENOENT") {
+        throw error;
+      }
+    }
+    const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
+    const handle = await open(temporary, "wx", 0o600);
+    try {
+      await handle.writeFile(randomBytes(SECRET_BYTES));
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+    try {
+      await link(temporary, file);
+    } catch (error) {
+      if (error.code !== "EEXIST") {
+        throw error;
+      }
+    } finally {
+      await unlink(temporary).catch(() => {});
+    }
+  }
+  throw new WatchStateUnusable("the state directory's secret cannot be read");
+}
+
+// What gives a trigger's keys their meaning: a saved key is compared only
+// with keys made the same way from the same page.
+export function triggerDefinitionHash({ url, urlPrefix, trigger }) {
+  return createHash("sha256")
+    .update(
+      JSON.stringify([
+        url,
+        urlPrefix ?? null,
+        trigger.items,
+        trigger.fields,
+        trigger.where ?? null,
+        trigger.key,
+      ]),
+    )
+    .digest("hex");
+}
+
+// A key as it is kept: the first 16 bytes of an HMAC under the secret.
+export function keyId(secret, definition, key) {
+  return createHmac("sha256", secret)
+    .update(`${definition}\n${key}`)
+    .digest()
+    .subarray(0, 16)
+    .toString("base64url");
+}
+
+function checkValue(secret) {
+  return createHmac("sha256", secret)
+    .update(`mcp-browser-dev-tools watch state v${WATCH_STATE_VERSION}`)
+    .digest("hex")
+    .slice(0, 32);
+}
+
+// The keys of one trigger as they were saved: each once, on the page or
+// gone, and no more of them than are kept.
+function savedKeys(here, gone) {
+  if (!Array.isArray(here) || !Array.isArray(gone)) {
+    return false;
+  }
+  const all = [...here, ...gone];
+  return (
+    all.length <= WATCH_STATE_KEYS &&
+    all.every((id) => typeof id === "string" && ID_PATTERN.test(id)) &&
+    new Set(all).size === all.length
+  );
+}
+
+// The locks this process holds, by file. Where the system's locks are per
+// process, closing any other handle of a locked file lets the lock go, and
+// SQLite would still refuse a second connection from here while another
+// process took the name: so a name held here is refused here, and its
+// file is not touched.
+const heldLocks = new Set();
+
+// Takes the lock of a name: a database of Node's SQLite whose exclusive
+// lock this process holds until it ends. The system frees it when the
+// process goes, however it goes, so nothing is ever judged stale: no
+// process id is trusted and no clock compared.
+async function takeLock(file, name) {
+  if (heldLocks.has(file)) {
+    throw new WatchNameTaken(name);
+  }
+  heldLocks.add(file);
+  try {
+    return await takeFileLock(file, name);
+  } catch (error) {
+    heldLocks.delete(file);
+    throw error;
+  }
+}
+
+async function takeFileLock(file, name) {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import("node:sqlite"));
+  } catch (error) {
+    throw new WatchStateUnusable(
+      "this Node was built without SQLite, which the lock of a watch name needs",
+      { cause: error },
+    );
+  }
+  // Made with the mode it is to have, before SQLite opens it. One that is
+  // there is left alone: opening and closing it here could let go of a
+  // lock on it.
+  try {
+    await (await open(file, "wx", 0o600)).close();
+  } catch (error) {
+    if (error.code !== "EEXIST") {
+      throw error;
+    }
+  }
+  let database;
+  try {
+    database = new DatabaseSync(file);
+    database.exec("PRAGMA busy_timeout = 0");
+    // No journal file beside the lock: nothing is ever written to it.
+    database.exec("PRAGMA journal_mode = MEMORY");
+    database.exec("BEGIN EXCLUSIVE");
+  } catch (error) {
+    try {
+      database?.close();
+    } catch {
+      // Not open.
+    }
+    if (error.errcode === 5 || /locked|busy/i.test(error.message ?? "")) {
+      throw new WatchNameTaken(name);
+    }
+    throw new WatchStateUnusable(
+      "the lock of the watch name could not be taken; the state directory may be on a file system that does not lock files",
+      { cause: error },
+    );
+  }
+  return () => {
+    try {
+      database.exec("ROLLBACK");
+    } catch {
+      // Released with the close below all the same.
+    }
+    try {
+      database.close();
+    } catch {
+      // Closed already.
+    }
+    heldLocks.delete(file);
+  };
+}
+
+// Opens the state of one watch name and takes its lock. Throws
+// WatchNameTaken while another process holds it. Everything the store
+// writes or removes is written by the holder of the lock.
+export async function openWatchStore({ root, name }) {
+  const directory = watchNameDirectory(root, name);
+  await privateDirectory(path.dirname(root));
+  await privateDirectory(root);
+  await privateDirectory(directory);
+  const release = await takeLock(path.join(directory, "lock.db"), name);
+  const recordFile = path.join(directory, "run.json");
+  const stateFile = path.join(directory, "state.json");
+  let secret = null;
+  let closed = false;
+  const store = {
+    directory,
+    // Who holds the name, for a person and for the commands that list
+    // and stop watchers. Nothing is decided by it.
+    async writeRecord(record) {
+      await replaceFile(recordFile, `${JSON.stringify(record)}\n`);
+    },
+    async removeRecord() {
+      await unlink(recordFile).catch(() => {});
+    },
+    async secret() {
+      secret ??= await installationSecret(root);
+      return secret;
+    },
+    // The saved state, or null where there is none. A file that is not
+    // this program's, is from a newer version, or was made under another
+    // secret is refused: starting fresh without saying so would lose what
+    // came while the watcher was away.
+    async load() {
+      let text;
+      try {
+        text = await readPlainFile(stateFile, "utf8");
+      } catch (error) {
+        if (error.code === "ENOENT") {
+          return null;
+        }
+        throw error;
+      }
+      let saved;
+      try {
+        saved = JSON.parse(text);
+      } catch {
+        throw new WatchStateUnusable("the saved state is not JSON");
+      }
+      if (!saved || typeof saved !== "object" || Array.isArray(saved)) {
+        throw new WatchStateUnusable("the saved state is not an object");
+      }
+      if (saved.version !== WATCH_STATE_VERSION) {
+        throw new WatchStateUnusable(
+          "the saved state is of another version of this program",
+        );
+      }
+      if (saved.check !== checkValue(await store.secret())) {
+        throw new WatchStateUnusable(
+          "the saved state was made under another secret",
+        );
+      }
+      const { triggers } = saved;
+      const usable =
+        triggers &&
+        typeof triggers === "object" &&
+        !Array.isArray(triggers) &&
+        Object.values(triggers).every(
+          (trigger) =>
+            trigger &&
+            typeof trigger === "object" &&
+            typeof trigger.def === "string" &&
+            DEF_PATTERN.test(trigger.def) &&
+            savedKeys(trigger.here, trigger.gone),
+        );
+      if (!usable) {
+        throw new WatchStateUnusable(
+          "the saved state is not what this program wrote",
+        );
+      }
+      return {
+        triggers: new Map(
+          Object.entries(triggers).map(([trigger, { def, here, gone }]) => [
+            trigger,
+            { def, here, gone },
+          ]),
+        ),
+      };
+    },
+    // triggers: Map of name -> { def, here: [id], gone: [id] }, each list
+    // from the key seen longest ago to the latest.
+    async save({ triggers }) {
+      if (closed) {
+        throw new WatchStateUnusable("the state was closed");
+      }
+      await replaceFile(
+        stateFile,
+        `${JSON.stringify({
+          version: WATCH_STATE_VERSION,
+          check: checkValue(await store.secret()),
+          savedAt: new Date().toISOString(),
+          triggers: Object.fromEntries(triggers),
+        })}\n`,
+      );
+    },
+    // Lets the name go. The record is removed first, while the lock is
+    // still held.
+    async close({ keepRecord = false } = {}) {
+      if (closed) {
+        return;
+      }
+      closed = true;
+      if (!keepRecord) {
+        await store.removeRecord();
+      }
+      release();
+    },
+  };
+  return store;
+}

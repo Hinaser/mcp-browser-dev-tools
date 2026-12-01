@@ -1,0 +1,408 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import {
+  WatchNameTaken,
+  WatchStateUnusable,
+  keyId,
+  openWatchStore,
+  triggerDefinitionHash,
+  watchNameDirectory,
+  watchStateRoot,
+} from "./watch-state.mjs";
+
+const MODULE = new URL("./watch-state.mjs", import.meta.url).href;
+const windows = process.platform === "win32";
+
+// A state directory for one test. Stores that are still open at its end
+// are closed before the directory is removed: Windows does not remove a
+// folder while a lock in it is held.
+const stillOpen = new WeakMap();
+async function stateRoot(t) {
+  const base = await mkdtemp(path.join(tmpdir(), "watch-state-"));
+  const stores = [];
+  stillOpen.set(t, stores);
+  t.after(async () => {
+    for (const store of stores) {
+      await store.close();
+    }
+    await rm(base, {
+      recursive: true,
+      force: true,
+      maxRetries: 10,
+      retryDelay: 50,
+    });
+  });
+  return path.join(base, "state", "watch");
+}
+// Opens a store that the test's end closes.
+async function opened(t, options) {
+  const store = await openWatchStore(options);
+  stillOpen.get(t).push(store);
+  return store;
+}
+
+test("the state directory is the one the setting names, else the system's place for it", () => {
+  const home = path.resolve("/home/me");
+  assert.equal(
+    watchStateRoot({ env: {}, platform: "darwin", home }),
+    path.join(
+      home,
+      "Library",
+      "Application Support",
+      "mcp-browser-dev-tools",
+      "watch",
+    ),
+  );
+  assert.equal(
+    watchStateRoot({ env: {}, platform: "linux", home }),
+    path.join(home, ".local", "state", "mcp-browser-dev-tools", "watch"),
+  );
+  assert.equal(
+    watchStateRoot({
+      env: { XDG_STATE_HOME: path.resolve("/state") },
+      platform: "linux",
+      home,
+    }),
+    path.join(path.resolve("/state"), "mcp-browser-dev-tools", "watch"),
+  );
+  assert.equal(
+    watchStateRoot({
+      env: { LOCALAPPDATA: path.resolve("/local") },
+      platform: "win32",
+      home,
+    }),
+    path.join(path.resolve("/local"), "mcp-browser-dev-tools", "watch"),
+  );
+  assert.equal(
+    watchStateRoot({ env: {}, platform: "win32", home }),
+    path.join(home, "AppData", "Local", "mcp-browser-dev-tools", "watch"),
+  );
+  for (const platform of ["darwin", "linux", "win32"]) {
+    assert.equal(
+      watchStateRoot({
+        env: { MCP_BROWSER_STATE_DIR: " ~/watchers " },
+        platform,
+        home,
+      }),
+      path.join(home, "watchers", "watch"),
+    );
+  }
+  // A name's directory can never be the secret, or a device on Windows.
+  assert.equal(path.basename(watchNameDirectory("root", "secret")), "w-secret");
+  assert.equal(path.basename(watchNameDirectory("root", "con")), "w-con");
+});
+
+test("a name is one watcher at a time, and free again when its holder lets go", async (t) => {
+  const root = await stateRoot(t);
+  const first = await openWatchStore({ root, name: "inbox" });
+  await assert.rejects(
+    openWatchStore({ root, name: "inbox" }),
+    (error) =>
+      error instanceof WatchNameTaken &&
+      error.message === "a watcher named inbox is running",
+  );
+  // Another name is another lock.
+  const other = await openWatchStore({ root, name: "secret" });
+  await other.close();
+
+  await first.writeRecord({ instance: "abc", pid: 1, startedAt: "now" });
+  assert.deepEqual(
+    JSON.parse(await readFile(path.join(first.directory, "run.json"), "utf8")),
+    { instance: "abc", pid: 1, startedAt: "now" },
+  );
+  await first.close();
+  // The record went with it, and nothing temporary is left.
+  assert.deepEqual((await readdir(first.directory)).sort(), ["lock.db"]);
+  const again = await openWatchStore({ root, name: "inbox" });
+  await again.close();
+  await again.close();
+
+  if (!windows) {
+    for (const directory of [root, first.directory]) {
+      assert.equal((await stat(directory)).mode & 0o777, 0o700);
+    }
+    assert.equal(
+      (await stat(path.join(first.directory, "lock.db"))).mode & 0o777,
+      0o600,
+    );
+  }
+});
+
+test("the lock is the system's: a holder that is killed frees the name", async (t) => {
+  const root = await stateRoot(t);
+  const holder = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { openWatchStore } from ${JSON.stringify(MODULE)};
+       const store = await openWatchStore({ root: process.argv[1], name: "inbox" });
+       await store.writeRecord({ instance: "killed", pid: process.pid });
+       console.log("held");
+       setInterval(() => {}, 1000);`,
+      root,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  t.after(() => holder.kill("SIGKILL"));
+  await new Promise((resolve, reject) => {
+    holder.stdout.once("data", resolve);
+    holder.once("exit", () => reject(new Error("the holder exited")));
+  });
+  await assert.rejects(openWatchStore({ root, name: "inbox" }), WatchNameTaken);
+
+  const exited = new Promise((resolve) => holder.once("exit", resolve));
+  holder.kill("SIGKILL");
+  await exited;
+  // Nothing was cleaned up, and nothing has to be: the record is left,
+  // and the name can be taken.
+  const store = await openWatchStore({ root, name: "inbox" });
+  assert.equal(
+    JSON.parse(await readFile(path.join(store.directory, "run.json"), "utf8"))
+      .instance,
+    "killed",
+  );
+  await store.close();
+});
+
+test("seen keys are saved as keyed hashes and read back", async (t) => {
+  const root = await stateRoot(t);
+  const store = await opened(t, { root, name: "inbox" });
+  assert.equal(await store.load(), null);
+
+  const secret = await store.secret();
+  assert.equal(secret.length, 32);
+  const definition = triggerDefinitionHash({
+    url: "https://mail.example/inbox",
+    trigger: { items: ".row", fields: { text: {} }, key: ["text"] },
+  });
+  const id = keyId(secret, definition, '["invoice 42"]');
+  assert.match(id, /^[A-Za-z0-9_-]{22}$/);
+  // The same key of another definition, or under another secret, is
+  // another id.
+  assert.notEqual(
+    id,
+    keyId(
+      secret,
+      triggerDefinitionHash({
+        url: "https://mail.example/inbox",
+        trigger: { items: ".line", fields: { text: {} }, key: ["text"] },
+      }),
+      '["invoice 42"]',
+    ),
+  );
+  assert.notEqual(id, keyId(Buffer.alloc(32, 1), definition, '["invoice 42"]'));
+
+  const gone = keyId(secret, definition, '["invoice 41"]');
+  await store.save({
+    triggers: new Map([
+      ["rows", { def: definition, here: [id], gone: [gone] }],
+    ]),
+  });
+  assert.deepEqual(await store.load(), {
+    triggers: new Map([
+      ["rows", { def: definition, here: [id], gone: [gone] }],
+    ]),
+  });
+  // Nothing of the page is in the file: not the key, not the URL.
+  const text = await readFile(path.join(store.directory, "state.json"), "utf8");
+  assert.doesNotMatch(text, /invoice|mail\.example|\.row/);
+  if (!windows) {
+    assert.equal(
+      (await stat(path.join(store.directory, "state.json"))).mode & 0o777,
+      0o600,
+    );
+    assert.equal((await stat(path.join(root, "secret"))).mode & 0o777, 0o600);
+  }
+
+  // The secret is the installation's: another name reads the same one.
+  const other = await openWatchStore({ root, name: "other" });
+  assert.deepEqual(await other.secret(), secret);
+  await other.close();
+  assert.deepEqual((await readdir(root)).sort(), [
+    "secret",
+    "w-inbox",
+    "w-other",
+  ]);
+});
+
+test("of two first starts one makes the secret and the other reads it", async (t) => {
+  const root = await stateRoot(t);
+  const stores = await Promise.all(
+    ["a", "b", "c", "d"].map((name) => opened(t, { root, name })),
+  );
+  const secrets = await Promise.all(stores.map((store) => store.secret()));
+  for (const secret of secrets) {
+    assert.deepEqual(secret, secrets[0]);
+  }
+  assert.deepEqual(
+    (await readdir(root)).filter((entry) => !entry.startsWith("w-")),
+    ["secret"],
+  );
+});
+
+test("a saved state that is not this program's is refused, not started over", async (t) => {
+  const root = await stateRoot(t);
+  const store = await opened(t, { root, name: "inbox" });
+  const file = path.join(store.directory, "state.json");
+  const definition = "a".repeat(64);
+  await store.save({
+    triggers: new Map([["rows", { def: definition, here: [], gone: [] }]]),
+  });
+  const good = JSON.parse(await readFile(file, "utf8"));
+
+  for (const [text, message] of [
+    ["{ not json", /not JSON/],
+    ["[]", /not an object/],
+    [JSON.stringify({ ...good, version: 2 }), /another version/],
+    [JSON.stringify({ ...good, check: "0".repeat(32) }), /another secret/],
+    [JSON.stringify({ ...good, triggers: [] }), /not what this program wrote/],
+    [
+      JSON.stringify({
+        ...good,
+        triggers: { rows: { def: definition, here: ["short"], gone: [] } },
+      }),
+      /not what this program wrote/,
+    ],
+    [
+      JSON.stringify({
+        ...good,
+        triggers: { rows: { def: "x", here: [], gone: [] } },
+      }),
+      /not what this program wrote/,
+    ],
+    // A key is on the page or gone, not both, and is there once.
+    [
+      JSON.stringify({
+        ...good,
+        triggers: {
+          rows: {
+            def: definition,
+            here: ["A".repeat(22)],
+            gone: ["A".repeat(22)],
+          },
+        },
+      }),
+      /not what this program wrote/,
+    ],
+    [
+      JSON.stringify({
+        ...good,
+        triggers: {
+          rows: {
+            def: definition,
+            here: ["B".repeat(22), "B".repeat(22)],
+            gone: [],
+          },
+        },
+      }),
+      /not what this program wrote/,
+    ],
+  ]) {
+    await writeFile(file, text);
+    await assert.rejects(
+      store.load(),
+      (error) =>
+        error instanceof WatchStateUnusable && message.test(error.message),
+      text,
+    );
+  }
+
+  // A secret that was replaced makes every saved key meaningless.
+  await writeFile(file, JSON.stringify(good));
+  assert.notEqual(await store.load(), null);
+  await writeFile(path.join(root, "secret"), Buffer.alloc(32, 7));
+  const later = await openWatchStore({ root, name: "later" });
+  await later.close();
+  const reopened = store;
+  await reopened.close();
+  const fresh = await opened(t, { root, name: "inbox" });
+  await assert.rejects(fresh.load(), /another secret/);
+
+  await writeFile(path.join(root, "secret"), "too short");
+  const broken = await opened(t, { root, name: "broken" });
+  await assert.rejects(
+    broken.secret(),
+    /secret is not what this program wrote/,
+  );
+});
+
+test(
+  "a state directory others can write is refused",
+  { skip: windows && "Windows has no such modes" },
+  async (t) => {
+    const root = await stateRoot(t);
+    const store = await openWatchStore({ root, name: "inbox" });
+    await store.close();
+    await chmod(root, 0o770);
+    await assert.rejects(
+      openWatchStore({ root, name: "inbox" }),
+      (error) =>
+        error instanceof WatchStateUnusable && /chmod 700/.test(error.message),
+    );
+    await chmod(root, 0o700);
+    await chmod(store.directory, 0o707);
+    await assert.rejects(openWatchStore({ root, name: "inbox" }), /chmod 700/);
+  },
+);
+
+test("a name held in this process is refused here without letting go of its lock", async (t) => {
+  const root = await stateRoot(t);
+  await opened(t, { root, name: "inbox" });
+  // Where locks are per process, opening and closing the lock file once
+  // more would free it for everyone else.
+  await assert.rejects(openWatchStore({ root, name: "inbox" }), WatchNameTaken);
+  const other = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { openWatchStore } from ${JSON.stringify(MODULE)};
+       try {
+         await openWatchStore({ root: process.argv[1], name: "inbox" });
+         console.log("taken");
+       } catch (error) {
+         console.log(error.code);
+       }`,
+      root,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let said = "";
+  other.stdout.on("data", (chunk) => {
+    said += chunk;
+  });
+  await new Promise((resolve) => other.once("close", resolve));
+  assert.equal(said.trim(), "WATCH_NAME_TAKEN");
+});
+
+test(
+  "a state file that is not a plain file is refused, not waited on",
+  { skip: windows && "needs mkfifo" },
+  async (t) => {
+    const root = await stateRoot(t);
+    const store = await opened(t, { root, name: "inbox" });
+    execFileSync("mkfifo", [path.join(store.directory, "state.json")]);
+    await assert.rejects(
+      store.load(),
+      (error) =>
+        error instanceof WatchStateUnusable &&
+        /state\.json in the state directory is not a plain file/.test(
+          error.message,
+        ),
+    );
+  },
+);

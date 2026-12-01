@@ -11,6 +11,10 @@ export const MAX_HANDLER_DEPTH = 3;
 // that many reactions: the key is unstable, or the page changed shape.
 export const HANDLER_BURST = 5;
 
+// A watch that resumes from saved keys takes this many new items in its
+// first reading as what came while it was away; more is a late burst.
+export const HANDLER_LATE = 20;
+
 // A handler whose steps bring its own trigger back would loop.
 export const HANDLER_MAX_RUNS = 10;
 
@@ -434,6 +438,17 @@ function isOutsidePin(message) {
 // Where such a watch's steps act, an item is done with once one of its
 // actions has been started: whatever fails after that, the action or a
 // reading, the item does not fire again, so no action is sent twice.
+//
+// A watch that keeps what it has seen between runs gives memory: for each
+// handler what it knows already, and how its keys are told apart (a keyed
+// hash, so that what is saved holds no page text). A handler that resumed
+// fires nothing while holding is set, which is while its watch is being
+// armed; its first reading after that is its late reading, of what came
+// while nobody was looking. checkpoint is waited for where what is kept
+// must be on disk before the watch goes on: before a reaction's first
+// action, so that its key is written down before anything is sent, and
+// before anything fires for a key that is back, so that its having been
+// gone is. onChange is told after each reading.
 export class HandlerSet {
   constructor({
     handlers,
@@ -445,8 +460,18 @@ export class HandlerSet {
     actionTimeoutMs = null,
     onFire = null,
     onFault = null,
+    memory = null,
+    checkpoint = null,
+    onChange = null,
   }) {
     this.onFire = onFire;
+    this.checkpoint = checkpoint;
+    this.onChange = onChange;
+    this.holding = false;
+    // The item being reacted to right now, until its report is told or
+    // its reaction is about to act: whoever keeps the keys does not keep
+    // this one yet.
+    this.firing = null;
     // With onFire: how long one action of a reaction may take in all.
     this.actionTimeoutMs = actionTimeoutMs;
     // Told of each fault as it is noted, so that it keeps its place among
@@ -457,17 +482,30 @@ export class HandlerSet {
     this.sessionId = sessionId;
     this.browserAdapter = browserAdapter;
     this.getTools = getTools;
-    this.entries = handlers.map((handler) => ({
-      handler,
-      // key -> whether the last reading still had it
-      seen: new Map(),
-      // With onFire: the keys seen in the current document.
-      here: new Set(),
-      baselined: false,
-      runs: [],
-      off: false,
-      truncated: false,
-    }));
+    this.entries = handlers.map((handler, index) => {
+      const kept = memory?.[index] ?? null;
+      const resumed = kept?.resumed === true;
+      return {
+        handler,
+        // key -> whether the last reading still had it. With memory the
+        // keys are ids, from the one seen longest ago to the latest.
+        seen: kept?.seen ?? new Map(),
+        // With onFire: the keys seen in the current document.
+        here: new Set(),
+        idOf: kept?.idOf ?? null,
+        cap: kept?.cap ?? null,
+        // With memory: the keys a reaction was about to act on. They are
+        // kept as seen whatever else is known of them.
+        acted: new Set(),
+        // What it knew already stands in for a baseline.
+        resumed,
+        late: resumed,
+        baselined: resumed,
+        runs: kept?.runs ?? [],
+        off: kept?.off === true,
+        truncated: false,
+      };
+    });
     this.documentId = null;
     // Set while a watch step waits: readings elsewhere are refused.
     this.origin = null;
@@ -645,11 +683,56 @@ export class HandlerSet {
       let acted = false;
       for (const [index, entry] of active.entries()) {
         acted = (await this.react(entry, reading.triggers[index])) || acted;
+        this.trim(entry);
       }
       return acted;
     } finally {
       this.checking = false;
+      this.onChange?.();
     }
+  }
+
+  // A handler with memory keeps so many keys: beyond that the ones seen
+  // longest ago go, never one the latest reading returned.
+  trim(entry) {
+    const { seen, here, cap, current } = entry;
+    if (!cap || !current || seen.size <= cap) {
+      return;
+    }
+    for (const id of seen.keys()) {
+      if (seen.size <= cap) {
+        break;
+      }
+      if (!current.has(id)) {
+        seen.delete(id);
+        here.delete(id);
+      }
+    }
+  }
+
+  // What a handler with memory is to keep: the keys it has seen, from the
+  // one seen longest ago, without those in untaken (their report has not
+  // been taken), unless a reaction acted on them, and without the one
+  // being reacted to right now.
+  kept(entry, untaken = null) {
+    for (const id of entry.acted) {
+      if (!entry.seen.has(id)) {
+        entry.acted.delete(id);
+      }
+    }
+    const here = [];
+    const gone = [];
+    for (const [id, present] of entry.seen) {
+      if (this.firing?.entry === entry && this.firing.id === id) {
+        continue;
+      }
+      // As it was last seen, on the page or gone: having been acted on
+      // only keeps it from being left out.
+      if (entry.acted.has(id) || !untaken?.has(id)) {
+        (present ? here : gone).push(id);
+      }
+    }
+    return { here, gone };
   }
 
   async react(entry, read) {
@@ -673,21 +756,39 @@ export class HandlerSet {
       });
     }
 
-    const current = new Set(read.items.map((item) => item.key));
-    const fresh = read.items.filter((item) => {
-      const present = seen.get(item.key);
+    // An item is known by its key, or with memory by the id made of it.
+    const items = read.items.map((item) => ({
+      ...item,
+      id: entry.idOf ? entry.idOf(item.key) : item.key,
+    }));
+    const current = new Set(items.map((item) => item.id));
+    entry.current = current;
+    const fresh = items.filter((item) => {
+      const present = seen.get(item.id);
       return (
         present === undefined ||
         (present === false && handler.refire === "onReturn")
       );
     });
+    // Back after having been gone, among the fresh ones.
+    const returned = fresh.filter((item) => seen.has(item.id));
     // A reading that left elements out does not show that a key is gone.
     const complete = !read.truncated && !(read.invalid > 0);
+    // With memory, a key that is back stays as gone until it is its turn
+    // below: what is kept meanwhile must not say it was there all along.
+    const back = new Set(entry.idOf ? returned.map((item) => item.id) : []);
     for (const key of seen.keys()) {
       if (current.has(key)) {
-        seen.set(key, true);
+        if (!back.has(key)) {
+          seen.set(key, true);
+        }
       } else if (complete && (!this.onFire || entry.here.has(key))) {
         seen.set(key, false);
+        if (handler.refire === "onReturn") {
+          // Seen to be gone: if it comes back, that is a new appearance,
+          // and what was done to the last one says nothing about it.
+          entry.acted.delete(key);
+        }
       }
     }
     if (this.onFire) {
@@ -695,17 +796,52 @@ export class HandlerSet {
         entry.here.add(key);
       }
     }
+    if (entry.cap) {
+      // The latest seen last, so that the oldest can be let go first.
+      for (const id of current) {
+        const present = seen.get(id);
+        if (present !== undefined) {
+          seen.delete(id);
+          seen.set(id, present);
+        }
+      }
+    }
+    if (entry.resumed && this.holding) {
+      // Its watch is still being armed: what is new stays new for the
+      // reading after, and nothing fires or acts now.
+      return false;
+    }
+    // The first reading of a handler that resumed: what came while
+    // nobody was looking. Many new items do not mean a wrong key there, so
+    // more than it takes is told and taken as seen, and the handler stays
+    // on. One with steps takes no more than any reading, since each run
+    // counts towards its runs.
+    const late = entry.late;
+    const limit = late && !handler.steps ? HANDLER_LATE : HANDLER_BURST;
     const baseline = !entry.baselined && handler.existing === "baseline";
     entry.baselined = true;
-    if (baseline || fresh.length > HANDLER_BURST) {
+    if (baseline || fresh.length > limit) {
       for (const item of fresh) {
-        seen.set(item.key, true);
+        seen.set(item.id, true);
       }
-      if (!baseline) {
+      if (late) {
+        entry.late = false;
+        this.fault(entry, "late-burst", { dropped: fresh.length });
+      } else if (!baseline) {
         entry.off = true;
         this.fault(entry, "burst", { dropped: fresh.length });
       }
       return false;
+    }
+
+    if (this.checkpoint && returned.length > 0) {
+      // That these keys were gone is written down before anything fires
+      // for their being back: a watcher that dies before the report is
+      // taken must find them as gone, not as there all along.
+      await this.checkpoint();
+      if (this.stopped) {
+        return false;
+      }
     }
 
     let acted = false;
@@ -715,19 +851,32 @@ export class HandlerSet {
       if (this.stopped) {
         break;
       }
-      seen.set(item.key, true);
+      seen.set(item.id, true);
       if (this.onFire) {
+        // A new appearance: kept as seen for its own sake only once it
+        // was reported and taken, or is about to be acted on.
+        entry.acted.delete(item.id);
+        this.firing = { entry, id: item.id };
+        // From the moment its reaction is about to act, the key is kept
+        // as seen: even while an older report of it waits to be taken.
+        this.noteActing = () => {
+          entry.acted.add(item.id);
+          this.firing = null;
+        };
         try {
-          await this.fire(entry, item);
+          await this.fire(entry, item, late);
         } catch (error) {
           // The reading failed here. What it had not got to is new again
           // at the next one: this item, unless it was acted on, and those
-          // after it.
+          // after it. (A late reading that failed is still to come.)
           const acted = error instanceof FailedAfterActing;
-          for (const { key } of fresh.slice(acted ? index + 1 : index)) {
-            seen.delete(key);
+          for (const { id } of fresh.slice(acted ? index + 1 : index)) {
+            seen.delete(id);
           }
           throw acted ? error.cause : error;
+        } finally {
+          this.firing = null;
+          this.noteActing = null;
         }
         if (entry.off) {
           break;
@@ -736,7 +885,7 @@ export class HandlerSet {
       }
       // An earlier reaction in this check may have changed the page.
       if (!(await this.isFresh(handler, item))) {
-        seen.delete(item.key);
+        seen.delete(item.id);
         this.stale += 1;
         continue;
       }
@@ -753,12 +902,13 @@ export class HandlerSet {
         this.noteHandled(handler);
       } else if (outcome === "stale") {
         // Nothing was sent to it, so it may fire again.
-        seen.delete(item.key);
+        seen.delete(item.id);
         this.stale += 1;
       } else {
         this.ignored += 1;
       }
     }
+    entry.late = false;
     return acted;
   }
 
@@ -780,29 +930,35 @@ export class HandlerSet {
   // onFire instead, and what fails is noted, so the reading goes on with
   // the next item either way. A reading of the item that is not answered
   // in time fails the whole reading, and the item stays new.
-  async fire(entry, item) {
+  async fire(entry, item, late = false) {
     const { handler, seen } = entry;
+    // What fired, and for whoever keeps the keys, which one.
+    const tell = (name, detail) =>
+      this.onFire(name, late ? { ...detail, late: true } : detail, {
+        entry,
+        id: item.id,
+      });
     try {
       if (!(await this.isFresh(handler, item))) {
-        seen.delete(item.key);
+        seen.delete(item.id);
         this.stale += 1;
         return;
       }
       if (!handler.steps) {
-        this.onFire(handler.name, { fields: item.fields });
+        tell(handler.name, { fields: item.fields });
         return;
       }
       if (!this.allowRun(entry)) {
         // Not reacted to: new again if the handler is ever turned back on.
-        seen.delete(item.key);
+        seen.delete(item.id);
         return;
       }
       const outcome = await this.runSteps(handler, item);
       if (outcome === "handled") {
         this.noteHandled(handler);
-        this.onFire(handler.name, { fields: item.fields, handled: true });
+        tell(handler.name, { fields: item.fields, handled: true });
       } else if (outcome === "stale") {
-        seen.delete(item.key);
+        seen.delete(item.id);
         this.stale += 1;
       } else {
         this.ignored += 1;
@@ -812,7 +968,7 @@ export class HandlerSet {
         if (error.detail.handled) {
           this.noteHandled(handler);
         }
-        this.onFire(error.handler, error.detail);
+        tell(error.handler, error.detail);
         return;
       }
       // Only what the page says is wrong with the step is the step's
@@ -838,7 +994,7 @@ export class HandlerSet {
         // a later action was not answered (an action that fails is the
         // case above): told as handled, and done with.
         this.noteHandled(handler);
-        this.onFire(handler.name, { fields: item.fields, handled: true });
+        tell(handler.name, { fields: item.fields, handled: true });
         throw new FailedAfterActing(error.cause.message, {
           cause: error.cause,
         });
@@ -929,6 +1085,9 @@ export class HandlerSet {
   // when the item went away or changed before anything was sent.
   async runSteps(handler, item) {
     let dispatched = false;
+    // Whether whoever keeps the keys was told that this one is about to
+    // be acted on.
+    let noted = false;
     // What the check before an action's next try failed with: nothing has
     // been sent when that check is made.
     let checkFailure = null;
@@ -1002,6 +1161,16 @@ export class HandlerSet {
           }
           return { ...read, ...step.value };
         } else {
+          if (!dispatched && !noted && this.checkpoint) {
+            // Written down before anything is sent, so that a watcher that
+            // dies in the middle of this reaction does not act on the item
+            // again when it is started anew. That took a moment: the item
+            // is looked at once more.
+            noted = true;
+            this.noteActing?.();
+            await this.checkpoint();
+            fresh = false;
+          }
           if (!fresh) {
             await ensureItem();
           }
@@ -1028,16 +1197,33 @@ export class HandlerSet {
                 ),
             );
           } catch (error) {
-            // Not failures of the action: the item gone before anything
-            // was sent, the check before a next try (nothing sent yet), a
-            // stop, an action given up on.
-            if (
-              !this.onFire ||
+            // Nothing was sent: the item gone before anything was, or the
+            // check before a next try.
+            const nothingSent =
               error === checkFailure ||
               error instanceof StaleItem ||
-              error instanceof ActionUnanswered ||
               isStaleRef(error.message) ||
-              sentNothing(error) ||
+              sentNothing(error);
+            if (
+              this.onFire &&
+              this.stopped &&
+              !nothingSent &&
+              !(error instanceof ActionUnanswered)
+            ) {
+              // Cut short by the watch's end while it was under way: its
+              // input may have been sent, so the item is done with, as
+              // after an action that was not answered. Whoever keeps the
+              // keys keeps this one, and it is not acted on again.
+              throw new ActionUnanswered(
+                "an action of a reaction was cut short by the end of its watch",
+              );
+            }
+            // Not failures of the action either: a stop, an action given
+            // up on.
+            if (
+              !this.onFire ||
+              nothingSent ||
+              error instanceof ActionUnanswered ||
               this.stopped
             ) {
               throw error;
