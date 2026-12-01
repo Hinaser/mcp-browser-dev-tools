@@ -71,6 +71,10 @@ test("createLogger writes to a log file when filePath is provided", () => {
     const fileContent = readFileSync(logFile, "utf8");
     assert.match(fileContent, /\[test-logger\] info: file entry/);
     assert.match(output.read(), /\[test-logger\] info: file entry/);
+    // The file it made is the owner's alone to read.
+    if (process.platform !== "win32") {
+      assert.equal(statSync(logFile).mode & 0o777, 0o600);
+    }
   } finally {
     try {
       unlinkSync(logFile);

@@ -15,6 +15,7 @@ import path from "node:path";
 
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { namesDataStream, screenshotTarget } from "./screenshot-output.mjs";
 import {
   callRunSteps,
   callTool,
@@ -335,4 +336,39 @@ test("take_screenshot reports the CSS area it covers and its scale", async () =>
   ).result.structuredContent;
   assert.deepEqual(element.cssRect, { x: 30, y: 100, width: 100, height: 40 });
   assert.equal(element.scale, 2);
+});
+
+test("a path that names a data stream of a file is refused on Windows", () => {
+  // The picture would go into a stream of name.cmd, which would be left
+  // behind empty: a file whose extension nobody checked.
+  for (const filePath of [
+    "C:\\shots\\name.cmd:x.png",
+    "C:\\shots\\dir:stream\\x.png",
+    "C:\\shots\\x.png:$DATA",
+    "\\\\host\\share\\name.cmd:x.png",
+  ]) {
+    assert.equal(namesDataStream(filePath, "win32"), true, filePath);
+  }
+  assert.equal(namesDataStream("C:\\shots\\x.png", "win32"), false);
+  assert.equal(namesDataStream("\\\\host\\share\\x.png", "win32"), false);
+  // The long form of a path has the drive's colon further in.
+  assert.equal(namesDataStream("\\\\?\\C:\\shots\\x.png", "win32"), false);
+  assert.equal(
+    namesDataStream("\\\\?\\C:\\shots\\name.cmd:x.png", "win32"),
+    true,
+  );
+  // Elsewhere a colon is a character of the name.
+  assert.equal(namesDataStream("/tmp/a:b.png", "linux"), false);
+  assert.equal(namesDataStream("/tmp/a:b.png", "darwin"), false);
+
+  assert.throws(
+    () =>
+      screenshotTarget({ path: "/shots/name.cmd:x.png" }, "chromium", "win32"),
+    /must name a file, not a data stream of one/,
+  );
+  assert.equal(
+    screenshotTarget({ path: "/shots/name.cmd:x.png" }, "chromium", "linux")
+      .filePath,
+    "/shots/name.cmd:x.png",
+  );
 });
