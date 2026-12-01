@@ -388,8 +388,9 @@ test("a program that takes too long is ended, and on macOS and Linux so is what 
 import { writeFileSync } from "node:fs";
 process.on("SIGTERM", () => {});
 if (process.argv[3] !== "child") {
-  const child = spawn(process.execPath, [process.argv[1], process.argv[2], "child"], { stdio: "ignore" });
-  writeFileSync(process.argv[2], JSON.stringify([process.pid, child.pid]));
+  // Where what a program started is ended with it: not on Windows.
+  const child = process.platform === "win32" ? null : spawn(process.execPath, [process.argv[1], process.argv[2], "child"], { stdio: "ignore" });
+  writeFileSync(process.argv[2], JSON.stringify([process.pid, child?.pid ?? null]));
 }
 // Longer than the test looks, and not for ever: nothing is left behind
 // where the test fails, or where a system does not end the child.
@@ -409,8 +410,8 @@ setTimeout(() => {}, 20_000);
     await sleep(20);
   }
   assert.equal(alive(parent), false);
-  // On Windows only the program itself is ended: whether what it started
-  // goes with it is the program's own affair (Node's children do).
+  // On Windows only the program itself is ended, so the program starts
+  // no child there.
   if (!windows) {
     assert.equal(alive(child), false);
   }

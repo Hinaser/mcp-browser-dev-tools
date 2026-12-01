@@ -96,7 +96,7 @@ export async function runWatchAdmin({
       // One deadline for all of it, by a clock that does not jump. It
       // moves out once, when the watcher has said how long it may take.
       const started = performance.now();
-      let waitMs = stopWaitMs;
+      let waitMs = now ? stopNowWaitMs : stopWaitMs;
       let runsPrograms = false;
       const late = () => performance.now() >= started + waitMs;
       // The run to ask: the one that holds the name, once it has said

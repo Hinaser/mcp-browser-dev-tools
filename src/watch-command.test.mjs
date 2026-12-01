@@ -2226,6 +2226,7 @@ test("a failed program is a fault line with a number of its own, and on.fault ru
   await settled();
   run.present.push(item("e1"));
   await run.change();
+  await until(() => started.length === 1, "the first program");
   started[0].exit(3);
   await until(() => started.length === 2, "the program of on.fault");
   assert.deepEqual(started[1].args, ["fault"]);
@@ -2284,6 +2285,7 @@ test("--exit-on-fault ends the watcher at a failed program: no on.fault for that
   await settled();
   run.present.push(item("e1"));
   await run.change();
+  await until(() => started.length === 1, "the first program");
   started[0].exit(1);
   await until(() => started.length === 2, "the program of on.ended");
   assert.deepEqual(started[1].args, ["ended"]);
@@ -2359,6 +2361,7 @@ test(
     await settled();
     run.present.push(item("e1"));
     await run.change();
+    await until(() => started.length === 1, "the first program");
     started[0].exit(0);
     await writeFile(file, "#!/bin/sh\nexit 1\n");
     run.present.push(item("e2"));
@@ -2740,6 +2743,7 @@ test("--reconnect without kept keys does not run a program twice for an item tha
   await settled();
   present.push(item("e1"));
   await run.change();
+  await until(() => started.length === 1, "the first program");
   started[0].exit(0);
   // The tab goes, and the new page shows e1 only after its baseline.
   lose(adapter, "own-1");
@@ -2848,6 +2852,7 @@ test("a line the lane refused does not keep a later appearance of its key off th
   // appearance, and its key is not kept.
   present.push(item("e2"));
   await run.change();
+  await until(() => started.length === 1, "the first program");
   started[0].exit(0);
   await until(() => started.length === 2, "the program of e1");
   started[1].exit(0);
@@ -3034,6 +3039,7 @@ test("--reconnect without kept keys carries a key that left, where its trigger n
     await settled(run);
     present.push(item("e1"));
     await run.change();
+    await until(() => started.length === 1, "the first program");
     started[0].exit(0);
     present.length = 0;
     await run.change();
