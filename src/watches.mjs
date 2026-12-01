@@ -930,6 +930,9 @@ export class WatchRegistry {
             off: entry.off,
           }));
         };
+        // For a caller that took an event's line and can no longer say so
+        // with a cursor, the watch having been forgotten by then.
+        memory.taken = (seq) => this.acknowledge(watch, seq);
         // A trigger that resumes fires nothing until the watch is armed.
         watch.set.holding = true;
       }

@@ -1144,3 +1144,30 @@ test("an if that looks once checks handlers after the page has settled", async (
     "condition",
   ]);
 });
+
+test("in a batch, items that are back together are all taken as seen at that reading", async () => {
+  const both = { items: [item("e1"), item("e2")] };
+  const page = scriptedPage([both, { items: [] }, both, both]);
+  // The click on the first item that is back fails.
+  const click = page.getTools().get("click");
+  click.handler = async (args) => {
+    page.calls.clicks.push(args.selector);
+    if (page.calls.clicks.length === 3) {
+      throw new Error("covered by another element");
+    }
+    return { clicked: true };
+  };
+  const set = handlerSet(page, {
+    name: "banner",
+    items: "role=dialog",
+    steps: [clickInside("text=Close")],
+  });
+  await set.check();
+  await set.check();
+  assert.equal(page.calls.clicks.length, 2);
+  await assert.rejects(set.check(), /covered by another element/);
+  // The second one was seen at that reading too: a batch that goes on
+  // after the failure does not react to it later.
+  await set.check();
+  assert.equal(page.calls.clicks.length, 3);
+});

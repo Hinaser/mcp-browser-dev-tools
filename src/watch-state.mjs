@@ -152,11 +152,20 @@ async function replaceFile(file, text) {
     await unlink(temporary).catch(() => {});
     throw error;
   }
-  // The rename itself is on disk once its directory is.
+  // The rename itself is on disk once its directory is. A file system
+  // that has no such thing to do says so, and that is fine; one that
+  // fails to do it has not saved the file.
   if (process.platform !== "win32") {
-    const directory = await open(path.dirname(file), "r").catch(() => null);
-    await directory?.sync().catch(() => {});
-    await directory?.close().catch(() => {});
+    const directory = await open(path.dirname(file), "r");
+    try {
+      await directory.sync();
+    } catch (error) {
+      if (!["EINVAL", "ENOTSUP", "ENOSYS"].includes(error.code)) {
+        throw error;
+      }
+    } finally {
+      await directory.close();
+    }
   }
 }
 
@@ -233,11 +242,17 @@ function checkValue(secret) {
     .slice(0, 32);
 }
 
-function ids(value) {
+// The keys of one trigger as they were saved: each once, on the page or
+// gone, and no more of them than are kept.
+function savedKeys(here, gone) {
+  if (!Array.isArray(here) || !Array.isArray(gone)) {
+    return false;
+  }
+  const all = [...here, ...gone];
   return (
-    Array.isArray(value) &&
-    value.length <= WATCH_STATE_KEYS &&
-    value.every((id) => typeof id === "string" && ID_PATTERN.test(id))
+    all.length <= WATCH_STATE_KEYS &&
+    all.every((id) => typeof id === "string" && ID_PATTERN.test(id)) &&
+    new Set(all).size === all.length
   );
 }
 
@@ -392,8 +407,7 @@ export async function openWatchStore({ root, name }) {
             typeof trigger === "object" &&
             typeof trigger.def === "string" &&
             DEF_PATTERN.test(trigger.def) &&
-            ids(trigger.here) &&
-            ids(trigger.gone),
+            savedKeys(trigger.here, trigger.gone),
         );
       if (!usable) {
         throw new WatchStateUnusable(

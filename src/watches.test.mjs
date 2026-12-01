@@ -2655,3 +2655,27 @@ test("a key whose first action was under way when the watch ended is kept as see
   // click it again.
   assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
 });
+
+test("a key that was acted on and is seen to be gone is kept as gone, so its return is new", async (t) => {
+  let present = [item("d1")];
+  const { adapter, watches, sent } = acting(() => []);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  await armActing(watches, {}, { memory });
+  adapter.readTriggers = async (sessionId, triggers) => ({
+    documentId: "doc-1",
+    origin: adapter.origin,
+    triggers: triggers.map(({ name }) => ({
+      name,
+      invalid: 0,
+      items: present,
+    })),
+  });
+  await change(adapter);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+  present = [];
+  await change(adapter);
+  const { here, gone } = memory.snapshot()[0];
+  assert.deepEqual({ here, gone }, { here: [], gone: [idOf("d1")] });
+});

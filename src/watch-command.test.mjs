@@ -1248,3 +1248,55 @@ test("the name is given up only when the command has finished", async (t) => {
   );
   assert.equal(await third.done, 124);
 });
+
+test("a line that is taken while the command ends is not reported again", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(
+    t,
+    kept,
+    {},
+    { stateDir, limits: { flushMs: 500 } },
+  );
+  await settled();
+  // The reader stalls, an item comes, the watcher is told to stop, and
+  // then the reader takes what was waiting.
+  first.out.state.stalled = true;
+  first.present.push(item("e1"));
+  await first.change();
+  first.signal();
+  await sleep(50);
+  first.out.resume();
+  assert.equal(await first.done, 0);
+  assert.deepEqual(first.out.types(), ["armed", "event", "ended"]);
+
+  const second = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1")]) },
+  );
+  await settled();
+  await sleep(40);
+  second.signal();
+  assert.equal(await second.done, 0);
+  assert.deepEqual(second.out.types(), ["armed", "ended"]);
+});
+
+test("no alive line comes before armed, however long the first save takes", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const openStore = async (options) => {
+    const store = await openWatchStore(options);
+    const save = store.save;
+    store.save = async (state) => {
+      await sleep(1300);
+      return save(state);
+    };
+    return store;
+  };
+  const run = await start(t, kept, { heartbeat: "1" }, { stateDir, openStore });
+  await settled();
+  await sleep(400);
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(run.out.types()[0], "armed");
+});

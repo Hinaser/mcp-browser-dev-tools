@@ -774,9 +774,9 @@ export class HandlerSet {
     const returned = fresh.filter((item) => seen.has(item.id));
     // A reading that left elements out does not show that a key is gone.
     const complete = !read.truncated && !(read.invalid > 0);
-    // A key that is back stays as gone until it is its turn below: what
-    // is kept meanwhile must not say it was there all along.
-    const back = new Set(returned.map((item) => item.id));
+    // With memory, a key that is back stays as gone until it is its turn
+    // below: what is kept meanwhile must not say it was there all along.
+    const back = new Set(entry.idOf ? returned.map((item) => item.id) : []);
     for (const key of seen.keys()) {
       if (current.has(key)) {
         if (!back.has(key)) {
@@ -784,6 +784,11 @@ export class HandlerSet {
         }
       } else if (complete && (!this.onFire || entry.here.has(key))) {
         seen.set(key, false);
+        if (handler.refire === "onReturn") {
+          // Seen to be gone: if it comes back, that is a new appearance,
+          // and what was done to the last one says nothing about it.
+          entry.acted.delete(key);
+        }
       }
     }
     if (this.onFire) {
@@ -848,6 +853,9 @@ export class HandlerSet {
       }
       seen.set(item.id, true);
       if (this.onFire) {
+        // A new appearance: kept as seen for its own sake only once it
+        // was reported and taken, or is about to be acted on.
+        entry.acted.delete(item.id);
         this.firing = { entry, id: item.id };
         // From the moment its reaction is about to act, the key is kept
         // as seen: even while an older report of it waits to be taken.

@@ -544,6 +544,10 @@ export async function runWatchCommand({
   };
 
   let armedOnce = false;
+  // Set once the armed line is on its way: no other line comes before it.
+  let announced = false;
+  // The event line that was being written when the command began to end.
+  let lastWrite = null;
   let signalled = false;
   const forgetSignals = onSignal((signal) => {
     if (signalled) {
@@ -571,7 +575,7 @@ export async function runWatchCommand({
       setInterval(
         () => {
           // Only of a watch that is armed: no line comes before armed.
-          if (!ending && armedOnce && writer.idleMs >= every) {
+          if (!ending && announced && writer.idleMs >= every) {
             void writer.write({ type: "alive", name, at: stamp() });
           }
         },
@@ -629,6 +633,7 @@ export async function runWatchCommand({
       // so that a watcher that dies right after finds it at the next
       // start. From here on its state is saved as it changes.
       await remembered?.save();
+      announced = true;
       await unlessStopped(
         writer.write({
           type: "armed",
@@ -666,9 +671,12 @@ export async function runWatchCommand({
           );
           break;
         }
-        const taken = await unlessStopped(writer.write(eventLine(name, event)));
+        const writing = writer.write(eventLine(name, event));
+        const taken = await unlessStopped(writing);
         // Acknowledged, by the next pull, only once its line was taken.
         if (ending || !taken) {
+          // It may still be taken while the command ends.
+          lastWrite = { writing, seq: event.seq };
           break;
         }
         cursor = got.cursor;
@@ -719,6 +727,25 @@ export async function runWatchCommand({
   await Promise.resolve()
     .then(() => adapter.closeAll())
     .catch(() => {});
+  // A line that was on its way when the command began to end may have
+  // been taken since, or be taken yet: it is waited for as the last lines
+  // are, and if it was, its item is seen. Otherwise a clean stop would
+  // report it again at the next start.
+  if (remembered && lastWrite) {
+    let timer;
+    const taken = await Promise.race([
+      lastWrite.writing,
+      new Promise((resolve) => {
+        timer = setTimeout(
+          () => resolve(false),
+          Math.max(0, flushMs - (Date.now() - ending.at)),
+        );
+      }),
+    ]).finally(() => clearTimeout(timer));
+    if (taken === true) {
+      remembered.memory.taken?.(lastWrite.seq);
+    }
+  }
   // What the watch has seen is saved before its last line says it ended.
   // A watch that was never armed has seen nothing that counts.
   if (remembered && !(await remembered.close({ save: armedOnce }))) {

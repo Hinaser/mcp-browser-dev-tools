@@ -284,6 +284,33 @@ test("a saved state that is not this program's is refused, not started over", as
       }),
       /not what this program wrote/,
     ],
+    // A key is on the page or gone, not both, and is there once.
+    [
+      JSON.stringify({
+        ...good,
+        triggers: {
+          rows: {
+            def: definition,
+            here: ["A".repeat(22)],
+            gone: ["A".repeat(22)],
+          },
+        },
+      }),
+      /not what this program wrote/,
+    ],
+    [
+      JSON.stringify({
+        ...good,
+        triggers: {
+          rows: {
+            def: definition,
+            here: ["B".repeat(22), "B".repeat(22)],
+            gone: [],
+          },
+        },
+      }),
+      /not what this program wrote/,
+    ],
   ]) {
     await writeFile(file, text);
     await assert.rejects(
