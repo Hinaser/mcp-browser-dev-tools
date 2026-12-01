@@ -1018,6 +1018,36 @@ test("CdpSession lets go of no button for a drag that was refused before it pres
   );
 });
 
+test("CdpSession lets go of a modifier when the rest of a key press is refused", async () => {
+  const { session } = createInputSession({
+    focus: () => ({ found: true, target: {} }),
+  });
+  session.background = {
+    signal: null,
+    pin: { origin: "https://mail.example", urlPrefix: null },
+  };
+  session.bufferEvent("Page.frameNavigated", {
+    frame: { id: "top", url: "https://mail.example/inbox" },
+  });
+  const sent = [];
+  session.send = async (method, params) => {
+    if (method !== "Input.dispatchKeyEvent") {
+      return {};
+    }
+    sent.push(`${params.type} ${params.code}`);
+    // The page moves on when Control goes down.
+    if (sent.length === 1) {
+      session.bufferEvent("Page.frameNavigated", {
+        frame: { id: "top", url: "https://evil.example/" },
+      });
+    }
+    return {};
+  };
+
+  await assert.rejects(session.pressKey("Control+A"), /outside/);
+  assert.deepEqual(sent, ["rawKeyDown ControlLeft", "keyUp ControlLeft"]);
+});
+
 test("CdpSession keeps no raw headers or cookies among its events", () => {
   const { session } = createInputSession({});
   session.bufferEvent("Network.requestWillBeSentExtraInfo", {

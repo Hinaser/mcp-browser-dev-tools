@@ -1868,9 +1868,33 @@ export class CdpSession {
   }
 
   async dispatchKeyEvents(events) {
-    for (const params of events) {
-      this.assertMayAct({ finishing: params.type === "keyUp" });
-      await this.send("Input.dispatchKeyEvent", params);
+    // The keys that are down, by code.
+    const down = new Set();
+    try {
+      for (const params of events) {
+        const up = params.type === "keyUp";
+        this.assertMayAct({ finishing: up });
+        await this.send("Input.dispatchKeyEvent", params);
+        if (up) {
+          down.delete(params.code);
+        } else {
+          down.add(params.code);
+        }
+      }
+    } catch (error) {
+      // Refused or failed partway: a key that went down, a modifier say, is
+      // let go, as a button is.
+      for (const params of events) {
+        if (params.type === "keyUp" && down.has(params.code)) {
+          await Promise.resolve()
+            .then(() => {
+              this.assertMayAct({ finishing: true });
+              return this.send("Input.dispatchKeyEvent", params);
+            })
+            .catch(() => {});
+        }
+      }
+      throw error;
     }
   }
 
@@ -2051,7 +2075,10 @@ export class CdpSession {
       delivery = await sendCheckedInput({
         send: async () => {
           await this.dispatchMouse("mouseMoved", source.point);
-          // Sent or not, from here on there may be a button to let go.
+          // Asked here as the press itself asks, so that a press that is
+          // refused leaves nothing to let go; sent or not, from the next
+          // line on there may be a button down.
+          this.assertMayAct();
           pressed = true;
           await this.dispatchMouse("mousePressed", source.point, {
             ...held,

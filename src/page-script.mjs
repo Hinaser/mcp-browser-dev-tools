@@ -3036,6 +3036,12 @@ export function pageScript(payload) {
         }
 
         const focused = getDeepActiveElement() ?? document.body;
+        // Keys go to what has the focus, and in a frame that is another
+        // document.
+        const intoFrame = refusedFrameTarget(focused);
+        if (intoFrame) {
+          return intoFrame;
+        }
         if (typeof payload.inputProbe === "string" && !hostsDocument(focused)) {
           armInputProbe(payload.inputProbe, "keyboard", {
             edited: isEditable(focused) ? focused : null,
