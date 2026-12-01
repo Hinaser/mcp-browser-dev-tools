@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: overnight-builds-with-program
+expected_outcome: |
+  builds.json is a watch file the command accepts: url, a trigger on li.build that reads id and status and keeps the failed ones, "afterGap": "fire", and on.event with exec ["/Users/me/bin/page-me"]. run.md tells the user to try it with --dry-run first, then to run it with --reconnect and --allow-exec, and says that the hash for --allow-exec is theirs to give after reading the file (the command prints it), rather than handing them a ready-made permission.

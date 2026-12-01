@@ -26,6 +26,10 @@ release history retroactively.
   tab is on, one watch that acts per tab, and a `confirm` on the tab is
   dismissed while the watch lives. `1` keeps meaning a tab of the watch's
   own only. Chrome and Edge.
+- An agent skill for the watcher, in `skills/browser-watch` of the
+  repository (not in the npm package): which of handlers, the `watch`
+  step, the `watch` tool and the `watch` command fits a task, and how to
+  write each. Copy the folder into your agent's skills folder.
 - `watch stop <name> --now` ends the program a watcher is running instead
   of waiting for it. `watch stop` waits as long as the watcher's programs
   may take.

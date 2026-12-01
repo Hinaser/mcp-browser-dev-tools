@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: mail-while-working
+expected_outcome: |
+  calls.json starts a watch with the watch tool on a tab of its own (tab "own" with the url), waits for the list with ready, and has a trigger on table.inbox tr that reads from and subject and keeps only mails from billing@acme.example. The second call pulls with since and a timeout. notes.md says to pass each returned cursor as the next since, and to unwatch when done.

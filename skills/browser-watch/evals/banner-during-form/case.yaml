@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: banner-during-form
+expected_outcome: |
+  call.json holds a single run_steps call whose arguments the server accepts: the four steps of the form, and handlers that close the cookie dialog and the newsletter popup, each only when the dialog's text says it is that one. No loop of separate calls, snapshots or waits.
