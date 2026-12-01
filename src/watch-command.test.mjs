@@ -2014,13 +2014,18 @@ test("watch stop does not take a name that is held with no record for a watcher 
   // A run that holds the name, is asked to stop, and writes its record
   // off without letting go: it is still there.
   const store = await openWatchStore({ root, name: "inbox" });
-  t.after(() => store.close());
-  await store.writeRecord({ instance: "a".repeat(16), pid: process.pid });
-  const stopping = await admin(t, stateDir, ["stop", "inbox"]);
-  await sleep(250);
-  await store.removeRecord();
-  assert.equal(await stopping.done, 1);
-  assert.match(stopping.notices.join(""), /still running after/);
-  // Its request stays for it to see.
-  assert.equal(await store.stopRequested("a".repeat(16)), true);
+  try {
+    await store.writeRecord({ instance: "a".repeat(16), pid: process.pid });
+    const stopping = await admin(t, stateDir, ["stop", "inbox"]);
+    await sleep(250);
+    await store.removeRecord();
+    assert.equal(await stopping.done, 1);
+    assert.match(stopping.notices.join(""), /still running after/);
+    // Its request stays for it to see.
+    assert.equal(await store.stopRequested("a".repeat(16)), true);
+  } finally {
+    // Before the test's directory is removed: Windows does not remove a
+    // folder while a lock in it is held.
+    await store.close();
+  }
 });
