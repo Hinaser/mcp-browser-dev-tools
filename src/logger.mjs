@@ -46,7 +46,9 @@ export function createLogger({
       if (size > 0 && size + Buffer.byteLength(line) > maxFileBytes) {
         renameSync(filePath, `${filePath}.1`);
       }
-      appendFileSync(filePath, line);
+      // A file it creates is the owner's alone to read, as what the
+      // server saves elsewhere is.
+      appendFileSync(filePath, line, { mode: 0o600 });
     } catch {
       // ignore file write errors to avoid crashing the server
     }
