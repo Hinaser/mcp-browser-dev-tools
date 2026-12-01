@@ -1597,11 +1597,23 @@ test("--reconnect without saved keys does not act again on what it acted on in t
   // A banner it has not acted on is still dismissed.
   tabs["session-of-own-2"] = [item("b1"), item("b2")];
   await run.change();
+  assert.equal(clicks, 2);
+  assert.equal(run.out.state.lines.at(-1).handled, true);
+  assert.deepEqual(run.out.state.lines.at(-1).fields, { text: "text of b2" });
+
+  // That tab is lost too. The third one still knows both, although the
+  // second never acted on the first.
+  tabs["session-of-own-3"] = [];
+  lose(adapter, "own-2");
+  await until(
+    () => run.out.types().filter((type) => type === "recovered").length === 2,
+    "recovered again",
+  );
+  tabs["session-of-own-3"] = [item("b1"), item("b2")];
+  await run.change();
   run.signal();
   assert.equal(await run.done, 0);
   assert.equal(clicks, 2);
-  assert.equal(run.out.state.lines.at(-2).handled, true);
-  assert.deepEqual(run.out.state.lines.at(-2).fields, { text: "text of b2" });
 });
 
 test("--reconnect counts a lost tab from when it was lost, and says recovered only while it goes on", async (t) => {
@@ -1697,4 +1709,29 @@ test("--reconnect says a sign-in page also after another failure was said", asyn
     run.notices.join(""),
     /ERR_CONNECTION|example\.com\/inbox/,
   );
+});
+
+test("a recovered line that waited behind another is not written after the command was told to stop", async (t) => {
+  const adapter = tab(() => []);
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true, heartbeat: "1" },
+    { adapter, limits: { ...SOON, reconnectMs: 1300 } },
+  );
+  await settled();
+  // The reader stalls; the tab is lost; while the browser is waited for,
+  // an alive line is written and blocks; the new tab is armed and its
+  // recovered line waits behind that; then the command is stopped.
+  lose(adapter, "own-1");
+  await until(() => run.out.types().includes("fault"), "the fault");
+  run.out.state.stalled = true;
+  await until(() => adapter.opened.length === 2, "the new tab");
+  await sleep(80);
+  run.signal();
+  await sleep(30);
+  run.out.resume();
+  assert.equal(await run.done, 0);
+  assert.ok(!run.out.types().includes("recovered"));
+  assert.equal(run.out.types().at(-1), "ended");
 });

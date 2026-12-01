@@ -496,9 +496,10 @@ export class HandlerSet {
         here: new Set(),
         idOf: kept?.idOf ?? null,
         cap: kept?.cap ?? null,
-        // With memory: the keys a reaction was about to act on. They are
-        // kept as seen whatever else is known of them.
-        acted: new Set(),
+        // With memory: the keys a reaction was about to act on, those
+        // memory brings along included. They are kept as seen whatever
+        // else is known of them.
+        acted: new Set(kept?.acted ?? []),
         // What it knew already stands in for a baseline.
         resumed,
         late: resumed,

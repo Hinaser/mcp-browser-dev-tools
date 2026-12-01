@@ -258,13 +258,15 @@ function lineWriter(output, onGone) {
     get idleMs() {
       return writing > 0 ? 0 : Date.now() - lastWriteAt;
     },
-    write(object) {
+    // unless is asked right before the line is handed to the stream: a
+    // line that waited behind another is not written once it says so.
+    write(object, { unless = null } = {}) {
       const text = `${JSON.stringify(object)}\n`;
       writing += 1;
       const taken = pending.then(
         () =>
           new Promise((resolve) => {
-            if (gone) {
+            if (gone || unless?.()) {
               resolve(false);
               return;
             }
@@ -578,6 +580,8 @@ export async function runWatchCommand({
   const guardsOnly = (left) => ({
     entries: prepared.triggers.map((trigger, index) => ({
       seen: new Map((left?.[index]?.acted ?? []).map((id) => [id, true])),
+      // Still acted on in the tab after next, if this one is lost too.
+      acted: left?.[index]?.acted ?? [],
       resumed: false,
       runs: left?.[index]?.runs ?? [],
       off: left?.[index]?.off ?? false,
@@ -792,24 +796,29 @@ export async function runWatchCommand({
           notice(`watch ${name}: watching again`);
         }
         await unlessStopped(
-          writer.write({
-            type: recovering ? "recovered" : "armed",
-            name,
-            at: stamp(),
-            ...(recovering ? { seq: seqBase } : {}),
-            origin: armed.origin,
-            ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
-            ...(armed.reactions ? { reactions: armed.reactions } : {}),
-            ...(armed.wakeups === false ? { wakeups: false } : {}),
-            ...(remembered
-              ? {
-                  afterGap: "fire",
-                  ...(resumedNames(memory).length > 0
-                    ? { resumed: resumedNames(memory) }
-                    : {}),
-                }
-              : {}),
-          }),
+          writer.write(
+            {
+              type: recovering ? "recovered" : "armed",
+              name,
+              at: stamp(),
+              ...(recovering ? { seq: seqBase } : {}),
+              origin: armed.origin,
+              ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
+              ...(armed.reactions ? { reactions: armed.reactions } : {}),
+              ...(armed.wakeups === false ? { wakeups: false } : {}),
+              ...(remembered
+                ? {
+                    afterGap: "fire",
+                    ...(resumedNames(memory).length > 0
+                      ? { resumed: resumedNames(memory) }
+                      : {}),
+                  }
+                : {}),
+            },
+            // Not said once the command was told to stop, also where the
+            // line waited behind another for a slow reader.
+            { unless: () => ending !== null },
+          ),
         );
         let { cursor } = armed;
         // The end of this tab's watch, where the command goes on from it.
