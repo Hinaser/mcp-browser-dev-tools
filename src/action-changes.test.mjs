@@ -499,6 +499,76 @@ test("an action's report waits for a transition that is about to end", async () 
   assert.deepEqual(changes, { updated: ['e2 checkbox "Digest" checked'] });
 });
 
+test("waitUntilQuiet sees a request that a timer started while the page was being asked", async () => {
+  // The page's answer says no timer is left: it fired as the page was
+  // asked, and started a request, which is on the list by the time the
+  // answer is here. This is the first look at which the page would count
+  // as settled.
+  const begunAt = Date.now();
+  let started = false;
+  const adapter = fakeAdapter({
+    statuses: [
+      () => {
+        if (!started && Date.now() - begunAt >= quickTimings.quietMs + 5) {
+          started = true;
+          adapter.events.push({
+            ...request("late", "https://example.com/api/late", {
+              resourceType: "Fetch",
+            }),
+            capturedAt: new Date().toISOString(),
+          });
+          setTimeout(() => adapter.events.push(finished("late")), 60);
+        }
+        return { document: "same", quietMs: 100, timers: started ? 0 : 1 };
+      },
+    ],
+    report: sameReport,
+  });
+  const tracker = new ChangeTracker(adapter, quickTimings);
+  const baseline = await tracker.begin("s1");
+
+  const waited = await tracker.waitUntilQuiet(baseline);
+  assert.equal(waited.timedOut, false);
+  assert.deepEqual(waited.pending, []);
+  assert.ok(Date.now() - begunAt >= 80, `waited ${Date.now() - begunAt}ms`);
+});
+
+test("waitUntilQuiet gives the page the quiet time again after a request or a timer is over", async () => {
+  for (const kind of ["request", "timer"]) {
+    let timers = kind === "timer" ? 1 : 0;
+    const adapter = fakeAdapter({
+      statuses: [() => ({ document: "same", quietMs: 100, timers })],
+      report: sameReport,
+    });
+    const tracker = new ChangeTracker(adapter, {
+      ...quickTimings,
+      quietMs: 60,
+    });
+    const baseline = await tracker.begin("s1");
+    if (kind === "request") {
+      adapter.events.push({
+        ...request("r", "https://example.com/api/r", { resourceType: "XHR" }),
+        capturedAt: new Date().toISOString(),
+      });
+    }
+    let overAt;
+    setTimeout(() => {
+      overAt = Date.now();
+      if (kind === "request") {
+        adapter.events.push(finished("r"));
+      } else {
+        timers = 0;
+      }
+    }, 30);
+
+    const waited = await tracker.waitUntilQuiet(baseline);
+    assert.equal(waited.timedOut, false, kind);
+    // What the page does with it comes a moment later: the whole quiet
+    // time passes after it is over, not what was left of it.
+    assert.ok(Date.now() - overAt >= 58, `${kind}: ${Date.now() - overAt}ms`);
+  }
+});
+
 test("waitUntilQuiet counts the quiet time from when the action ended", async () => {
   const adapter = fakeAdapter({
     statuses: [{ document: "same", quietMs: 100 }],

@@ -14,6 +14,17 @@ release history retroactively.
   created readable and writable by the owner alone. A file that is already
   there keeps its permissions.
 
+### Fixed
+
+- A `run_steps` batch could read the page a moment too early after a step
+  that changed it: when a timer the step had started fired while the page
+  was being asked whether it had settled, neither the timer nor the
+  request it began was seen, and the read returned what was there before.
+  The page is now asked first and its requests are looked at after, and
+  once a request or a timer is over the page gets its quiet time again
+  before it counts as settled. The same wait is behind the `changes` an
+  action reports.
+
 ## [0.6.0-beta.3] - 2026-12-01
 
 The third beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
