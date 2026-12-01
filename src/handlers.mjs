@@ -466,6 +466,8 @@ export class HandlerSet {
   }) {
     this.onFire = onFire;
     this.checkpoint = checkpoint;
+    // Whether somebody keeps what this set has seen or done.
+    this.keeps = memory !== null;
     this.onChange = onChange;
     this.holding = false;
     // The item being reacted to right now, until its report is told or
@@ -859,10 +861,12 @@ export class HandlerSet {
         this.firing = { entry, id: item.id };
         // From the moment its reaction is about to act, the key is kept
         // as seen: even while an older report of it waits to be taken.
-        this.noteActing = () => {
-          entry.acted.add(item.id);
-          this.firing = null;
-        };
+        this.noteActing = this.keeps
+          ? () => {
+              entry.acted.add(item.id);
+              this.firing = null;
+            }
+          : null;
         try {
           await this.fire(entry, item, late);
         } catch (error) {
@@ -1161,15 +1165,18 @@ export class HandlerSet {
           }
           return { ...read, ...step.value };
         } else {
-          if (!dispatched && !noted && this.checkpoint) {
-            // Written down before anything is sent, so that a watcher that
-            // dies in the middle of this reaction does not act on the item
-            // again when it is started anew. That took a moment: the item
-            // is looked at once more.
+          if (!dispatched && !noted) {
+            // Noted as acted on before anything is sent, and where keys
+            // are saved, written down first: a watcher that dies in the
+            // middle of this reaction does not act on the item again when
+            // it is started anew. That took a moment: the item is looked
+            // at once more.
             noted = true;
             this.noteActing?.();
-            await this.checkpoint();
-            fresh = false;
+            if (this.checkpoint) {
+              await this.checkpoint();
+              fresh = false;
+            }
           }
           if (!fresh) {
             await ensureItem();

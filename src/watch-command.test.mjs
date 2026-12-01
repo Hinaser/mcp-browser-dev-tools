@@ -1386,7 +1386,7 @@ test("--reconnect with saved keys reports what came while the tab was gone", asy
   assert.deepEqual(bare(run.out.state.lines, ["origin", "afterGap"]), [
     { type: "armed" },
     { type: "fault", seq: 1, fault: { kind: "tab-lost" } },
-    { type: "recovered", seq: 2 },
+    { type: "recovered", seq: 2, resumed: ["rows"] },
     {
       type: "event",
       seq: 3,
@@ -1557,5 +1557,144 @@ test("a trigger that was turned off stays off in the tab after a lost one", asyn
       { type: "event", trigger: "notes" },
       { type: "ended", trigger: undefined },
     ],
+  );
+});
+
+test("--reconnect without saved keys does not act again on what it acted on in the lost tab", async (t) => {
+  // The banner is clicked and stays. The page of the new tab shows it
+  // only after that tab's baseline was taken.
+  const tabs = { "session-of-own-1": [], "session-of-own-2": [] };
+  let reading = null;
+  const adapter = tab((name) => (name === "banner" ? tabs[reading] : []));
+  const read = adapter.readTriggers;
+  adapter.readTriggers = (sessionId, ...rest) => {
+    reading = sessionId;
+    return read(sessionId, ...rest);
+  };
+  let clicks = 0;
+  adapter.click = async () => {
+    clicks += 1;
+    return { found: true, clicked: true };
+  };
+  const hash = createHash("sha256")
+    .update(JSON.stringify(dismissing))
+    .digest("hex");
+  const run = await start(
+    t,
+    dismissing,
+    { reconnect: true, "allow-steps": hash },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  tabs["session-of-own-1"] = [item("b1")];
+  await run.change();
+  assert.equal(clicks, 1);
+  lose(adapter, "own-1");
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  tabs["session-of-own-2"] = [item("b1")];
+  await run.change();
+  assert.equal(clicks, 1);
+  // A banner it has not acted on is still dismissed.
+  tabs["session-of-own-2"] = [item("b1"), item("b2")];
+  await run.change();
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(clicks, 2);
+  assert.equal(run.out.state.lines.at(-2).handled, true);
+  assert.deepEqual(run.out.state.lines.at(-2).fields, { text: "text of b2" });
+});
+
+test("--reconnect counts a lost tab from when it was lost, and says recovered only while it goes on", async (t) => {
+  // The reader stalls before the loss and takes its lines later: the
+  // fault line carries the time the tab was found to be gone.
+  const adapter = tab(() => []);
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  run.out.state.stalled = true;
+  run.present.push(item("e1"));
+  await run.change();
+  const before = Date.now();
+  lose(adapter, "own-1");
+  await sleep(150);
+  const after = Date.now();
+  run.out.resume();
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  const fault = run.out.state.lines.find(({ type }) => type === "fault");
+  assert.ok(Date.parse(fault.at) >= before && Date.parse(fault.at) <= after);
+  run.signal();
+  assert.equal(await run.done, 0);
+
+  // With saved keys, the recovered line names what went on from the
+  // lost tab's keys, also on a first run that had nothing saved.
+  const stateDir = await stateDirectory(t);
+  const keeping = await start(
+    t,
+    kept,
+    { reconnect: true },
+    { stateDir, adapter: tab(() => []), limits: SOON },
+  );
+  await settled();
+  assert.equal(keeping.out.state.lines[0].resumed, undefined);
+  lose(keeping.adapter, "own-1");
+  await until(() => keeping.out.types().includes("recovered"), "recovered");
+  assert.deepEqual(
+    keeping.out.state.lines.find(({ type }) => type === "recovered").resumed,
+    ["rows"],
+  );
+  keeping.signal();
+  assert.equal(await keeping.done, 0);
+});
+
+test("--reconnect says a sign-in page also after another failure was said", async (t) => {
+  const adapter = tab(() => []);
+  // The new tab first does not load, then lands on a sign-in page.
+  let failing = null;
+  const navigate = adapter.navigate;
+  adapter.navigate = async (...args) => {
+    if (failing === "load") {
+      throw new Error(
+        "net::ERR_CONNECTION_REFUSED at https://example.com/inbox",
+      );
+    }
+    return navigate(...args);
+  };
+  adapter.getPageState = async () => ({
+    url:
+      failing === "sign-in"
+        ? "https://login.example/"
+        : "https://example.com/inbox",
+  });
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  failing = "load";
+  lose(adapter, "own-1");
+  await until(() => adapter.opened.length >= 3, "two tries that do not load");
+  failing = "sign-in";
+  await until(
+    () => run.notices.some((line) => /login\.example/.test(line)),
+    "the sign-in notice",
+  );
+  await until(() => adapter.opened.length >= 6, "more tries");
+  failing = null;
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  run.signal();
+  assert.equal(await run.done, 0);
+  const said = run.notices.filter((line) => /reconnecting: /.test(line));
+  assert.equal(said.length, 2);
+  assert.match(said[0], /could not be armed yet/);
+  assert.match(said[1], /ended up on https:\/\/login\.example, outside/);
+  assert.doesNotMatch(
+    run.notices.join(""),
+    /ERR_CONNECTION|example\.com\/inbox/,
   );
 });

@@ -66,7 +66,7 @@ mcp-browser-dev-tools watch mail.json --dry-run
 - A `trigger` line follows each trigger's items, with `matched`, and where they apply `invalid` (items with no value for a key field), `truncated` (more than 500 matched), `tooLarge` (lines over 32 KB that were left out) and `error` (the selector cannot be used).
 - Nothing is remembered and no step runs, so a file whose steps act needs no `--allow-steps` here, and nothing is clicked.
 - It exits with 0 when the page was read and every trigger could be used, also with no matches; with 1 when a trigger has an `error`, or all its matches lack a key field, which is what would stop a real start too.
-- `--timeout` and a signal end it as they end a watch. `--once` and `--heartbeat` do not go with it.
+- `--timeout` and a signal end it as they end a watch. `--once`, `--heartbeat` and `--reconnect` do not go with it.
 
 ## Output
 
@@ -172,7 +172,7 @@ By default a watcher whose tab was closed, crashed or lost its browser ends with
 
 - It asks the browser whether it answers after 2 seconds, then at doubling intervals up to 30 seconds, for as long as it takes: a browser that is closed for the night is found again in the morning. It never starts a browser itself.
 - When the browser answers, it opens a fresh tab and arms the watch as at a start. If that fails, because the page wants a sign-in or `ready` does not hold, it closes that tab and tries again, 10 seconds later at first and up to 5 minutes apart. A notice says so once, and names at most the origin the tab ended up on.
-- What the new tab sees depends on `afterGap`. With `"fire"` the watch goes on from the keys it has, so what came meanwhile is reported as late, as after a restart. With `"baseline"` what is on the new page is the baseline for every trigger, also for one with `"existing": "fire"`.
+- What the new tab sees depends on `afterGap`. With `"fire"` the watch goes on from the keys it has, so what came meanwhile is reported as late, as after a restart. With `"baseline"` what is on the new page is the baseline for every trigger, also for one with `"existing": "fire"`. What a reaction acted on in the lost tab is not acted on again if the new page shows it.
 - `seq` goes on across tabs, and `tab-lost` and `recovered` each take a number. With `--heartbeat`, `alive` lines carry `"watching": false` while no tab is armed.
 - A trigger that was turned off stays off, and the runs of its steps still count towards 10 in 10 minutes.
 - Five lost tabs within 10 minutes end the command with `"tab"` and exit code 3: tabs that keep going are not mended by another one.

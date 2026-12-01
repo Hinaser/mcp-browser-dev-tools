@@ -2228,6 +2228,7 @@ test("a trigger that resumes fires nothing while arming, then what came while it
       name: "rows",
       here: [idOf("e2"), idOf("e1")],
       gone: [idOf("e0")],
+      acted: [],
       runs: [],
       off: false,
     },
@@ -2249,6 +2250,7 @@ test("a trigger that resumes fires nothing while arming, then what came while it
     name: "rows",
     here: [idOf("e2"), idOf("e1"), idOf("e0"), idOf("e3")],
     gone: [],
+    acted: [],
     runs: [],
     off: false,
   });

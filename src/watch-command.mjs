@@ -571,15 +571,24 @@ export async function runWatchCommand({
   // False while a lost tab is being replaced.
   let watching = false;
   // Memory for a watch that keeps no keys: what its triggers' guards
-  // count goes on from one tab to the next, and nothing else.
+  // count goes on from one tab to the next, and the keys its reactions
+  // acted on, so that an item is not acted on again because its page
+  // showed it a moment after the new tab's baseline was taken. Nothing
+  // else: what is on the new page is the baseline.
   const guardsOnly = (left) => ({
     entries: prepared.triggers.map((trigger, index) => ({
-      seen: new Map(),
+      seen: new Map((left?.[index]?.acted ?? []).map((id) => [id, true])),
       resumed: false,
       runs: left?.[index]?.runs ?? [],
       off: left?.[index]?.off ?? false,
     })),
   });
+  // The triggers that go on from keys they knew, by the memory a watch
+  // was armed with.
+  const resumedNames = (memory) =>
+    prepared.triggers
+      .filter((trigger, index) => memory.entries[index].resumed)
+      .map(({ name: trigger }) => trigger);
   // Resolves after ms, or at once when the command is ending.
   const pause = (ms) =>
     new Promise((resolve) => {
@@ -717,8 +726,16 @@ export async function runWatchCommand({
         // lost tab is tried again, further and further apart: the page
         // may want a sign-in, or not be ready.
         let armed = null;
-        for (let wait = rearmMs, told = false; !ending;) {
+        for (let wait = rearmMs, said = null; !ending;) {
           try {
+            if (recovering) {
+              // Not two tabs of one watch: the tab before this one, lost
+              // or tried in vain, is closed first, or given up on.
+              await unlessStopped(registry.tabsClosed());
+              if (ending) {
+                break;
+              }
+            }
             armed = await registry.arm(armArgs, {
               signal: stop.signal,
               memory,
@@ -728,15 +745,16 @@ export async function runWatchCommand({
             if (!recovering || ending) {
               throw error;
             }
-            if (!told || plan.verbose) {
-              told = true;
-              notice(
-                plan.verbose
-                  ? `watch ${name}: reconnecting: ${error.message}`
-                  : error.code === WATCH_LANDED_ELSEWHERE
-                    ? `watch ${name}: reconnecting: the tab ended up on ${error.landedOrigin ?? "a page without an origin"}, outside what the watch is pinned to. If it wants a sign-in, sign in there in the browser; it is tried again`
-                    : `watch ${name}: reconnecting: the watch could not be armed yet; it is tried again`,
-              );
+            // Said when it is not what was said last: a page that
+            // first did not load and then wants a sign-in is said twice.
+            const saying = plan.verbose
+              ? `watch ${name}: reconnecting: ${error.message}`
+              : error.code === WATCH_LANDED_ELSEWHERE
+                ? `watch ${name}: reconnecting: the tab ended up on ${error.landedOrigin ?? "a page without an origin"}, outside what the watch is pinned to. If it wants a sign-in, sign in there in the browser; it is tried again`
+                : `watch ${name}: reconnecting: the watch could not be armed yet; it is tried again`;
+            if (saying !== said) {
+              said = saying;
+              notice(saying);
             }
             // Each try starts from what the last armed tab knew.
             memory = remembered ? remembered.carryOver() : guardsOnly(guards);
@@ -754,7 +772,8 @@ export async function runWatchCommand({
             }
           }
         }
-        if (!armed) {
+        if (!armed || ending) {
+          // Told to stop as the watch was armed: no line says it is.
           break;
         }
         armedOnce = true;
@@ -762,6 +781,10 @@ export async function runWatchCommand({
         // armed, so that a watcher that dies right after finds it at the
         // next start. From here on its state is saved as it changes.
         await remembered?.armed();
+        if (ending) {
+          // Told to stop meanwhile: no line says it is watching.
+          break;
+        }
         announced = true;
         watching = true;
         if (recovering) {
@@ -781,8 +804,8 @@ export async function runWatchCommand({
             ...(remembered
               ? {
                   afterGap: "fire",
-                  ...(remembered.resumed.length > 0
-                    ? { resumed: remembered.resumed }
+                  ...(resumedNames(memory).length > 0
+                    ? { resumed: resumedNames(memory) }
                     : {}),
                 }
               : {}),
@@ -837,9 +860,11 @@ export async function runWatchCommand({
         // not the end: a fresh tab is opened once the browser answers.
         watching = false;
         seqBase += lostTab.seq;
-        const now = Date.now();
-        lost.push(now);
-        while (now - lost[0] >= lostTabsMs) {
+        // Counted from when the tab was found to be gone, not from when a
+        // slow reader let the command get here.
+        const lostAt = Date.parse(lostTab.at);
+        lost.push(lostAt);
+        while (lostAt - lost[0] >= lostTabsMs) {
           lost.shift();
         }
         if (lost.length >= lostTabs) {
@@ -855,7 +880,7 @@ export async function runWatchCommand({
           writer.write({
             type: "fault",
             name,
-            at: stamp(),
+            at: lostTab.at,
             seq: seqBase,
             fault: { kind: "tab-lost" },
           }),
