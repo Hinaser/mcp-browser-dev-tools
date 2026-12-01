@@ -726,9 +726,9 @@ export class HandlerSet {
       if (this.firing?.entry === entry && this.firing.id === id) {
         continue;
       }
-      if (entry.acted.has(id)) {
-        here.push(id);
-      } else if (!untaken?.has(id)) {
+      // As it was last seen, on the page or gone: having been acted on
+      // only keeps it from being left out.
+      if (entry.acted.has(id) || !untaken?.has(id)) {
         (present ? here : gone).push(id);
       }
     }

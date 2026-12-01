@@ -2678,4 +2678,23 @@ test("a key that was acted on and is seen to be gone is kept as gone, so its ret
   await change(adapter);
   const { here, gone } = memory.snapshot()[0];
   assert.deepEqual({ here, gone }, { here: [], gone: [idOf("d1")] });
+
+  // The same for a trigger that never fires twice: what is kept says
+  // that the item is gone, whatever was done to it.
+  let shown = [item("n1")];
+  const never = acting(() => shown);
+  t.after(() => never.watches.closeAll());
+  const kept = remembering([{}]);
+  await armActing(
+    never.watches,
+    { triggers: [{ ...dismiss, refire: "never", existing: "baseline" }] },
+    { memory: kept },
+  );
+  shown = [item("n1"), item("n2")];
+  await change(never.adapter);
+  assert.equal(never.sent.length, 1);
+  shown = [item("n1")];
+  await change(never.adapter);
+  assert.deepEqual(kept.snapshot()[0].here, [idOf("n1")]);
+  assert.deepEqual(kept.snapshot()[0].gone, [idOf("n2")]);
 });
