@@ -1,6 +1,6 @@
 # The `watch` Command
 
-`mcp-browser-dev-tools watch <file>` watches a page with no agent running. It opens a tab of its own in the browser that is already running, reads it as the [`watch` tool](tools.md#watching-a-tab-across-calls) does, and prints one JSON line for each thing that happens, until it is stopped. It starts no program: reacting to an event is for whatever reads its output.
+`mcp-browser-dev-tools watch <file>` watches a page with no agent running. It opens a tab of its own in the browser that is already running, reads it as the [`watch` tool](tools.md#watching-a-tab-across-calls) does, and prints one JSON line for each thing that happens, until it is stopped. By itself it starts no program: reacting to an event is for whatever reads its output, or for a program the watch file names and you allow ([Running a program](#running-a-program)).
 
 ```sh
 mcp-browser-dev-tools watch mail.json | while IFS= read -r line; do
@@ -33,7 +33,7 @@ A JSON object in a plain file of at most 64 KB:
 
 The watcher reads its page and answers its dialogs so that they do not block it: an `alert` is closed, a `confirm` or a `prompt` is dismissed, and a page that asks before it is left is let go. (Another program attached to the same tab answers dialogs for itself, and may answer first.)
 
-`url` and `triggers` are required. `afterGap` is the command's own ([below](#what-came-while-it-was-away)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
+`url` and `triggers` are required. `afterGap` and `on` are the command's own ([What came while it was away](#what-came-while-it-was-away), [Running a program](#running-a-program)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
 
 ## Options
 
@@ -44,6 +44,7 @@ The watcher reads its page and answers its dialogs so that they do not block it:
 | `--timeout <time>`       | Stop after this long, counted from the start: seconds, or a number with `s`, `m` or `h`, at most `24h`.                                                                 |
 | `--heartbeat <time>`     | Print an `alive` line whenever nothing else was printed for this long.                                                                                                  |
 | `--allow-steps <sha256>` | Let the file's steps act on the page. See below.                                                                                                                        |
+| `--allow-exec <sha256>`  | Let the file's `on` start programs. See below.                                                                                                                          |
 | `--reconnect`            | When the watch's tab or the browser goes, wait for the browser and open a fresh tab. See below.                                                                         |
 | `--exit-with-pid <pid>`  | Stop when the process with that id is gone, looked at every 2 seconds. For a watcher that should not outlive the session that started it.                               |
 | `--exit-on-fault`        | End with `"fault"` and exit code 3 after the first `fault` line, for a supervisor that should look at any fault. A lost tab that `--reconnect` replaces does not count. |
@@ -74,15 +75,15 @@ mcp-browser-dev-tools watch mail.json --dry-run
 
 Stdout carries JSON lines and nothing else. Every line has `type`, the watch's `name`, and `at`:
 
-| `type`      | Further fields                                                                                                                                            | When                                                                                                                                                                                         |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `armed`     | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed` where they apply                                                              | Once, when the watch is armed.                                                                                                                                                               |
-| `event`     | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away | A new item matched.                                                                                                                                                                          |
-| `fault`     | `seq`, `fault`                                                                                                                                            | A guard turned a trigger off, a trigger's steps failed on an item, more came while the watcher was away than it reports (`late-burst`), or with `--reconnect` the tab was lost (`tab-lost`). |
-| `dropped`   | `seq`, `dropped`                                                                                                                                          | Events were lost because the reader was too slow.                                                                                                                                            |
-| `alive`     | `watching: false` while a lost tab is being replaced                                                                                                      | With `--heartbeat`.                                                                                                                                                                          |
-| `recovered` | `seq`, and the fields of `armed`                                                                                                                          | With `--reconnect`, when a fresh tab is armed after a lost one.                                                                                                                              |
-| `ended`     | `reason`; `error` with `"readings"`                                                                                                                       | The last line.                                                                                                                                                                               |
+| `type`      | Further fields                                                                                                                                            | When                                                                                                                                                                                                                                                                                                       |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `armed`     | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed`, `commands` where they apply                                                  | Once, when the watch is armed.                                                                                                                                                                                                                                                                             |
+| `event`     | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away | A new item matched.                                                                                                                                                                                                                                                                                        |
+| `fault`     | `seq`, `fault`                                                                                                                                            | A guard turned a trigger off, a trigger's steps failed on an item, more came while the watcher was away than it reports (`late-burst`), with `--reconnect` the tab was lost (`tab-lost`), or a program of `on` could not be run as meant (`exec-failed`, `exec-changed`, `exec-overflow`, `exec-unknown`). |
+| `dropped`   | `seq`, `dropped`                                                                                                                                          | Events were lost because the reader was too slow.                                                                                                                                                                                                                                                          |
+| `alive`     | `watching: false` while a lost tab is being replaced                                                                                                      | With `--heartbeat`.                                                                                                                                                                                                                                                                                        |
+| `recovered` | `seq`, and the fields of `armed`                                                                                                                          | With `--reconnect`, when a fresh tab is armed after a lost one.                                                                                                                                                                                                                                            |
+| `ended`     | `reason`; `error` with `"readings"`; `unrun` where lines did not get their program                                                                        | The last line.                                                                                                                                                                                                                                                                                             |
 
 `fields` and `returned` are text from the page. Treat them as data: do not paste them into a command line or pass them to a shell.
 
@@ -106,7 +107,7 @@ Stderr carries a few notices for a person. A watch file or a command line that i
 
 - Whatever ends it, the watch's tab is closed first, waiting up to 2 seconds. A second signal exits at once (with 128 plus the signal's number, 130 for `SIGINT`) and can leave the tab open.
 - A closed terminal (`SIGHUP`) stops it as `SIGTERM` does. On Windows, stop it with Ctrl+C, Ctrl+Break or `mcp-browser-dev-tools watch stop <name>`: Windows has no signal to ask a process to end, so ending it from Task Manager or with `taskkill` stops it at once, with no `ended` line and its tab left open.
-- From the moment it decides to end, the command waits up to 5 seconds for its last lines to be taken. If they were not, or the reader went away meanwhile, it exits with 1, so 124 and 3 mean the `ended` line could be read, and so does 0 unless the reader had gone.
+- From the moment it decides to end, the command waits up to 5 seconds for its last lines to be taken (a watcher that runs programs: from the moment `ended` is printed, since it first waits for the program that is running). If they were not, or the reader went away meanwhile, it exits with 1, so 124 and 3 mean the `ended` line could be read, and so does 0 unless the reader had gone.
 - `--once` counts an item that was reported or returned, not one that was only acted on (`handled` without `returned`). It ends the watch at once: a reaction to another item that had not started is not run. `--once` with `--timeout` is a wait in a script: exit 0 with one event, or 124.
 
 ```sh
@@ -140,7 +141,7 @@ mcp-browser-dev-tools watch rm mail
 ```
 
 - **`watch ls`** prints one JSON line for each name that has a folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). `state` is `"running"`, `"stopped"`, or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
-- **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it. It stops whichever watcher holds the name when it asks: under a supervisor that restarts the watcher at once, stop the supervisor.
+- **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds (longer for a watcher that runs programs: [below](#when-the-watcher-ends)) and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it. It stops whichever watcher holds the name when it asks: under a supervisor that restarts the watcher at once, stop the supervisor.
 - **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays.
 
 A watch file that is itself called `ls`, `stop` or `rm` is given with a path: `watch ./ls`.
@@ -210,8 +211,101 @@ Read the file, then run it with that hash. The permission is for that content: a
 
 The hash shows you what will act and ties the permission to it. It is no protection against a program that can already run commands as you: such a program can pass the flag itself, or drive the browser directly.
 
+## Running a program
+
+A pipe (top of this page) runs your program wherever there is a shell. `on` in the watch file is for a watcher with no shell around it, such as a service or a watcher on Windows, and for running a program once for each item where keys are kept.
+
+```json
+{
+  "url": "https://mail.example.com/inbox",
+  "triggers": [{ "name": "mail", "items": ".unread" }],
+  "on": {
+    "event": { "exec": ["/Users/me/bin/on-mail", "--inbox"] },
+    "fault": { "exec": ["/Users/me/bin/tell-me"], "timeout": 10 },
+    "ended": { "exec": ["/Users/me/bin/tell-me"] }
+  }
+}
+```
+
+- `on.event` runs for every `event` line, `on.fault` for every `fault` line, and `on.ended` once, after the `ended` line. There is one program for each; where you want two, yours starts the second. `on` does not go with `--once`.
+- `exec` is the program's absolute path, then its arguments: at most 32 strings. `timeout` is in seconds, 1 to 300, and 30 when left out.
+- On Windows the program is an `.exe` on a drive. A `.cmd`, a `.bat` or a script is run by naming its interpreter: `["C:\\Program Files\\nodejs\\node.exe", "C:\\Users\\me\\on-mail.mjs"]`.
+- **The program gets the line on its stdin**, exactly as it was printed, and nothing else: the arguments are passed as the file has them, and there are no placeholders. What it prints is discarded. Exit code 0 means it worked.
+- It is started directly, not through a shell, in your home directory, with the environment the watcher was started with.
+
+### Allowing it
+
+A file with `on` does not start, and says:
+
+```text
+watch: this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec 3f2a…
+```
+
+Read the file, then run it with that hash, the same one `--allow-steps` takes. A file with steps that act and with `on` needs both options.
+
+Before a tab is opened, each program's file is looked at and a notice says what will run:
+
+```text
+watch mail: on.event runs /Users/me/bin/on-mail (sha256 9c1e…) with 1 argument
+```
+
+The path is followed through links, and what it leads to is what runs for the whole run. On macOS and Linux the file must be executable, yours or root's, not writable by anyone else, and either a native program or a script that starts with `#!`. A file that fails this is refused before anything starts.
+
+Before each start the file is looked at again. If it is gone or has changed, it is not started: a `fault` line says `exec-changed`, and that kind of program is off until the watcher is started again (`--exit-on-fault` ends the watcher there).
+
+What this does and does not give you:
+
+- The hash ties your permission to the file's content: another program, argument or timeout is another hash. It does not cover the program's own content, or anything the program loads. A watcher that is started again runs whatever is at the path then, and says its hash.
+- The check before each start is a diagnostic. A file can change between the check and the start, and only the first string of `exec` is checked: not a script you hand to an interpreter, and not the interpreter a `#!` line names.
+- The line on stdin is text from a page. A program that passes it to a shell, or treats it as code, lets the page run commands as you.
+- The environment and the home directory are the watcher's. Whatever started the watcher decides them, so a variable such as `NODE_OPTIONS` reaches the program. For a service, give it a small environment, and give paths in `exec` in full.
+- It is no protection against a program that can already run commands as you: such a program can pass the option itself.
+
+### One at a time
+
+The programs run one at a time, in the order of their lines, and nothing is retried. They never hold up the watching: a line is printed first and then waits for its program. At most 100 lines wait; a line that finds 100 waiting gets no program, and one `fault` line says `exec-overflow`.
+
+A program that fails is a `fault` line:
+
+```json
+{
+  "type": "fault",
+  "name": "mail",
+  "at": "…",
+  "seq": 8,
+  "fault": {
+    "kind": "exec-failed",
+    "on": "event",
+    "of": 7,
+    "reason": "exit",
+    "code": 3
+  }
+}
+```
+
+`of` is the `seq` of the line the program was for. `reason` is `"exit"` (with `code`), `"signal"`, `"timeout"`, `"spawn"` (it could not be started) or `"stopped"` (`watch stop --now`). `on.fault` runs for these lines too, but not for a failure of its own program.
+
+A program that takes longer than its `timeout` is ended: it and what it started get `SIGTERM`, and `SIGKILL` two seconds later. On Windows the program itself is ended, and what it started is not. A process that detached itself can survive that, and so can one that ignores `SIGTERM` after the program itself has exited: nothing is sent to a program's group once the program is gone.
+
+### Once for each item
+
+- Without `"afterGap": "fire"`, an item is reported once in a run, so its program runs once in a run. Started again, the watcher takes the page as its baseline.
+- With `"afterGap": "fire"`, an item's key is written down right before its program starts, and not before. So an event that did not get its program (the watcher stopped or died first, 100 lines were waiting, or the program could not be started) is reported again at the next start, marked `"late": true`, and gets its program then; one whose program had started is not run again. A program is started at most once for one appearance of an item.
+- A watcher that died while a program was running cannot know how that ended. The next start says so once, with a `fault` line of kind `exec-unknown`.
+- What a step acted on is written down before the action, as always. If the watcher dies between the action and the program, the program is not run: an action is never repeated to get a program run.
+
+### When the watcher ends
+
+- The program that is running is waited for, up to its `timeout`. No other is started; the lines that did not get their program are counted in the `ended` line as `unrun`.
+- Then `ended` is printed and the `on.ended` program runs, with that line on its stdin. If it fails, a notice on stderr says so; the exit code stays what it was. It does not run where the watch could not be armed, since there is no `ended` line then, and it cannot start a watcher under the same name, which is still taken until the command exits.
+- `watch stop <name>` waits for all of that: 30 seconds plus the programs' timeouts. `watch stop <name> --now` ends the running program, starts no `on.ended`, and waits 20 seconds.
+- A second Ctrl+C ends the running program and exits at once. A watcher that is killed leaves a running program running.
+
+_`on` is not in 0.6.0-beta.3: it comes with the next beta._
+
 ## What it does not do
 
+- **It starts no program unless the file names one and you allow it**, and never through a shell. See above.
 - **It keeps nothing between runs unless you ask.** Started again, it takes what is on the page as its baseline: what came while it was not running is not reported. (A trigger with `"existing": "fire"` reports what is on the page at every start.) `"afterGap": "fire"` changes that; see above.
 - **It does not reconnect unless you ask.** When the browser or its tab goes, it ends with `"tab"` and exit code 3. `--reconnect` changes that; see above.
 - **It runs one watch.** Two commands can run at once under two names, each with a tab of its own.

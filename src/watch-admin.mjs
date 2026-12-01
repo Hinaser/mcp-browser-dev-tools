@@ -17,8 +17,11 @@ export const WATCH_ADMIN_COMMANDS = ["ls", "stop", "rm"];
 
 const ADMIN_LIMITS = {
   // How long watch stop waits for the watcher to be gone, and how often
-  // it looks.
+  // it looks. A watcher that runs programs says how long its ending may
+  // take, and is waited for that long; told to stop now, it gets
+  // stopNowWaitMs.
   stopWaitMs: 10_000,
+  stopNowWaitMs: 20_000,
   stopPollMs: 100,
 };
 
@@ -33,7 +36,10 @@ export async function runWatchAdmin({
   errorOutput = process.stderr,
   limits = {},
 }) {
-  const { stopWaitMs, stopPollMs } = { ...ADMIN_LIMITS, ...limits };
+  const { stopWaitMs, stopNowWaitMs, stopPollMs } = {
+    ...ADMIN_LIMITS,
+    ...limits,
+  };
   const [command, ...rest] = positional;
   const say = (text) => {
     try {
@@ -42,7 +48,14 @@ export async function runWatchAdmin({
       // Nobody reads the notices.
     }
   };
-  const [option] = Object.keys(options);
+  // watch stop --now: without waiting for a program the watcher runs.
+  const { now: nowOption, ...others } = command === "stop" ? options : {};
+  const now = nowOption !== undefined;
+  if (typeof nowOption === "string") {
+    // The option parser gives a flag the word after it.
+    rest.push(nowOption);
+  }
+  const [option] = Object.keys(command === "stop" ? others : options);
   if (option !== undefined) {
     say(`watch ${command} does not take --${option}`);
     return 1;
@@ -80,9 +93,12 @@ export async function runWatchAdmin({
     }
 
     if (command === "stop") {
-      // One deadline for all of it, by a clock that does not jump.
-      const deadline = performance.now() + stopWaitMs;
-      const late = () => performance.now() >= deadline;
+      // One deadline for all of it, by a clock that does not jump. It
+      // moves out once, when the watcher has said how long it may take.
+      const started = performance.now();
+      let waitMs = now ? stopNowWaitMs : stopWaitMs;
+      let runsPrograms = false;
+      const late = () => performance.now() >= started + waitMs;
       // The run to ask: the one that holds the name, once it has said
       // the same twice. A watcher that has just started holds the name a
       // moment before it says which run it is.
@@ -95,6 +111,12 @@ export async function runWatchAdmin({
         }
         if (holder.instance && holder.instance === said) {
           instance = said;
+          runsPrograms = holder.stopWithin !== null;
+          if (now) {
+            waitMs = stopNowWaitMs;
+          } else if (runsPrograms) {
+            waitMs = holder.stopWithin * 1000;
+          }
           break;
         }
         said = holder.instance;
@@ -106,7 +128,12 @@ export async function runWatchAdmin({
         }
         await sleep(stopPollMs);
       }
-      // (Not written when that run has gone this very moment.)
+      // (Not written when that run has gone this very moment.) The word
+      // "now" is there before the request it goes with, so that a watcher
+      // that sees the request sees both.
+      if (now) {
+        await requestWatchStop({ root, name, instance, now: true });
+      }
       await requestWatchStop({ root, name, instance });
       // Gone when the lock is free, or when another run says it has the
       // name. A name that is held with nobody saying so is still that
@@ -125,7 +152,7 @@ export async function runWatchAdmin({
         }
         if (late()) {
           say(
-            `watch stop: the watcher named ${name} was asked to stop and is still running after ${stopWaitMs / 1000} s`,
+            `watch stop: the watcher named ${name} was asked to stop and is still running after ${waitMs / 1000} s${runsPrograms && !now ? `; "watch stop ${name} --now" does not wait for a program it runs` : ""}`,
           );
           return 1;
         }

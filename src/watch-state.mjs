@@ -40,6 +40,11 @@ const LOCK_TRIES = 4;
 const LOCK_RETRY_MS = 50;
 const NAME_DIRECTORY = /^w-([a-z0-9_-]{1,40})$/;
 const INSTANCE_PATTERN = /^[0-9a-f]{16}$/;
+// A request to a run of a watcher: to stop, or to stop now.
+const REQUEST_PATTERN = /^(?:stop|now)-/;
+// The longest a run may say it needs to stop, in seconds: its programs'
+// times, at their largest, and the rest of an ending.
+export const WATCH_STOP_WITHIN_S = 630;
 
 export class WatchNameTaken extends Error {
   constructor(name) {
@@ -490,11 +495,15 @@ export async function openWatchStore({ root, name }) {
             { def, here, gone },
           ]),
         ),
+        // A program was under way when this was saved, and nothing was
+        // saved after it.
+        unfinished: saved.unfinished === true,
       };
     },
     // triggers: Map of name -> { def, here: [id], gone: [id] }, each list
-    // from the key seen longest ago to the latest.
-    async save({ triggers }) {
+    // from the key seen longest ago to the latest. unfinished says that
+    // a program the watcher started may not have ended.
+    async save({ triggers, unfinished = false }) {
       if (closed) {
         throw new WatchStateUnusable("the state was closed");
       }
@@ -505,6 +514,7 @@ export async function openWatchStore({ root, name }) {
           check: checkValue(await store.secret()),
           savedAt: new Date().toISOString(),
           triggers: Object.fromEntries(triggers),
+          ...(unfinished ? { unfinished: true } : {}),
         })}\n`,
       );
     },
@@ -512,6 +522,8 @@ export async function openWatchStore({ root, name }) {
     // stop: a file addressed to it, written by a command that cannot
     // hold the lock. A request addressed to another run of the name,
     // which is no longer there, is removed.
+    // Resolves to "now" where the request is to stop without waiting for
+    // a program, to true for a plain one, and to false for none.
     async stopRequested(instance) {
       if (closed) {
         return false;
@@ -523,9 +535,11 @@ export async function openWatchStore({ root, name }) {
             // The name may be another's by now, and so may the requests.
             break;
           }
-          if (entry === `stop-${instance}`) {
-            asked = true;
-          } else if (entry.startsWith("stop-")) {
+          if (entry === `now-${instance}`) {
+            asked = "now";
+          } else if (entry === `stop-${instance}`) {
+            asked ||= true;
+          } else if (REQUEST_PATTERN.test(entry)) {
             await unlink(path.join(directory, entry)).catch(() => {});
           }
         }
@@ -541,7 +555,7 @@ export async function openWatchStore({ root, name }) {
     // and those for watchers of this name that are no longer there.
     async clearStopRequests() {
       for (const entry of await readdir(directory).catch(() => [])) {
-        if (entry.startsWith("stop-")) {
+        if (REQUEST_PATTERN.test(entry)) {
           await unlink(path.join(directory, entry)).catch(() => {});
         }
       }
@@ -636,7 +650,17 @@ export async function watchHolder({ root, name }) {
   const record = running
     ? await readJson(path.join(watchNameDirectory(root, name), "run.json"))
     : null;
-  return { running, instance: recordInstance(record) };
+  const within = record?.stopWithin;
+  return {
+    running,
+    instance: recordInstance(record),
+    // How long that run says its ending may take, where it runs programs.
+    // Only a wait is decided by it, and that within bounds.
+    stopWithin:
+      Number.isInteger(within) && within >= 1 && within <= WATCH_STOP_WITHIN_S
+        ? within
+        : null,
+  };
 }
 
 // What is kept for a name, for a person: whether a watcher runs under it
@@ -688,20 +712,23 @@ export async function inspectWatch({ root, name }) {
   };
 }
 
-function stopRequestFile(root, name, instance) {
+function stopRequestFile(root, name, instance, now = false) {
   if (!INSTANCE_PATTERN.test(String(instance))) {
     throw new WatchStateUnusable("that is not a run of a watcher");
   }
-  return path.join(watchNameDirectory(root, name), `stop-${instance}`);
+  return path.join(
+    watchNameDirectory(root, name),
+    `${now ? "now" : "stop"}-${instance}`,
+  );
 }
 
-// Asks one run of a watcher to stop: a file addressed to it, which it
-// looks for. Made new, and never opened where something else is: a pipe
+// Asks one run of a watcher to stop, or with now to stop without waiting
+// for a program it runs: a file addressed to it, which it looks for. Made new, and never opened where something else is: a pipe
 // in its place would hold whoever opens it. Resolves to whether the
 // request is there: not when the run has gone meanwhile, and its
 // directory with it.
-export async function requestWatchStop({ root, name, instance }) {
-  const file = stopRequestFile(root, name, instance);
+export async function requestWatchStop({ root, name, instance, now = false }) {
+  const file = stopRequestFile(root, name, instance, now);
   try {
     await (await open(file, "wx", 0o600)).close();
     return true;
@@ -730,7 +757,9 @@ export async function requestWatchStop({ root, name, instance }) {
 // Takes a request back: for whoever asked, once the run it asked is gone
 // and can no longer remove it itself.
 export async function withdrawWatchStop({ root, name, instance }) {
-  await unlink(stopRequestFile(root, name, instance)).catch(() => {});
+  for (const now of [true, false]) {
+    await unlink(stopRequestFile(root, name, instance, now)).catch(() => {});
+  }
 }
 
 // Removes everything kept for a name, by one removal under the name's

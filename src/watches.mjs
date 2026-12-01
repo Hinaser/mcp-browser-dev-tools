@@ -1257,6 +1257,16 @@ export class WatchRegistry {
       event: entry.event,
       cursor: this.cursor(watch, entry.event.seq),
       queued: watch.queue.length - 1,
+      // For a caller that gave the watch a memory: which key of which
+      // trigger the event is the report of.
+      ...(entry.memo
+        ? {
+            memo: {
+              trigger: watch.set.entries.indexOf(entry.memo.entry),
+              id: entry.memo.id,
+            },
+          }
+        : {}),
     };
   }
 

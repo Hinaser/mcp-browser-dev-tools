@@ -497,4 +497,80 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.equal((await watchTabs()).length, 0);
     },
   );
+
+  await t.test(
+    "with its content allowed, a watch file's programs run: one for an event, one at the end",
+    async () => {
+      // A program that keeps what it is given: a shell script, or on
+      // Windows, where a program is an .exe, Node with a script.
+      const windows = process.platform === "win32";
+      const keep = path.join(workDir, windows ? "keep.mjs" : "keep");
+      await writeFile(
+        keep,
+        windows
+          ? 'import { writeFileSync } from "node:fs";\nlet input = "";\nprocess.stdin.on("data", (chunk) => { input += chunk; });\nprocess.stdin.on("end", () => writeFileSync(process.argv[2], input));\n'
+          : '#!/bin/sh\ncat > "$1"\n',
+        { mode: 0o755 },
+      );
+      const exec = (out) =>
+        windows ? [process.execPath, keep, out] : [keep, out];
+      const gotEvent = path.join(workDir, "got event.txt");
+      const gotEnded = path.join(workDir, "got-ended.txt");
+      const file = path.join(workDir, "mail.json");
+      const text = JSON.stringify({
+        url: `${origin}/inbox?mail`,
+        triggers: [{ name: "rows", items: ".row", fields: { text: {} } }],
+        on: {
+          event: { exec: exec(gotEvent) },
+          ended: { exec: exec(gotEnded), timeout: 10 },
+        },
+      });
+      await writeFile(file, text);
+
+      // Not allowed yet: it says how, and opens nothing.
+      const asking = run(file, []);
+      assert.equal(await asking.exited, 1);
+      const hash = createHash("sha256").update(text).digest("hex");
+      assert.match(asking.notices(), new RegExp(`--allow-exec ${hash}`));
+      assert.equal((await watchTabs()).length, 0);
+
+      const watcher = run(file, ["--allow-exec", hash]);
+      const armed = await watcher.line("armed");
+      assert.deepEqual(armed.commands, ["event", "ended"]);
+      assert.match(
+        watcher.notices(),
+        /on\.event runs .* \(sha256 [0-9a-f]{64}\) with [12] arguments?/,
+      );
+      await inWatchTab(`addRow("it's \\"quoted\\"; $(touch x) %PATH%"); 1`);
+      const event = await watcher.line("event");
+      const read = async (out) => {
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const got = await readFile(out, "utf8").catch(() => "");
+          if (got.endsWith("\n")) {
+            return got;
+          }
+          await sleep(50);
+        }
+        throw new Error(`nothing in ${out}; said ${watcher.notices()}`);
+      };
+      // The line as it was printed, and nothing of it anywhere else.
+      assert.equal(await read(gotEvent), `${JSON.stringify(event)}\n`);
+      assert.equal(event.fields.text, `it's "quoted"; $(touch x) %PATH%`);
+
+      // watch stop is how it is stopped on every system.
+      const stopped = await admin(["stop", "mail"]);
+      assert.equal(stopped.code, 0, stopped.said);
+      assert.equal(await watcher.exited, 0);
+      const ended = watcher.lines.at(-1);
+      assert.equal(ended.type, "ended");
+      assert.equal(ended.reason, "stopped");
+      assert.equal(await read(gotEnded), `${JSON.stringify(ended)}\n`);
+      assert.equal(
+        watcher.lines.some((line) => line.type === "fault"),
+        false,
+        JSON.stringify(watcher.lines),
+      );
+      assert.equal((await watchTabs()).length, 0);
+    },
+  );
 });

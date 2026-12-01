@@ -198,6 +198,7 @@ test("the lock is the system's: a holder that is killed frees the name", async (
   assert.deepEqual(await watchHolder({ root, name: "inbox" }), {
     running: true,
     instance: null,
+    stopWithin: null,
   });
   await store.close();
 });
@@ -240,7 +241,20 @@ test("seen keys are saved as keyed hashes and read back", async (t) => {
     triggers: new Map([
       ["rows", { def: definition, here: [id], gone: [gone] }],
     ]),
+    unfinished: false,
   });
+  // The word that a program was under way is kept only while it is.
+  await store.save({
+    triggers: new Map([["rows", { def: definition, here: [id], gone: [] }]]),
+    unfinished: true,
+  });
+  assert.equal((await store.load()).unfinished, true);
+  await store.save({
+    triggers: new Map([
+      ["rows", { def: definition, here: [id], gone: [gone] }],
+    ]),
+  });
+  assert.equal((await store.load()).unfinished, false);
   // Nothing of the page is in the file: not the key, not the URL.
   const text = await readFile(path.join(store.directory, "state.json"), "utf8");
   assert.doesNotMatch(text, /invoice|mail\.example|\.row/);
@@ -544,6 +558,7 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   assert.deepEqual(await watchHolder({ root, name: "mail" }), {
     running: false,
     instance: null,
+    stopWithin: null,
   });
   const instance = "fedcba9876543210";
   const store = await opened(t, { root, name: "mail" });
@@ -551,11 +566,13 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   assert.deepEqual(await watchHolder({ root, name: "mail" }), {
     running: true,
     instance: null,
+    stopWithin: null,
   });
   await store.writeRecord({ instance, pid: process.pid, startedAt: "now" });
   assert.deepEqual(await watchHolder({ root, name: "mail" }), {
     running: true,
     instance,
+    stopWithin: null,
   });
   assert.equal(await store.stopRequested(instance), false);
 
@@ -577,6 +594,45 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   await requestWatchStop({ root, name: "mail", instance });
   await store.clearStopRequests();
   assert.equal(await store.stopRequested(instance), false);
+
+  // A request to stop now is a second file, heard as "now" with or
+  // without the plain one, and removed with it.
+  assert.equal(
+    await requestWatchStop({ root, name: "mail", instance, now: true }),
+    true,
+  );
+  assert.equal(await store.stopRequested(instance), "now");
+  await requestWatchStop({ root, name: "mail", instance });
+  await requestWatchStop({
+    root,
+    name: "mail",
+    instance: "1".repeat(16),
+    now: true,
+  });
+  assert.equal(await store.stopRequested(instance), "now");
+  assert.deepEqual((await readdir(store.directory)).sort(), [
+    `now-${instance}`,
+    "run.json",
+    `stop-${instance}`,
+  ]);
+  await withdrawWatchStop({ root, name: "mail", instance });
+  assert.equal(await store.stopRequested(instance), false);
+  await requestWatchStop({ root, name: "mail", instance, now: true });
+  await store.clearStopRequests();
+  assert.equal(await store.stopRequested(instance), false);
+
+  // How long its ending may take is the run's to say, within bounds.
+  for (const [stopWithin, heard] of [
+    [90, 90],
+    [630, 630],
+    [631, null],
+    [0, null],
+    [1.5, null],
+    ["90", null],
+  ]) {
+    await store.writeRecord({ instance, stopWithin });
+    assert.equal((await watchHolder({ root, name: "mail" })).stopWithin, heard);
+  }
 
   // A run that has gone, and its directory with it, is not asked, and
   // that is not an error.

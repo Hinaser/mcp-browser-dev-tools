@@ -203,3 +203,162 @@ test("a new tab goes on from what the tab before knew, its guards included", asy
   assert.equal(store.saves, 2);
   assert.deepEqual(store.saved.triggers.get("rows").here, ["a", "x"]);
 });
+
+test("a key that is held is left out of what is saved until it was let go as often", async () => {
+  const store = fakeStore();
+  const memory = await open(store);
+  const [entry] = memory.memory.entries;
+  // What the registry adds when the watch is armed.
+  memory.memory.snapshot = () => [
+    {
+      name: "rows",
+      here: [...entry.seen].filter(([, here]) => here).map(([key]) => key),
+      gone: [...entry.seen].filter(([, here]) => !here).map(([key]) => key),
+      acted: [],
+      runs: [],
+      off: false,
+    },
+  ];
+  await memory.armed();
+  entry.seen.set(id("a"), true);
+  entry.seen.set(id("b"), true);
+  entry.seen.set(id("c"), false);
+  memory.hold({ trigger: 0, id: id("b") });
+  memory.hold({ trigger: 0, id: id("b") });
+  memory.hold({ trigger: 0, id: id("c") });
+  await memory.save();
+  assert.deepEqual(store.saved.triggers.get("rows"), {
+    def: definition,
+    here: [id("a")],
+    gone: [],
+  });
+  assert.equal(store.saved.unfinished, false);
+
+  // A new tab's memory has them all the same: seen, and not reported
+  // again.
+  const carried = memory.carryOver();
+  assert.deepEqual(
+    [...carried.entries[0].seen.keys()].sort(),
+    [id("a"), id("b"), id("c")].sort(),
+  );
+
+  // One of two lines of b got its program: the other still waits.
+  memory.release({ trigger: 0, id: id("b") });
+  await memory.began();
+  assert.deepEqual(store.saved.triggers.get("rows").here, [id("a")]);
+  assert.equal(store.saved.unfinished, true);
+  await memory.ended();
+  assert.equal(store.saved.unfinished, false);
+  memory.release({ trigger: 0, id: id("b") });
+  memory.release({ trigger: 0, id: id("c") });
+  // Let go once more than held: nothing to undo.
+  memory.release({ trigger: 0, id: id("c") });
+  await memory.began();
+  assert.deepEqual(store.saved.triggers.get("rows"), {
+    def: definition,
+    here: [id("a"), id("b")],
+    gone: [id("c")],
+  });
+});
+
+test("a line that got no program keeps its key off the disk until a later line of the key gets one", async () => {
+  const store = fakeStore();
+  const memory = await open(store);
+  const [entry] = memory.memory.entries;
+  const acted = [];
+  memory.memory.snapshot = () => [
+    {
+      name: "rows",
+      here: [...entry.seen.keys()],
+      gone: [],
+      acted: [...acted],
+      runs: [],
+      off: false,
+    },
+  ];
+  await memory.armed();
+  const saved = async () => {
+    await memory.save();
+    return store.saved.triggers.get("rows").here;
+  };
+  const key = { trigger: 0, id: id("k") };
+  // A line of the key: held when it was taken, with a number of its own.
+  const line = () => ({ ...key, hold: memory.hold(key) });
+  entry.seen.set(id("k"), true);
+  // Refused by a full lane.
+  const refused = line();
+  memory.miss(refused);
+  memory.release(refused);
+  assert.deepEqual(await saved(), []);
+  // The item came back, and this line gets its program: one hold, one
+  // release, and the key is kept.
+  const second = line();
+  assert.deepEqual(await saved(), []);
+  memory.release(second);
+  assert.deepEqual(await saved(), [id("k")]);
+
+  // The later of two lines that wait is missed: the miss outlasts both.
+  const older = line();
+  const later = line();
+  memory.miss(later);
+  memory.release(later);
+  memory.release(older);
+  assert.deepEqual(await saved(), []);
+  // The older of two is missed after its hold was let go, as where its
+  // program could not be started: that says nothing about the later
+  // one, which gets its program and is kept.
+  const failed = line();
+  const waiting = line();
+  memory.release(failed);
+  memory.miss(failed);
+  assert.deepEqual(await saved(), []);
+  memory.release(waiting);
+  assert.deepEqual(await saved(), [id("k")]);
+  // Missed after its hold was let go, with no other line of the key.
+  const alone = line();
+  memory.release(alone);
+  assert.deepEqual(await saved(), [id("k")]);
+  memory.miss(alone);
+  assert.deepEqual(await saved(), []);
+
+  // What a reaction acted on is kept whatever waits: its action must
+  // not be sent again. A new tab's memory knows it was acted on, too.
+  acted.push(id("k"));
+  assert.deepEqual(await saved(), [id("k")]);
+  const carried = memory.carryOver();
+  assert.deepEqual(carried.entries[0].acted, [id("k")]);
+  carried.snapshot = () => [
+    {
+      name: "rows",
+      here: [id("k")],
+      gone: [],
+      acted: [...carried.entries[0].acted],
+      runs: [],
+      off: false,
+    },
+  ];
+  await memory.armed();
+  assert.deepEqual(store.saved.triggers.get("rows").here, [id("k")]);
+});
+
+test("the word of a program that was under way is kept until this run has said it", async () => {
+  const store = fakeStore({
+    triggers: new Map([["rows", { def: definition, here: [], gone: [] }]]),
+    unfinished: true,
+  });
+  const memory = await open(store);
+  memory.memory.snapshot = () => [
+    { name: "rows", here: [], gone: [], runs: [], off: false },
+  ];
+  assert.equal(memory.unknown, true);
+  // Kept through the save at arming: a run that dies before it has said
+  // so leaves the word for the next one.
+  await memory.armed();
+  assert.equal(store.saved.unfinished, true);
+  await memory.said();
+  assert.equal(memory.unknown, false);
+  assert.equal(store.saved.unfinished, false);
+
+  const none = await open(fakeStore());
+  assert.equal(none.unknown, false);
+});

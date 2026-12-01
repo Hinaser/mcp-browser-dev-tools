@@ -1,12 +1,22 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 
 import { createBrowserAdapter } from "./browser-adapter.mjs";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { WATCH_ADMIN_COMMANDS, runWatchAdmin } from "./watch-admin.mjs";
+import {
+  WATCH_EXEC_KINDS,
+  WATCH_EXEC_LIMITS,
+  createLane,
+  inspectProgram,
+  programUnchanged,
+  readOn,
+  startProgram,
+} from "./watch-exec.mjs";
 import { openWatchMemory } from "./watch-memory.mjs";
 import {
   WatchNameTaken,
@@ -22,9 +32,9 @@ import {
 
 // The watch command: one watch in one process, with no agent. It opens a
 // tab of its own in the browser that is running, reads it as the watch tool
-// does, and prints what happens as JSON lines until it is stopped. It runs
-// no command, and it acts on the page only where the owner allowed the
-// content of the watch file by its hash.
+// does, and prints what happens as JSON lines until it is stopped. It acts
+// on the page, and starts the programs the watch file names, only where
+// the owner allowed the content of the file by its hash.
 
 export const WATCH_FILE_BYTES = 64 * 1024;
 export const WATCH_EXIT = { ok: 0, failed: 1, ended: 3, timeout: 124 };
@@ -36,12 +46,14 @@ const FILE_FIELDS = [
   "readyTimeoutMs",
   "triggers",
   "afterGap",
+  "on",
 ];
 const VALUE_OPTIONS = [
   "name",
   "timeout",
   "heartbeat",
   "allow-steps",
+  "allow-exec",
   "exit-with-pid",
 ];
 const FLAG_OPTIONS = [
@@ -126,7 +138,7 @@ export async function readWatchPlan(positional, options) {
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> | rm <name>",
+      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name>",
     );
   }
   const [file] = files;
@@ -210,9 +222,16 @@ export async function readWatchPlan(positional, options) {
       throw new Error("--exit-with-pid takes the id of a process");
     }
   }
-  const { afterGap = "baseline", ...armFields } = definition;
+  const { afterGap = "baseline", on: onField, ...armFields } = definition;
   if (afterGap !== "baseline" && afterGap !== "fire") {
     throw new Error('afterGap in the watch file must be "baseline" or "fire"');
+  }
+  // The programs the file names for its lines.
+  const on = readOn(onField);
+  if (on && flags.once === true) {
+    throw new Error(
+      "a watch file with on does not go with --once: the wait has its exit code, and what started it runs the next program",
+    );
   }
 
   const name =
@@ -242,9 +261,23 @@ export async function readWatchPlan(positional, options) {
     );
   }
 
+  // Programs are allowed the same way, by an option of their own.
+  const allowedExec = flags["allow-exec"];
+  if (allowedExec !== undefined && allowedExec !== hash) {
+    throw new Error(
+      `--allow-exec takes the SHA-256 of the watch file as it is now: ${hash}`,
+    );
+  }
+  if (on && allowedExec === undefined && !dryRun) {
+    throw new Error(
+      `this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec ${hash}`,
+    );
+  }
+
   return {
     name,
     acting,
+    on,
     once: flags.once === true,
     dryRun,
     reconnect: flags.reconnect === true,
@@ -446,6 +479,9 @@ export async function runWatchCommand({
   Registry = WatchRegistry,
   openStore = openWatchStore,
   processAlive = defaultProcessAlive,
+  spawnProgram = undefined,
+  platform = process.platform,
+  homeDirectory = os.homedir(),
 } = {}) {
   // What is kept for watch names is listed, stopped and removed by
   // commands of their own. (A watch file with such a name is ./ls.)
@@ -472,11 +508,13 @@ export async function runWatchCommand({
     lostTabsMs,
     stopLookMs,
     pidLookMs,
+    exec: execLimitsGiven,
     ...registryLimits
   } = {
     ...WATCH_COMMAND_LIMITS,
     ...limits,
   };
+  const execLimits = { ...WATCH_EXEC_LIMITS, ...execLimitsGiven };
   // Nobody may be reading the notices: that is no reason to fail, now or
   // when a notice fails after the command has returned.
   let noticesGone = false;
@@ -503,6 +541,9 @@ export async function runWatchCommand({
   let store = null;
   let remembered = null;
   let prepared;
+  // The programs of the file's on, each as it was found at the start:
+  // { exec, timeoutMs, path, sha256, size, id } by kind, or null.
+  let programs = null;
   try {
     plan = await readWatchPlan(positional, options);
     const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
@@ -537,6 +578,34 @@ export async function runWatchCommand({
     });
     // The file's own mistakes are said in full, before a tab is opened.
     prepared = registry.prepare(plan.arm, undefined);
+    // So are its programs': each is looked at now, and what was found
+    // is what may run. The command has not started until this is done.
+    if (plan.on) {
+      programs = {};
+      for (const kind of WATCH_EXEC_KINDS.filter((kind) => plan.on[kind])) {
+        const { exec, timeoutMs } = plan.on[kind];
+        let found;
+        try {
+          found = await inspectProgram(exec[0], {
+            platform,
+            limits: execLimits,
+          });
+        } catch (error) {
+          if (!error.refused) {
+            throw error;
+          }
+          throw new Error(
+            `the program of on.${kind}, ${exec[0]}, cannot be used: ${error.message}`,
+            { cause: error },
+          );
+        }
+        programs[kind] = { exec, timeoutMs, ...found };
+        const count = exec.length - 1;
+        notice(
+          `watch ${plan.name}: on.${kind} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`,
+        );
+      }
+    }
   } catch (error) {
     notice(`watch: ${error.message}`);
     return WATCH_EXIT.failed;
@@ -561,9 +630,21 @@ export async function runWatchCommand({
         .then(resolve, reject)
         .finally(() => stop.signal.removeEventListener("abort", onStop));
     });
+  // The lane the lines wait in for their programs, and how many lines
+  // that have a program by the file did not get it started.
+  let lane = null;
+  let unrun = 0;
+  // No program is started once the command is ending: what waits is
+  // counted.
+  const closeLane = () => {
+    if (lane) {
+      unrun += lane.close().length;
+    }
+  };
   const finish = (reason, code, extra = {}) => {
     if (!ending) {
       ending = { reason, code, at: Date.now(), ...extra };
+      closeLane();
       stop.abort();
     }
   };
@@ -595,6 +676,20 @@ export async function runWatchCommand({
         instance,
         pid: process.pid,
         startedAt: new Date(startedAt).toISOString(),
+        // How long its ending may take, for watch stop: the program that
+        // is running, the one of on.ended, and the rest of an ending.
+        ...(programs
+          ? {
+              stopWithin:
+                30 +
+                Math.max(
+                  programs.event?.timeoutMs ?? 0,
+                  programs.fault?.timeoutMs ?? 0,
+                ) /
+                  1000 +
+                (programs.ended?.timeoutMs ?? 0) / 1000,
+            }
+          : {}),
       });
     } catch (error) {
       throw error instanceof WatchNameTaken
@@ -643,15 +738,38 @@ export async function runWatchCommand({
   // acted on, so that an item is not acted on again because its page
   // showed it a moment after the new tab's baseline was taken. Nothing
   // else: what is on the new page is the baseline.
+  // Where the file has on.event, the keys whose event line was taken go
+  // on the same way while their item has not been seen to leave: their
+  // program ran or waits, and is not to run again for the same
+  // appearance.
+  const lineKeys = prepared.triggers.map(() => new Set());
   const guardsOnly = (left) => ({
-    entries: prepared.triggers.map((trigger, index) => ({
-      seen: new Map((left?.[index]?.acted ?? []).map((id) => [id, true])),
-      // Still acted on in the tab after next, if this one is lost too.
-      acted: left?.[index]?.acted ?? [],
-      resumed: false,
-      runs: left?.[index]?.runs ?? [],
-      off: left?.[index]?.off ?? false,
-    })),
+    entries: prepared.triggers.map((trigger, index) => {
+      // A key that was seen to leave is new when it comes back, unless
+      // its trigger never reports a key twice.
+      const known = new Set([
+        ...(left?.[index]?.here ?? []),
+        ...((trigger.refire ?? "onReturn") === "never"
+          ? (left?.[index]?.gone ?? [])
+          : []),
+      ]);
+      for (const id of lineKeys[index]) {
+        if (!known.has(id)) {
+          lineKeys[index].delete(id);
+        }
+      }
+      const acted = [
+        ...new Set([...(left?.[index]?.acted ?? []), ...lineKeys[index]]),
+      ];
+      return {
+        seen: new Map(acted.map((id) => [id, true])),
+        // Still acted on in the tab after next, if this one is lost too.
+        acted,
+        resumed: false,
+        runs: left?.[index]?.runs ?? [],
+        off: left?.[index]?.off ?? false,
+      };
+    }),
   });
   // The triggers that go on from keys they knew, by the memory a watch
   // was armed with.
@@ -697,9 +815,204 @@ export async function runWatchCommand({
   };
   // The event line that was being written when the command began to end.
   let lastWrite = null;
+  // Lines are numbered by the command, so that the numbers go on from one
+  // tab to the next: seqBase is what the lines of the tabs before took,
+  // and the lines the command wrote of its own since; lastSeq is the last
+  // number given.
+  let seqBase = 0;
+  let lastSeq = 0;
+  // The program that is running, if one is.
+  let current = null;
+  // watch stop --now: the program is ended and no other is started.
+  let stopNow = false;
+  // The save that takes the word of an unknown program off the disk, and
+  // whether the command is past the point where one may still start.
+  let saidSave = null;
+  let closing = false;
+  // The kinds whose program was found changed: not run again.
+  const off = {};
+  // Looks for a request of watch stop, one look at a time.
+  let look = Promise.resolve(false);
+  const stopAsked = () => {
+    look = look
+      .then(() => store?.stopRequested(instance) ?? false)
+      .catch(() => false);
+    return look;
+  };
+  const heardStop = (asked) => {
+    if (asked === "now" && !stopNow) {
+      stopNow = true;
+      current?.end();
+    }
+    if (asked) {
+      finish("stopped", WATCH_EXIT.ok);
+    }
+  };
+  // Gives a line to the lane, to wait for its program, where the file
+  // names one for lines of its kind. memo is the key an event reports.
+  function offer(kind, line, memo = null) {
+    if (!lane || !programs[kind]) {
+      return;
+    }
+    const answer = off[kind]
+      ? "off"
+      : lane.offer({
+          kind,
+          text: `${JSON.stringify(line)}\n`,
+          seq: line.seq,
+          memo,
+        });
+    if (answer !== "queued") {
+      missed(memo);
+      if (answer === "overflow") {
+        notice(
+          `watch ${name}: ${execLimits.waiting} lines wait for their program; those that come now get none`,
+        );
+        laneFault({ kind: "exec-overflow" }, { dispatch: false });
+      }
+    }
+  }
+  // A line that was to get a program and does not: counted, and where
+  // keys are kept its key stays off the disk, so that the next run finds
+  // its item again. held says that the line's hold is still to be let go.
+  function missed(memo, { held = true } = {}) {
+    unrun += 1;
+    if (memo && remembered) {
+      remembered.miss(memo);
+      if (held) {
+        remembered.release(memo);
+      }
+    }
+  }
+  // Fault lines of the command's own that were handed to stdout and are
+  // to get the program of on.fault once they were taken.
+  const owedFaults = new Set();
+  // A fault line of the command's own, about a program. It takes the next
+  // number, and runs the program of on.fault unless dispatch says not to.
+  // Resolves to whether the line was taken.
+  function laneFault(fault, { dispatch = true } = {}) {
+    seqBase += 1;
+    lastSeq += 1;
+    const line = { type: "fault", name, at: stamp(), seq: lastSeq, fault };
+    const taken = writer.write(line);
+    const owed = dispatch && Boolean(lane && programs.fault);
+    if (plan.exitOnFault || ending) {
+      // The line that ends the watcher gets no program, nor does one
+      // that is written while it ends.
+      unrun += owed ? 1 : 0;
+      if (plan.exitOnFault) {
+        finish("fault", WATCH_EXIT.ended);
+      }
+    } else if (owed) {
+      // Counted as not run by the ending, if the ending comes before
+      // stdout has taken the line.
+      const waiting = {};
+      owedFaults.add(waiting);
+      void taken.then((ok) => {
+        if (!owedFaults.delete(waiting)) {
+          return;
+        }
+        if (ok === true) {
+          offer("fault", line);
+        } else {
+          unrun += 1;
+        }
+      });
+    }
+    return taken;
+  }
+  // Runs the program of one line: looked at again first, and where keys
+  // are kept, written down before it starts.
+  async function runItem({ kind, text, seq, memo }) {
+    const program = programs[kind];
+    if (ending || off[kind]) {
+      missed(memo);
+      return;
+    }
+    const unchanged = await programUnchanged(program, {
+      platform,
+      limits: execLimits,
+    });
+    if (!unchanged && !off[kind]) {
+      off[kind] = true;
+      missed(memo);
+      notice(
+        `watch ${name}: the program of on.${kind} is not what it was when the watcher started; it is not run again`,
+      );
+      // A fault of on.fault's own program runs nothing.
+      laneFault(
+        { kind: "exec-changed", on: kind },
+        { dispatch: kind !== "fault" },
+      );
+      return;
+    }
+    // A request to stop that is there is heard before anything is
+    // written down for this line.
+    heardStop(await stopAsked());
+    if (ending || off[kind]) {
+      missed(memo);
+      return;
+    }
+    if (remembered) {
+      if (memo) {
+        remembered.release(memo);
+      }
+      try {
+        await remembered.began();
+      } catch {
+        // Said by saveFailed, which ends the command.
+        unrun += 1;
+        return;
+      }
+      // A request that came while that was written is heard now.
+      heardStop(await stopAsked());
+      if (ending) {
+        // The command began to end while that was written: no program
+        // is started now, and the key is taken off the disk again.
+        missed(memo, { held: false });
+        await remembered.ended().catch(() => {});
+        return;
+      }
+    }
+    current = startProgram({
+      file: program.path,
+      args: program.exec.slice(1),
+      input: text,
+      timeoutMs: program.timeoutMs,
+      cwd: homeDirectory,
+      env,
+      platform,
+      ...(spawnProgram ? { spawn: spawnProgram } : {}),
+      limits: execLimits,
+    });
+    const result = await current.done;
+    current = null;
+    if (!result.ok && result.reason === "spawn") {
+      // It never started: the line did not get its program.
+      missed(memo, { held: false });
+    }
+    await remembered?.ended().catch(() => {});
+    if (!result.ok) {
+      laneFault(
+        {
+          kind: "exec-failed",
+          on: kind,
+          of: seq,
+          reason: result.reason,
+          ...(result.code === undefined ? {} : { code: result.code }),
+        },
+        { dispatch: kind !== "fault" },
+      );
+    }
+  }
+  if (programs && !plan.dryRun) {
+    lane = createLane({ waiting: execLimits.waiting, run: runItem });
+  }
   let signalled = false;
   const forgetSignals = onSignal((signal) => {
     if (signalled) {
+      // What it started is not left running behind it.
+      current?.endNow();
       exitNow(STOP_SIGNALS[signal] ?? 143);
       return;
     }
@@ -718,24 +1031,23 @@ export async function runWatchCommand({
       ),
     );
   }
+  // watch stop asks through a file addressed to this run. A watcher that
+  // runs programs goes on looking while it ends: it may be waiting for
+  // one, and be told to stop now.
+  let stopLook = null;
   if (!plan.dryRun) {
-    // watch stop asks through a file addressed to this run.
     let looking = false;
-    timers.push(
-      setInterval(async () => {
-        if (looking || ending || !store) {
-          return;
-        }
-        looking = true;
-        try {
-          if (await store.stopRequested(instance)) {
-            finish("stopped", WATCH_EXIT.ok);
-          }
-        } finally {
-          looking = false;
-        }
-      }, stopLookMs),
-    );
+    stopLook = setInterval(async () => {
+      if (looking || !store || (ending && (!lane || stopNow))) {
+        return;
+      }
+      looking = true;
+      try {
+        heardStop(await stopAsked());
+      } finally {
+        looking = false;
+      }
+    }, stopLookMs);
   }
   if (plan.exitWithPid !== null) {
     const look = () => {
@@ -788,17 +1100,29 @@ export async function runWatchCommand({
       // written whatever happens to the others.
       armedOnce = true;
       // Nothing of the reading is written once the command is ending.
-      const written =
+      const write = async (line) =>
         !ending &&
-        (await writeReading(read, {
+        (await unlessStopped(writer.write(line))) === true &&
+        !ending;
+      // The programs a real start would run, as they were found.
+      let written = !ending;
+      for (const kind of Object.keys(programs ?? {})) {
+        written &&= await write({
+          type: "program",
           name,
-          stamp,
-          write: async (line) =>
-            !ending &&
-            (await unlessStopped(writer.write(line))) === true &&
-            !ending,
-          maxBytes: registry.limits.eventBytes,
-        }));
+          at: stamp(),
+          on: kind,
+          path: programs[kind].path,
+          sha256: programs[kind].sha256,
+          arguments: programs[kind].exec.length - 1,
+        });
+      }
+      written &&= await writeReading(read, {
+        name,
+        stamp,
+        write,
+        maxBytes: registry.limits.eventBytes,
+      });
       if (written) {
         finish(
           "read",
@@ -812,9 +1136,6 @@ export async function runWatchCommand({
       let memory =
         remembered?.memory ?? (plan.reconnect ? guardsOnly(null) : null);
       let armArgs = plan.arm;
-      // Lines are numbered by the command, so that the numbers go on from
-      // one tab to the next: what the lines of the tabs before took.
-      let seqBase = 0;
       // When tabs were lost, for the loop guard.
       const lost = [];
       let recovering = false;
@@ -888,6 +1209,7 @@ export async function runWatchCommand({
         watching = true;
         if (recovering) {
           seqBase += 1;
+          lastSeq = seqBase;
           notice(`watch ${name}: watching again`);
         }
         await unlessStopped(
@@ -901,6 +1223,7 @@ export async function runWatchCommand({
               ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
               ...(armed.reactions ? { reactions: armed.reactions } : {}),
               ...(armed.wakeups === false ? { wakeups: false } : {}),
+              ...(lane ? { commands: Object.keys(programs) } : {}),
               ...(remembered
                 ? {
                     afterGap: "fire",
@@ -915,6 +1238,16 @@ export async function runWatchCommand({
             { unless: () => ending !== null },
           ),
         );
+        if (remembered?.unknown && !ending) {
+          // A program of the run before was under way when that run
+          // went, and nothing says how it ended. Said once: the word of
+          // it is taken off the disk when this line was taken.
+          void laneFault({ kind: "exec-unknown" }).then((taken) => {
+            if (taken === true && !closing) {
+              saidSave = remembered.said().catch(() => {});
+            }
+          });
+        }
         let { cursor } = armed;
         // The end of this tab's watch, where the command goes on from it.
         let lostTab = null;
@@ -939,24 +1272,39 @@ export async function runWatchCommand({
             }
             break;
           }
-          const writing = writer.write(
-            eventLine(name, { ...event, seq: seqBase + event.seq }),
-          );
+          lastSeq = seqBase + event.seq;
+          const line = eventLine(name, { ...event, seq: lastSeq });
+          // The line has a program by the file.
+          const kind = lane && programs[line.type] ? line.type : null;
+          const writing = writer.write(line);
           const taken = await unlessStopped(writing);
           // Acknowledged, by the next pull, only once its line was taken.
           if (ending || !taken) {
             // It may still be taken while the command ends.
-            lastWrite = { writing, seq: event.seq };
+            lastWrite = { writing, seq: event.seq, kind };
             break;
           }
           cursor = got.cursor;
+          if (kind === "event" && got.memo) {
+            if (remembered) {
+              // Seen from now on, and kept only once its program is
+              // about to start.
+              got.memo.hold = remembered.hold(got.memo);
+            } else {
+              lineKeys[got.memo.trigger].add(got.memo.id);
+            }
+          }
           // Taken: where keys are kept, this one is seen from now on.
           registry.acknowledged(cursor);
           if (plan.exitOnFault && event.fault) {
-            // For a supervisor that is to look at any fault.
+            // For a supervisor that is to look at any fault. The line
+            // that ends the watcher gets no program.
+            unrun += kind ? 1 : 0;
             finish("fault", WATCH_EXIT.ended);
           } else if (plan.once && countsForOnce(event)) {
             finish("stopped", WATCH_EXIT.ok);
+          } else if (kind) {
+            offer(kind, line, got.memo ?? null);
           }
         }
         if (ending || !lostTab) {
@@ -983,15 +1331,20 @@ export async function runWatchCommand({
           break;
         }
         notice(`watch ${name}: its tab or the browser went; reconnecting`);
-        await unlessStopped(
-          writer.write({
-            type: "fault",
-            name,
-            at: lostTab.at,
-            seq: seqBase,
-            fault: { kind: "tab-lost" },
-          }),
-        );
+        lastSeq = seqBase;
+        const lostLine = {
+          type: "fault",
+          name,
+          at: lostTab.at,
+          seq: seqBase,
+          fault: { kind: "tab-lost" },
+        };
+        if ((await unlessStopped(writer.write(lostLine))) === true) {
+          offer("fault", lostLine);
+        } else if (lane && programs.fault) {
+          // Handed over as the command began to end: no program for it.
+          unrun += 1;
+        }
         // What the last tab knew goes on: with saved keys, the keys, so
         // that what came meanwhile is late; without, only what the guards
         // count, and what is on the new page is the baseline whatever
@@ -1042,6 +1395,7 @@ export async function runWatchCommand({
         code: WATCH_EXIT.failed,
         at: Date.now(),
       };
+      closeLane();
       stop.abort();
     }
   }
@@ -1071,10 +1425,18 @@ export async function runWatchCommand({
         );
       }),
     ]).finally(() => clearTimeout(timer));
-    if (taken === true) {
+    // Not where the line is an event that was to get a program: its key
+    // stays unkept, so that the next start finds it again.
+    if (taken === true && lastWrite.kind !== "event") {
       remembered.memory.taken?.(lastWrite.seq);
     }
   }
+  // A line that was handed over as the command began to end gets no
+  // program.
+  unrun += lastWrite?.kind ? 1 : 0;
+  // The program that is running is waited for: its own time, and the
+  // kill after it, bound the wait. watch stop --now cuts it short.
+  await lane?.running;
   // What the watch has seen is saved before its last line says it ended.
   // A watch that was never armed has seen nothing that counts.
   if (remembered && !(await remembered.close({ save: armedOnce }))) {
@@ -1088,25 +1450,98 @@ export async function runWatchCommand({
       byReader: false,
     };
   }
-  if (ending.reason && !writer.gone) {
-    void writer.write({
-      type: "ended",
-      name,
-      at: stamp(),
-      reason: ending.reason,
-      ...(ending.error ? { error: ending.error } : {}),
-    });
+  // Fault lines that stdout has not taken yet get no program any more.
+  unrun += owedFaults.size;
+  owedFaults.clear();
+  const endedLine = ending.reason
+    ? {
+        type: "ended",
+        name,
+        at: stamp(),
+        reason: ending.reason,
+        ...(ending.error ? { error: ending.error } : {}),
+        ...(unrun > 0 ? { unrun } : {}),
+      }
+    : null;
+  if (endedLine && !writer.gone) {
+    void writer.write(endedLine);
     notice(`watch ${name}: ended (${ending.reason})`);
   }
-  // Counted from the moment the command decided to end.
-  const taken = await writer.flushed(
-    Math.max(0, flushMs - (Date.now() - ending.at)),
-  );
+  // The program of on.ended, where there is an ended line to give it,
+  // whether or not stdout takes that line. What goes wrong with it is a
+  // notice: no line follows ended, and the reason stands.
+  const lastProgram = (async () => {
+    if (!lane || !programs.ended || !endedLine || stopNow) {
+      return;
+    }
+    const program = programs.ended;
+    if (!(await programUnchanged(program, { platform, limits: execLimits }))) {
+      notice(
+        `watch ${name}: the program of on.ended is not what it was when the watcher started; it is not run`,
+      );
+      return;
+    }
+    heardStop(await stopAsked());
+    if (stopNow) {
+      return;
+    }
+    // Where keys are kept, the disk says that a program is under way, as
+    // for the others: a watcher that dies now leaves word of it.
+    if (remembered && armedOnce) {
+      try {
+        await remembered.began();
+      } catch {
+        notice(
+          `watch ${name}: what it has seen could not be saved; the program of on.ended is not run`,
+        );
+        return;
+      }
+      heardStop(await stopAsked());
+      if (stopNow) {
+        // Told to stop now while that was written.
+        await remembered.ended().catch(() => {});
+        return;
+      }
+    }
+    current = startProgram({
+      file: program.path,
+      args: program.exec.slice(1),
+      input: `${JSON.stringify(endedLine)}\n`,
+      timeoutMs: program.timeoutMs,
+      cwd: homeDirectory,
+      env,
+      platform,
+      ...(spawnProgram ? { spawn: spawnProgram } : {}),
+      limits: execLimits,
+    });
+    const result = await current.done;
+    current = null;
+    if (remembered && armedOnce) {
+      await remembered.ended().catch(() => {});
+    }
+    if (!result.ok) {
+      notice(
+        `watch ${name}: the program of on.ended failed (${result.reason})`,
+      );
+    }
+  })();
+  // Counted from the moment the command decided to end; where it runs
+  // programs, from here, since waiting for one can take longer than that.
+  const [taken] = await Promise.all([
+    writer.flushed(
+      lane ? flushMs : Math.max(0, flushMs - (Date.now() - ending.at)),
+    ),
+    lastProgram,
+  ]);
   clearInterval(running);
+  clearInterval(stopLook);
   // No signal is taken for this run after it. (The streams' error
   // listeners stay: see lineWriter.)
   forgetSignals?.();
   writer.release();
+  // No save is under way when the name is given up, and none starts.
+  closing = true;
+  await saidSave;
   // The name is given up last: until here this watcher was still running.
   await store?.close().catch(() => {});
   if (!ending.reason || ending.byReader) {
