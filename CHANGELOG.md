@@ -38,7 +38,9 @@ release history retroactively.
   started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, and works in Chrome
   and Edge only. Such a watch is pinned to the page it was sent to (or to
   `urlPrefix`), acts on nothing while it is being armed, sends no action
-  twice for one appearance of an item, and sends nothing once it has ended.
+  twice for one appearance of an item, and sends nothing once it has ended,
+  nor while the browser reports its tab to be on a page outside the pin
+  (the page's own word is not taken for that; found by the release audit).
   Its tab is treated as focused by the browser, so that input arrives there
   in the background: the page reads as visible. A `confirm` there is
   dismissed, and the tab is never brought to the front. A reaction that
@@ -51,10 +53,17 @@ release history retroactively.
   and `--heartbeat`. It starts no program; its exit code says how it ended.
   A watch file whose steps act on the page runs only with `--allow-steps`
   and the SHA-256 of the file. It keeps nothing between runs and does not
-  reconnect. See `docs/watch-command.md`.
+  reconnect. On Windows it is stopped with Ctrl+C or Ctrl+Break. See
+  `docs/watch-command.md`.
 
 ### Changed
 
+- `get_events` leaves out of the events it returns as the browser sent
+  them anything named for headers, cookies, or a request's body. A
+  request's raw headers, in `Network.…ExtraInfo` and WebSocket handshake
+  events, hold cookies that a page's script cannot read, which
+  `get_cookies` does not return either, and a paused request's body can
+  hold a password. Found by the release audit.
 - The `watch` step of `run_steps` looks at the page when the page says it
   may have changed, on Chromium, instead of only every `everyMs`: after a
   change to its elements, a new document, or a move inside the page. A goal

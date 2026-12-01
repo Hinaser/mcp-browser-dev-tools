@@ -191,7 +191,7 @@ test("the watch command watches a page in a real browser", async (t) => {
   });
 
   await t.test(
-    "with its content allowed, a watch file's steps act, and a signal stops it",
+    "with its content allowed, a watch file's steps act, and the watcher is stopped",
     async () => {
       const file = path.join(workDir, "session.json");
       const text = JSON.stringify({
@@ -216,7 +216,14 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.match(asking.notices(), new RegExp(`--allow-steps ${hash}`));
       assert.equal((await watchTabs()).length, 0);
 
-      const watcher = run(file, ["--allow-steps", hash]);
+      // Windows has no signal a process can be asked to end with: there
+      // the watcher is left to its timeout.
+      const windows = process.platform === "win32";
+      const watcher = run(file, [
+        "--allow-steps",
+        hash,
+        ...(windows ? ["--timeout", "8"] : []),
+      ]);
       const armed = await watcher.line("armed");
       assert.equal(armed.reactions, "act");
       assert.equal(armed.urlPrefix, `${origin}/inbox`);
@@ -225,10 +232,15 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.equal(event.handled, true);
       assert.equal((await inWatchTab("window.stayed")).result, 1);
 
-      watcher.child.kill("SIGTERM");
-      assert.equal(await watcher.exited, 0);
+      if (!windows) {
+        watcher.child.kill("SIGTERM");
+      }
+      assert.equal(await watcher.exited, windows ? 124 : 0);
       assert.equal(watcher.lines.at(-1).type, "ended");
-      assert.equal(watcher.lines.at(-1).reason, "stopped");
+      assert.equal(
+        watcher.lines.at(-1).reason,
+        windows ? "timeout" : "stopped",
+      );
       assert.equal((await watchTabs()).length, 0);
     },
   );

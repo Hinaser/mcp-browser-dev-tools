@@ -11,7 +11,10 @@ import {
 } from "./handlers.mjs";
 import { validateValue } from "./json-schema.mjs";
 import { conditionSchema } from "./tool-schemas.mjs";
+import { webUrl, withinUrlPrefix } from "./url-prefix.mjs";
 import { normalizeWaitForOptions } from "./wait-for.mjs";
+
+export { withinUrlPrefix };
 
 // Watches that outlive a call: the watch tool arms one on an attached tab,
 // the server reads the page when the page says it changed, what fires is
@@ -109,29 +112,6 @@ const ARM_FIELDS = [
 
 const MAX_URL_PREFIX = 2000;
 
-function webUrl(value) {
-  try {
-    const url = new URL(value);
-    return url.protocol === "http:" || url.protocol === "https:" ? url : null;
-  } catch {
-    return null;
-  }
-}
-
-// Whether url is on prefix's origin and at or under its path: /mail/u/0
-// takes /mail/u/0 and /mail/u/0/inbox, and not /mail/u/01. The page makes
-// the same check before a reading (outsidePin in page-script.mjs).
-export function withinUrlPrefix(url, prefix) {
-  const at = webUrl(url);
-  const under = webUrl(prefix);
-  if (!at || !under || at.origin !== under.origin) {
-    return false;
-  }
-  const base = under.pathname.endsWith("/")
-    ? under.pathname
-    : `${under.pathname}/`;
-  return at.pathname === under.pathname || at.pathname.startsWith(base);
-}
 const PULL_FIELDS = ["since", "timeoutMs"];
 
 // Every step of a trigger, those inside if branches included.

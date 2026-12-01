@@ -6,6 +6,29 @@ function normalizeLimit(limit, fallback = 50) {
   return Number.isInteger(limit) && limit > 0 ? limit : fallback;
 }
 
+// A protocol event that is kept as it came, without anything named for
+// headers, cookies or a request's body: raw headers hold cookies that no
+// page script can read, a posted form can hold a password, and get_events
+// would hand them on.
+export function withoutHeadersAndCookies(value, depth = 0) {
+  if (Array.isArray(value)) {
+    return depth > 20
+      ? []
+      : value.map((entry) => withoutHeadersAndCookies(entry, depth + 1));
+  }
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+  if (depth > 20) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .filter(([key]) => !/header|cookie|postdata/i.test(key))
+      .map(([key, entry]) => [key, withoutHeadersAndCookies(entry, depth + 1)]),
+  );
+}
+
 const IN_FLIGHT_LIMIT = 500;
 // The requests a page's result depends on. Images, scripts, and styles are
 // left out, and so are long-lived connections (WebSocket, EventSource) and

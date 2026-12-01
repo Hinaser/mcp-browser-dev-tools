@@ -270,15 +270,22 @@ function countsForOnce(event) {
   );
 }
 
-// Tells listener of SIGINT and SIGTERM; what it returns stops that.
+// The signals that stop the command, and what a second one exits with.
+// SIGHUP is a terminal that was closed; SIGBREAK is Ctrl+Break on Windows,
+// where SIGTERM cannot be caught and ends the process at once.
+const STOP_SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGBREAK: 149 };
+
+// Tells listener of those signals; what it returns stops that.
 function defaultOnSignal(listener) {
-  const onInterrupt = () => listener("SIGINT");
-  const onTerminate = () => listener("SIGTERM");
-  process.on("SIGINT", onInterrupt);
-  process.on("SIGTERM", onTerminate);
+  const listeners = Object.keys(STOP_SIGNALS).map((signal) => {
+    const onSignal = () => listener(signal);
+    process.on(signal, onSignal);
+    return [signal, onSignal];
+  });
   return () => {
-    process.off("SIGINT", onInterrupt);
-    process.off("SIGTERM", onTerminate);
+    for (const [signal, onSignal] of listeners) {
+      process.off(signal, onSignal);
+    }
   };
 }
 
@@ -396,7 +403,7 @@ export async function runWatchCommand({
   let signalled = false;
   const forgetSignals = onSignal((signal) => {
     if (signalled) {
-      exitNow(signal === "SIGINT" ? 130 : 143);
+      exitNow(STOP_SIGNALS[signal] ?? 143);
       return;
     }
     signalled = true;

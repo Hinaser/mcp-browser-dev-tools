@@ -920,12 +920,131 @@ test("CdpSession does not let a press that was sent become a click once the watc
   );
 });
 
+test("CdpSession sends nothing to a watch's tab that the browser says is outside the pin", async () => {
+  const { session, sentCommands } = createInputSession({
+    pointer_target: pointerTarget,
+    select: () => ({ found: true }),
+  });
+  session.background = {
+    signal: null,
+    pin: {
+      origin: "https://mail.example",
+      urlPrefix: "https://mail.example/mail/u/0",
+    },
+  };
+  const top = (url) =>
+    session.bufferEvent("Page.frameNavigated", { frame: { id: "top", url } });
+
+  // A tab whose address the browser has not told counts as outside, and
+  // an action refused before it began says that it sent nothing.
+  await assert.rejects(session.click("button.cta"), (error) => {
+    assert.match(error.message, /outside/);
+    assert.equal(error.code, "NOTHING_SENT");
+    return true;
+  });
+  await assert.rejects(session.scroll({ deltaY: 100 }), /outside/);
+  top("https://mail.example/mail/u/0/inbox");
+  assert.equal((await session.click("button.cta")).clicked, true);
+  sentCommands.length = 0;
+
+  // The page answers as if it were inside the pin; the browser says the
+  // tab is elsewhere.
+  top("https://evil.example/mail/u/0/inbox");
+  await assert.rejects(
+    session.click("button.cta"),
+    /outside the pages its watch is pinned to/,
+  );
+  await assert.rejects(session.select("#pick", { value: "a" }), /outside/);
+  await assert.rejects(session.uploadFiles("#file", ["/tmp/a.txt"]), /outside/);
+  assert.deepEqual(sentCommands, []);
+
+  // A press that was sent inside the pin is let go, wherever its page has
+  // moved to meanwhile; nothing new is begun there.
+  top("https://mail.example/mail/u/0/inbox");
+  const sent = [];
+  session.send = async (method, params) => {
+    sent.push(params?.type ?? method);
+    if (params?.type === "mousePressed") {
+      top("https://mail.example/elsewhere");
+    }
+    return {};
+  };
+  assert.equal((await session.click("button.cta")).clicked, true);
+  assert.deepEqual(
+    sent.filter((type) => type.startsWith("mouse")),
+    ["mouseMoved", "mousePressed", "mouseReleased"],
+  );
+  await assert.rejects(session.click("button.cta"), /outside/);
+
+  // A move inside the document counts when it is the top frame's.
+  top("https://mail.example/mail/u/0/inbox");
+  session.bufferEvent("Page.navigatedWithinDocument", {
+    frameId: "child",
+    url: "https://mail.example/elsewhere",
+  });
+  assert.equal((await session.hover("button.cta")).hovered, true);
+  session.bufferEvent("Page.navigatedWithinDocument", {
+    frameId: "top",
+    url: "https://mail.example/mail/u/1/inbox",
+  });
+  await assert.rejects(session.hover("button.cta"), /outside/);
+});
+
+test("CdpSession keeps no raw headers or cookies among its events", () => {
+  const { session } = createInputSession({});
+  session.bufferEvent("Network.requestWillBeSentExtraInfo", {
+    requestId: "1",
+    headers: { Cookie: "sid=secret" },
+    associatedCookies: [{ cookie: { name: "sid", value: "secret" } }],
+  });
+  session.bufferEvent("Network.webSocketWillSendHandshakeRequest", {
+    requestId: "2",
+    request: { headers: { Cookie: "sid=secret" } },
+  });
+  session.bufferEvent("Network.webSocketHandshakeResponseReceived", {
+    requestId: "2",
+    response: {
+      status: 101,
+      headersText: "Set-Cookie: sid=secret",
+      requestHeaders: { Cookie: "sid=secret" },
+    },
+  });
+  session.bufferEvent("Fetch.requestPaused", {
+    requestId: "3",
+    request: { url: "https://example.com/login", postData: "pw=secret" },
+  });
+  session.bufferEvent("Audits.issueAdded", {
+    issue: {
+      code: "CookieIssue",
+      details: { cookieIssueDetails: { rawCookieLine: "sid=secret" } },
+    },
+  });
+
+  assert.doesNotMatch(JSON.stringify(session.bufferedEvents), /secret/);
+  // What is left of them is still there.
+  assert.deepEqual(
+    session.bufferedEvents.map(({ method, params }) => [
+      method,
+      params.requestId ?? params.issue.code,
+    ]),
+    [
+      ["Network.requestWillBeSentExtraInfo", "1"],
+      ["Network.webSocketWillSendHandshakeRequest", "2"],
+      ["Network.webSocketHandshakeResponseReceived", "2"],
+      ["Fetch.requestPaused", "3"],
+      ["Audits.issueAdded", "CookieIssue"],
+    ],
+  );
+  assert.equal(session.bufferedEvents[2].params.response.status, 101);
+});
+
 test("CdpSession sends nothing into a frame on the tab of a watch that acts", async () => {
   const { session, sentCommands } = createInputSession({});
   session.background = {
     signal: null,
     pin: { origin: "https://example.com", urlPrefix: null },
   };
+  session.topUrl = "https://example.com/inbox";
   // The real page-action runner, which is where frames are told apart.
   delete session.runPageAction;
 
@@ -1907,7 +2026,10 @@ test("CdpSession startVideo takes a first frame, starts the screencast, and reco
     assert.equal(capture.frames.length, 1);
     assert.equal(capture.frames[0].timestamp, capture.startedAt);
     const first = path.join(capture.dir, capture.frames[0].file);
-    assert.equal((await stat(first)).mode & 0o777, 0o600);
+    // Windows has no such modes: a file there is as private as its folder.
+    if (process.platform !== "win32") {
+      assert.equal((await stat(first)).mode & 0o777, 0o600);
+    }
     assert.equal(sentCommands.at(-1).method, "Page.stopScreencast");
     await assert.rejects(session.stopVideo(), /No video is recording/);
   } finally {

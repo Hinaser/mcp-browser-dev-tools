@@ -61,6 +61,7 @@
     "src/tool-schemas.mjs",
     "src/tool-sets.mjs",
     "src/upload-files.mjs",
+    "src/url-prefix.mjs",
     "src/video-output.mjs",
     "src/network-control.mjs",
     "src/tools/action-tools.mjs",
