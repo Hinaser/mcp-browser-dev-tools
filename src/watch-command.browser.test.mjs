@@ -163,6 +163,27 @@ test("the watch command watches a page in a real browser", async (t) => {
     };
     return { child, lines, exited, line, notices: () => notices };
   };
+  // watch ls, stop or rm, as another process: its exit code and what it
+  // printed.
+  const admin = (args) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [CLI, "watch", ...args], {
+        env: {
+          ...process.env,
+          MCP_BROWSER_STATE_DIR: path.join(workDir, "state"),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let out = "";
+      let said = "";
+      child.stdout.on("data", (chunk) => {
+        out += chunk;
+      });
+      child.stderr.on("data", (chunk) => {
+        said += chunk;
+      });
+      child.once("close", (code) => resolve({ code, out, said }));
+    });
   const inWatchTab = async (expression) => {
     const [tab] = await watchTabs();
     const { sessionId } = await manager.attachToTarget(tab.targetId);
@@ -374,6 +395,51 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.equal(watcher.lines[5].seq, 5);
       assert.equal((await watchTabs()).length, 0);
       assert.doesNotMatch(watcher.notices(), /invoice|127\.0\.0\.1|\.row/);
+    },
+  );
+
+  await t.test(
+    "watch ls shows a running watcher, watch stop stops it from another process, and watch rm forgets it",
+    async () => {
+      const file = path.join(workDir, "stoppable.json");
+      await writeFile(
+        file,
+        JSON.stringify({
+          url: `${origin}/inbox?stoppable`,
+          afterGap: "fire",
+          triggers: [{ name: "mail", items: ".row", fields: { text: {} } }],
+        }),
+      );
+      serverRows = 1;
+      const watcher = run(file, ["--timeout", "60"]);
+      await watcher.line("armed");
+
+      const listed = await admin(["ls"]);
+      assert.equal(listed.code, 0);
+      const line = listed.out
+        .trim()
+        .split("\n")
+        .map((text) => JSON.parse(text))
+        .find(({ name }) => name === "stoppable");
+      assert.equal(line.state, "running");
+      assert.equal(line.pid, watcher.child.pid);
+      assert.deepEqual(line.saved.keys, { mail: 1 });
+
+      // The way to stop a watcher where no signal can ask it to: its
+      // last line is written and its tab closed.
+      const refused = await admin(["rm", "stoppable"]);
+      assert.equal(refused.code, 1);
+      const stopped = await admin(["stop", "stoppable"]);
+      assert.equal(stopped.code, 0, stopped.said);
+      assert.equal(await watcher.exited, 0);
+      assert.equal(watcher.lines.at(-1).type, "ended");
+      assert.equal(watcher.lines.at(-1).reason, "stopped");
+      assert.equal((await watchTabs()).length, 0);
+
+      assert.equal((await admin(["stop", "stoppable"])).code, 1);
+      assert.equal((await admin(["rm", "stoppable"])).code, 0);
+      const after = await admin(["ls"]);
+      assert.doesNotMatch(after.out, /stoppable/);
     },
   );
 

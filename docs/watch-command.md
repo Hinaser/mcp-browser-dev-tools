@@ -37,16 +37,18 @@ The watcher reads its page and answers its dialogs so that they do not block it:
 
 ## Options
 
-| Option                   | Meaning                                                                                                                    |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| `--name <name>`          | The watch's name in the output. Defaults to the file's name without `.json`. 1 to 40 characters of `a-z`, `0-9`, `-`, `_`. |
-| `--once`                 | Stop after the first item reported.                                                                                        |
-| `--timeout <time>`       | Stop after this long, counted from the start: seconds, or a number with `s`, `m` or `h`, at most `24h`.                    |
-| `--heartbeat <time>`     | Print an `alive` line whenever nothing else was printed for this long.                                                     |
-| `--allow-steps <sha256>` | Let the file's steps act on the page. See below.                                                                           |
-| `--reconnect`            | When the watch's tab or the browser goes, wait for the browser and open a fresh tab. See below.                            |
-| `--dry-run`              | Read the page once, print what each trigger matches, and stop. See below.                                                  |
-| `--verbose`              | Print full error messages on stderr. They can quote the page's URL, the file's selectors, and text from the page.          |
+| Option                   | Meaning                                                                                                                                                                 |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--name <name>`          | The watch's name in the output. Defaults to the file's name without `.json`. 1 to 40 characters of `a-z`, `0-9`, `-`, `_`.                                              |
+| `--once`                 | Stop after the first item reported.                                                                                                                                     |
+| `--timeout <time>`       | Stop after this long, counted from the start: seconds, or a number with `s`, `m` or `h`, at most `24h`.                                                                 |
+| `--heartbeat <time>`     | Print an `alive` line whenever nothing else was printed for this long.                                                                                                  |
+| `--allow-steps <sha256>` | Let the file's steps act on the page. See below.                                                                                                                        |
+| `--reconnect`            | When the watch's tab or the browser goes, wait for the browser and open a fresh tab. See below.                                                                         |
+| `--exit-with-pid <pid>`  | Stop when the process with that id is gone, looked at every 2 seconds. For a watcher that should not outlive the session that started it.                               |
+| `--exit-on-fault`        | End with `"fault"` and exit code 3 after the first `fault` line, for a supervisor that should look at any fault. A lost tab that `--reconnect` replaces does not count. |
+| `--dry-run`              | Read the page once, print what each trigger matches, and stop. See below.                                                                                               |
+| `--verbose`              | Print full error messages on stderr. They can quote the page's URL, the file's selectors, and text from the page.                                                       |
 
 ## Trying a watch file
 
@@ -94,15 +96,16 @@ Stderr carries a few notices for a person. A watch file or a command line that i
 
 | How                                                                                                                                                  | `reason`        | Exit code |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | --------- |
-| `SIGINT`, `SIGTERM` or `SIGHUP`, or the reader closed its end                                                                                        | `"stopped"`     | 0         |
+| `SIGINT`, `SIGTERM` or `SIGHUP`, `watch stop <name>`, the process of `--exit-with-pid` gone, or the reader closed its end                            | `"stopped"`     | 0         |
 | `--once`, after the first item reported                                                                                                              | `"stopped"`     | 0         |
 | `--timeout`                                                                                                                                          | `"timeout"`     | 124       |
 | The watch ended by itself: its tab or the browser went (`"tab"`), every trigger was turned off (`"faults"`), or readings kept failing (`"readings"`) | that reason     | 3         |
+| `--exit-on-fault`, after the first `fault` line                                                                                                      | `"fault"`       | 3         |
 | The file is wrong, no browser answers, or the watch could not be armed                                                                               | no `ended` line | 1         |
 | The command itself failed after the watch was armed                                                                                                  | `"error"`       | 1         |
 
 - Whatever ends it, the watch's tab is closed first, waiting up to 2 seconds. A second signal exits at once (with 128 plus the signal's number, 130 for `SIGINT`) and can leave the tab open.
-- A closed terminal (`SIGHUP`) stops it as `SIGTERM` does. On Windows, stop it with Ctrl+C or Ctrl+Break: Windows has no signal to ask a process to end, so ending it from Task Manager or with `taskkill` stops it at once, with no `ended` line and its tab left open.
+- A closed terminal (`SIGHUP`) stops it as `SIGTERM` does. On Windows, stop it with Ctrl+C, Ctrl+Break or `mcp-browser-dev-tools watch stop <name>`: Windows has no signal to ask a process to end, so ending it from Task Manager or with `taskkill` stops it at once, with no `ended` line and its tab left open.
 - From the moment it decides to end, the command waits up to 5 seconds for its last lines to be taken. If they were not, or the reader went away meanwhile, it exits with 1, so 124 and 3 mean the `ended` line could be read, and so does 0 unless the reader had gone.
 - `--once` counts an item that was reported or returned, not one that was only acted on (`handled` without `returned`). It ends the watch at once: a reaction to another item that had not started is not run. `--once` with `--timeout` is a wait in a script: exit 0 with one event, or 124.
 
@@ -125,6 +128,22 @@ The name's lock is held by the system for as long as the process lives and is fr
 The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a folder `watch/w-<name>/` there with its lock, a record of the running watcher (its process id and start time), and, only with `"afterGap": "fire"`, its saved keys. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
 
 The lock needs a file system that locks files; a home directory on a network share may not. Point `MCP_BROWSER_STATE_DIR` at a local folder then.
+
+## Listing, stopping and forgetting watchers
+
+Three commands read the state directory. They never talk to a browser.
+
+```sh
+mcp-browser-dev-tools watch ls
+mcp-browser-dev-tools watch stop mail
+mcp-browser-dev-tools watch rm mail
+```
+
+- **`watch ls`** prints one JSON line for each name that has a folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). `state` is `"running"`, `"stopped"`, or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
+- **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time.
+- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name.
+
+A watch file that is itself called `ls`, `stop` or `rm` is given with a path: `watch ./ls`.
 
 ## What came while it was away
 
@@ -159,7 +178,7 @@ This is what to use under `launchd`, `systemd` or a loop that restarts the watch
 - **Editing the file starts the changed trigger fresh.** Saved keys belong to the trigger that made them: change its `items`, `fields`, `where` or `key`, or the file's `url` or `urlPrefix`, and that trigger takes the page as its baseline again (or reports it, with `"existing": "fire"`); a notice says which triggers did. Changing `steps`, `refire` or `ready` keeps what was saved. The `armed` line lists the triggers that went on from saved keys in `resumed`.
 - A trigger with `"existing": "fire"` reports everything on the page at the first start, and only what is new after that.
 
-The keys are kept in `state.json` in the name's folder as keyed hashes (HMAC-SHA-256 under a secret in the state directory), at most 10,000 per trigger, saved when the watch is armed, then at most every two seconds while something changed, and when the watcher ends. A start that fails saves nothing. If that file cannot be used (it was edited, or the secret was replaced), the watcher does not start and says which folder to delete to start fresh: starting fresh silently would lose what came meanwhile. If the state cannot be saved while it runs, the watcher ends with `"error"`.
+The keys are kept in `state.json` in the name's folder as keyed hashes (HMAC-SHA-256 under a secret in the state directory), at most 10,000 per trigger, saved when the watch is armed, then at most every two seconds while something changed, and when the watcher ends. A start that fails saves nothing. If that file cannot be used (it was edited, or the secret was replaced), the watcher does not start and says to remove it with `watch rm <name>` to start fresh: starting fresh silently would lose what came meanwhile. If the state cannot be saved while it runs, the watcher ends with `"error"`.
 
 ## When the tab or the browser goes
 

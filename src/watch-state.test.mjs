@@ -16,8 +16,12 @@ import test from "node:test";
 import {
   WatchNameTaken,
   WatchStateUnusable,
+  inspectWatch,
   keyId,
+  listWatchNames,
   openWatchStore,
+  removeWatch,
+  requestWatchStop,
   triggerDefinitionHash,
   watchNameDirectory,
   watchStateRoot,
@@ -406,3 +410,143 @@ test(
     );
   },
 );
+
+// A process of its own that holds a name until it is killed.
+async function holder(t, root, name, record) {
+  const child = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { openWatchStore } from ${JSON.stringify(MODULE)};
+       const store = await openWatchStore({ root: process.argv[1], name: process.argv[2] });
+       await store.writeRecord(JSON.parse(process.argv[3]));
+       console.log("held");
+       setInterval(() => {}, 1000);`,
+      root,
+      name,
+      JSON.stringify(record),
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  t.after(() => child.kill("SIGKILL"));
+  await new Promise((resolve, reject) => {
+    child.stdout.once("data", resolve);
+    child.once("exit", () => reject(new Error("the holder exited")));
+  });
+  return {
+    kill: async () => {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      child.kill("SIGKILL");
+      await exited;
+    },
+  };
+}
+
+test("what is kept for a name can be listed and looked at, running, killed or stopped", async (t) => {
+  const root = await stateRoot(t);
+  assert.deepEqual(await listWatchNames(root), []);
+  assert.deepEqual(await inspectWatch({ root, name: "nothing" }), {
+    name: "nothing",
+    state: "stopped",
+  });
+  // Looking makes nothing.
+  assert.deepEqual(await listWatchNames(root), []);
+
+  const instance = "0123456789abcdef";
+  const running = await holder(t, root, "mail", {
+    instance,
+    pid: 4242,
+    startedAt: "2026-12-01T00:00:00.000Z",
+  });
+  const stopped = await openWatchStore({ root, name: "done" });
+  await stopped.save({
+    triggers: new Map([
+      [
+        "rows",
+        { def: "a".repeat(64), here: ["A".repeat(22)], gone: ["B".repeat(22)] },
+      ],
+    ]),
+  });
+  await stopped.close();
+  assert.deepEqual(await listWatchNames(root), ["done", "mail"]);
+
+  assert.deepEqual(await inspectWatch({ root, name: "mail" }), {
+    name: "mail",
+    state: "running",
+    pid: 4242,
+    startedAt: "2026-12-01T00:00:00.000Z",
+    instance,
+  });
+  const done = await inspectWatch({ root, name: "done" });
+  assert.equal(done.state, "stopped");
+  assert.deepEqual(done.saved.keys, { rows: 2 });
+  assert.ok(Date.parse(done.saved.at) <= Date.now());
+
+  // Looking does not take the name from who holds it, nor keep another
+  // from taking a free one.
+  await assert.rejects(openWatchStore({ root, name: "mail" }), WatchNameTaken);
+  await (await openWatchStore({ root, name: "done" })).close();
+
+  // Killed: its record is left, and says who it was.
+  await running.kill();
+  const dead = await inspectWatch({ root, name: "mail" });
+  assert.equal(dead.state, "dead");
+  assert.equal(dead.pid, 4242);
+
+  // A state file that cannot be read is said, and a record that cannot
+  // is passed over.
+  await writeFile(
+    path.join(watchNameDirectory(root, "done"), "state.json"),
+    "{",
+  );
+  assert.deepEqual((await inspectWatch({ root, name: "done" })).saved, {
+    error: true,
+  });
+  await writeFile(path.join(watchNameDirectory(root, "mail"), "run.json"), "{");
+  assert.deepEqual(await inspectWatch({ root, name: "mail" }), {
+    name: "mail",
+    state: "stopped",
+  });
+});
+
+test("a running watcher is asked to stop through a file addressed to it", async (t) => {
+  const root = await stateRoot(t);
+  assert.equal(await requestWatchStop({ root, name: "mail" }), false);
+  const instance = "fedcba9876543210";
+  const store = await opened(t, { root, name: "mail" });
+  await store.writeRecord({ instance, pid: process.pid, startedAt: "now" });
+  assert.equal(await store.stopRequested(instance), false);
+
+  assert.equal(await requestWatchStop({ root, name: "mail" }), true);
+  assert.equal(await store.stopRequested(instance), true);
+  // Addressed to that run and no other.
+  assert.equal(await store.stopRequested("0".repeat(16)), false);
+  await store.clearStopRequests();
+  assert.equal(await store.stopRequested(instance), false);
+
+  // A name nobody holds is not asked, whatever record is left.
+  await store.close({ keepRecord: true });
+  assert.equal(await requestWatchStop({ root, name: "mail" }), false);
+});
+
+test("what is kept for a name is removed, but not while a watcher holds it", async (t) => {
+  const root = await stateRoot(t);
+  assert.equal(await removeWatch({ root, name: "mail" }), false);
+
+  const running = await holder(t, root, "mail", { instance: "a".repeat(16) });
+  await assert.rejects(removeWatch({ root, name: "mail" }), WatchNameTaken);
+  await running.kill();
+  assert.equal(await removeWatch({ root, name: "mail" }), true);
+  assert.deepEqual(await listWatchNames(root), []);
+  // The secret is the installation's, and stays.
+  const again = await openWatchStore({ root, name: "mail" });
+  await again.secret();
+  await again.close();
+  assert.equal(await removeWatch({ root, name: "mail" }), true);
+  assert.deepEqual(await readdir(root), ["secret"]);
+
+  // Held in this process: refused here too.
+  await opened(t, { root, name: "here" });
+  await assert.rejects(removeWatch({ root, name: "here" }), WatchNameTaken);
+});

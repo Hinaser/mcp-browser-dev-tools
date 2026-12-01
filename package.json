@@ -49,6 +49,7 @@
     "src/tcp-relay.mjs",
     "src/top-level-await.mjs",
     "src/wait-for.mjs",
+    "src/watch-admin.mjs",
     "src/watch-command.mjs",
     "src/watch-memory.mjs",
     "src/watch-state.mjs",

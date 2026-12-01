@@ -6,11 +6,11 @@ import path from "node:path";
 import { createBrowserAdapter } from "./browser-adapter.mjs";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { WATCH_ADMIN_COMMANDS, runWatchAdmin } from "./watch-admin.mjs";
 import { openWatchMemory } from "./watch-memory.mjs";
 import {
   WatchNameTaken,
   openWatchStore,
-  watchNameDirectory,
   watchStateRoot,
 } from "./watch-state.mjs";
 import {
@@ -37,8 +37,20 @@ const FILE_FIELDS = [
   "triggers",
   "afterGap",
 ];
-const VALUE_OPTIONS = ["name", "timeout", "heartbeat", "allow-steps"];
-const FLAG_OPTIONS = ["once", "verbose", "dry-run", "reconnect"];
+const VALUE_OPTIONS = [
+  "name",
+  "timeout",
+  "heartbeat",
+  "allow-steps",
+  "exit-with-pid",
+];
+const FLAG_OPTIONS = [
+  "once",
+  "verbose",
+  "dry-run",
+  "reconnect",
+  "exit-on-fault",
+];
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const WATCH_COMMAND_LIMITS = {
   // How long one wait for an event lasts before the next one starts.
@@ -59,7 +71,22 @@ const WATCH_COMMAND_LIMITS = {
   rearmMaxMs: 300_000,
   lostTabs: 5,
   lostTabsMs: 600_000,
+  // How often the watcher looks whether watch stop has asked it to stop,
+  // and whether the process of --exit-with-pid is still there.
+  stopLookMs: 1000,
+  pidLookMs: 2000,
 };
+
+// Whether a process with this id exists: one that may not be signalled
+// exists all the same.
+function defaultProcessAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
 
 // Seconds, or a number with s, m or h, as milliseconds.
 function duration(value, option, { maxMs = Infinity } = {}) {
@@ -99,12 +126,18 @@ export async function readWatchPlan(positional, options) {
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--reconnect] [--dry-run] [--verbose]",
+      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> | rm <name>",
     );
   }
   const [file] = files;
   const dryRun = flags["dry-run"] === true;
-  for (const option of ["once", "heartbeat", "reconnect"]) {
+  for (const option of [
+    "once",
+    "heartbeat",
+    "reconnect",
+    "exit-with-pid",
+    "exit-on-fault",
+  ]) {
     if (dryRun && flags[option] !== undefined) {
       throw new Error(
         `--dry-run takes one reading and ends; it does not go with --${option}`,
@@ -165,6 +198,16 @@ export async function readWatchPlan(positional, options) {
 
   // What happens to items that appeared while nobody was looking: taken
   // as the baseline, or kept track of across runs and reported.
+  // The process this watcher is not to outlive.
+  let exitWithPid = null;
+  if (flags["exit-with-pid"] !== undefined) {
+    exitWithPid = /^[1-9][0-9]{0,9}$/.test(String(flags["exit-with-pid"]))
+      ? Number(flags["exit-with-pid"])
+      : NaN;
+    if (!Number.isSafeInteger(exitWithPid)) {
+      throw new Error("--exit-with-pid takes the id of a process");
+    }
+  }
   const { afterGap = "baseline", ...armFields } = definition;
   if (afterGap !== "baseline" && afterGap !== "fire") {
     throw new Error('afterGap in the watch file must be "baseline" or "fire"');
@@ -203,6 +246,8 @@ export async function readWatchPlan(positional, options) {
     once: flags.once === true,
     dryRun,
     reconnect: flags.reconnect === true,
+    exitWithPid,
+    exitOnFault: flags["exit-on-fault"] === true,
     afterGap,
     verbose: flags.verbose === true,
     timeoutMs:
@@ -398,7 +443,20 @@ export async function runWatchCommand({
   limits = {},
   Registry = WatchRegistry,
   openStore = openWatchStore,
+  processAlive = defaultProcessAlive,
 } = {}) {
+  // What is kept for watch names is listed, stopped and removed by
+  // commands of their own. (A watch file with such a name is ./ls.)
+  if (WATCH_ADMIN_COMMANDS.includes(positional[0])) {
+    return runWatchAdmin({
+      positional,
+      options,
+      env,
+      output,
+      errorOutput,
+      limits,
+    });
+  }
   const startedAt = Date.now();
   const {
     pullMs,
@@ -410,6 +468,8 @@ export async function runWatchCommand({
     rearmMaxMs,
     lostTabs,
     lostTabsMs,
+    stopLookMs,
+    pidLookMs,
     ...registryLimits
   } = {
     ...WATCH_COMMAND_LIMITS,
@@ -521,12 +581,16 @@ export async function runWatchCommand({
     notice(`watch ${name}: what it has seen could not be saved`);
     finish("error", WATCH_EXIT.failed);
   };
+  // Names this run among the watchers of its name, for watch stop.
+  const instance = randomBytes(8).toString("hex");
   const openState = async () => {
     const root = watchStateRoot({ env });
     try {
       store = await openStore({ root, name: plan.name });
+      // Requests to stop that were meant for a watcher before this one.
+      await store.clearStopRequests();
       await store.writeRecord({
-        instance: randomBytes(8).toString("hex"),
+        instance,
         pid: process.pid,
         startedAt: new Date(startedAt).toISOString(),
       });
@@ -555,7 +619,7 @@ export async function runWatchCommand({
         });
       } catch (error) {
         throw ownersError(
-          `the saved state of ${plan.name} cannot be used (${error.message}). To start fresh, delete ${watchNameDirectory(root, plan.name)}`,
+          `the saved state of ${plan.name} cannot be used (${error.message}). To start fresh, remove it with "mcp-browser-dev-tools watch rm ${plan.name}"`,
           { cause: error },
         );
       }
@@ -651,6 +715,35 @@ export async function runWatchCommand({
         Math.max(0, plan.timeoutMs - (Date.now() - startedAt)),
       ),
     );
+  }
+  if (!plan.dryRun) {
+    // watch stop asks through a file addressed to this run.
+    let looking = false;
+    timers.push(
+      setInterval(async () => {
+        if (looking || ending || !store) {
+          return;
+        }
+        looking = true;
+        try {
+          if (await store.stopRequested(instance)) {
+            finish("stopped", WATCH_EXIT.ok);
+          }
+        } finally {
+          looking = false;
+        }
+      }, stopLookMs),
+    );
+  }
+  if (plan.exitWithPid !== null) {
+    const look = () => {
+      if (!ending && !processAlive(plan.exitWithPid)) {
+        notice(`watch ${name}: process ${plan.exitWithPid} is gone; stopping`);
+        finish("stopped", WATCH_EXIT.ok);
+      }
+    };
+    look();
+    timers.push(setInterval(look, pidLookMs));
   }
   if (plan.heartbeatMs !== null) {
     const every = plan.heartbeatMs;
@@ -857,7 +950,10 @@ export async function runWatchCommand({
           cursor = got.cursor;
           // Taken: where keys are kept, this one is seen from now on.
           registry.acknowledged(cursor);
-          if (plan.once && countsForOnce(event)) {
+          if (plan.exitOnFault && event.fault) {
+            // For a supervisor that is to look at any fault.
+            finish("fault", WATCH_EXIT.ended);
+          } else if (plan.once && countsForOnce(event)) {
             finish("stopped", WATCH_EXIT.ok);
           }
         }

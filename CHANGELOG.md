@@ -23,6 +23,12 @@ release history retroactively.
   closed or the browser goes, the command writes a `tab-lost` fault, waits
   for the browser, opens a fresh tab and writes `recovered`, instead of
   ending. It never starts a browser. Five lost tabs in ten minutes end it.
+- `mcp-browser-dev-tools watch ls`, `watch stop <name>` and `watch rm
+<name>` list the watch names with what is kept for each, ask a running
+  watcher to stop (the way to stop one on Windows without its console), and
+  remove what is kept for a name.
+- `--exit-with-pid <pid>` stops a watcher when that process is gone, and
+  `--exit-on-fault` ends it after the first `fault` line.
 
 ### Changed
 
