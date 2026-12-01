@@ -1,0 +1,171 @@
+import {
+  WATCH_STATE_KEYS,
+  keyId,
+  triggerDefinitionHash,
+} from "./watch-state.mjs";
+
+// What a watcher that keeps its keys ("afterGap": "fire") gives the watch
+// registry as memory, and how that is saved: at most every saveEveryMs
+// while something changed, before a reaction first acts, and at the end.
+
+export const WATCH_SAVE_EVERY_MS = 2000;
+
+// triggers are the watch's triggers after their defaults. onFailed is told
+// once when a save fails; the watcher must not go on then, since what it
+// would do next is no longer written down.
+export async function openWatchMemory({
+  store,
+  url,
+  urlPrefix,
+  triggers,
+  onFailed,
+  saveEveryMs = WATCH_SAVE_EVERY_MS,
+}) {
+  const saved = await store.load();
+  const secret = await store.secret();
+  const kept = triggers.map((trigger) => {
+    const definition = triggerDefinitionHash({ url, urlPrefix, trigger });
+    const before = saved?.triggers.get(trigger.name);
+    // Saved keys mean something only for the trigger they were made by.
+    const resumed = before?.def === definition;
+    const seen = new Map();
+    if (resumed) {
+      for (const id of before.gone) {
+        seen.set(id, false);
+      }
+      for (const id of before.here) {
+        seen.set(id, true);
+      }
+    }
+    return { name: trigger.name, definition, resumed, seen };
+  });
+
+  // What the registry is given: remade for each tab the watch gets, from
+  // what the tab before it left.
+  const entriesFrom = (parts) =>
+    kept.map(({ definition }, index) => ({
+      idOf: (key) => keyId(secret, definition, key),
+      cap: WATCH_STATE_KEYS,
+      ...parts[index],
+    }));
+  let memory = null;
+  let lastSaved = null;
+  let failure = null;
+  let timer = null;
+  let chain = Promise.resolve();
+
+  // Saves what the watch remembers now, unless that is what was saved
+  // last. Saves follow one another; one that fails is the last.
+  const save = () => {
+    chain = chain.then(async () => {
+      if (failure || !memory?.snapshot) {
+        return;
+      }
+      const state = new Map(
+        memory
+          .snapshot()
+          .map(({ name, here, gone }, index) => [
+            name,
+            { def: kept[index].definition, here, gone },
+          ]),
+      );
+      const text = JSON.stringify([...state]);
+      if (text === lastSaved) {
+        return;
+      }
+      try {
+        await store.save({ triggers: state });
+        lastSaved = text;
+      } catch (error) {
+        failure = error;
+        onFailed?.(error);
+      }
+    });
+    return chain.then(() => {
+      if (failure) {
+        throw failure;
+      }
+    });
+  };
+  const adopt = (entries) => {
+    memory = {
+      entries,
+      // Before a reaction's first action: nothing is sent unless the key
+      // is on disk.
+      beforeActing: save,
+      onChange: () => {
+        if (!timer && !failure) {
+          timer = setTimeout(() => {
+            timer = null;
+            save().catch(() => {});
+          }, saveEveryMs);
+          timer.unref?.();
+        }
+      },
+    };
+    return memory;
+  };
+  adopt(
+    entriesFrom(
+      kept.map(({ resumed, seen }) => ({
+        seen,
+        resumed,
+        runs: [],
+        off: false,
+      })),
+    ),
+  );
+
+  return {
+    // The triggers that go on from saved keys, and, where something was
+    // saved, those that do not: new ones, and ones the file changed.
+    resumed: kept.filter(({ resumed }) => resumed).map(({ name }) => name),
+    fresh: saved
+      ? kept.filter(({ resumed }) => !resumed).map(({ name }) => name)
+      : [],
+    get memory() {
+      return memory;
+    },
+    // Memory for a new tab of the same watch: every trigger goes on from
+    // what the tab before knew, its guards included.
+    carryOver() {
+      const left = memory.snapshot?.();
+      return adopt(
+        entriesFrom(
+          kept.map(({ seen }, index) => {
+            const from = left?.[index];
+            if (!from) {
+              return { seen, resumed: true, runs: [], off: false };
+            }
+            const known = new Map();
+            for (const id of from.gone) {
+              known.set(id, false);
+            }
+            for (const id of from.here) {
+              known.set(id, true);
+            }
+            return {
+              seen: known,
+              resumed: true,
+              runs: from.runs,
+              off: from.off,
+            };
+          }),
+        ),
+      );
+    },
+    save,
+    // The last save. Resolves to whether what the watch remembers is on
+    // disk.
+    async close({ save: last = true } = {}) {
+      clearTimeout(timer);
+      timer = null;
+      if (last) {
+        await save().catch(() => {});
+      } else {
+        await chain;
+      }
+      return !failure;
+    },
+  };
+}

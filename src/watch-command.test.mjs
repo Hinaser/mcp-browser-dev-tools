@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
 
 import { runWatchCommand } from "./watch-command.mjs";
+import { openWatchStore } from "./watch-state.mjs";
 import { item, tab } from "./watch-test-support.mjs";
 import { WatchRegistry } from "./watches.mjs";
 
@@ -85,6 +86,21 @@ function reader() {
   };
 }
 
+// Waits until a watcher is armed: the one started last, unless another
+// is given. One that will never be armed is waited for a second, by
+// which time it is as far as it gets.
+let latest = null;
+async function settled(run = latest) {
+  for (
+    let waited = 0;
+    waited < 1000 && !run.finished.done && !run.out.types().includes("armed");
+    waited += 5
+  ) {
+    await sleep(5);
+  }
+  await sleep(10);
+}
+
 // One run of the command against a fake tab. signal() sends it a signal
 // as the terminal would.
 async function start(t, definition, options = {}, extra = {}) {
@@ -101,13 +117,20 @@ async function start(t, definition, options = {}, extra = {}) {
   adapter.closeAll ??= async () => {};
   const out = reader();
   const notices = [];
-  let signal = () => {};
+  // A signal sent before the command listens for one is given to it
+  // when it does, as a terminal's would be.
+  const early = [];
+  let signal = (name) => early.push(name);
   const exits = [];
   const configs = [];
   const done = runWatchCommand({
     positional: extra.positional ?? [file],
     options,
-    env: extra.env ?? {},
+    // Never the state directory of whoever runs the tests.
+    env: {
+      MCP_BROWSER_STATE_DIR: extra.stateDir ?? path.join(directory, "state"),
+      ...extra.env,
+    },
     output: out.stream,
     errorOutput: extra.errorOutput ?? {
       write: (line) => notices.push(line),
@@ -118,6 +141,9 @@ async function start(t, definition, options = {}, extra = {}) {
     },
     onSignal: (listener) => {
       signal = listener;
+      for (const name of early.splice(0)) {
+        listener(name);
+      }
       return () => {
         signal = () => {};
       };
@@ -125,11 +151,23 @@ async function start(t, definition, options = {}, extra = {}) {
     exitNow: (code) => exits.push(code),
     limits: { ...QUICK, ...extra.limits },
     ...(extra.Registry ? { Registry: extra.Registry } : {}),
+    ...(extra.openStore ? { openStore: extra.openStore } : {}),
   });
+  const finished = { done: false };
+  done.then(
+    () => {
+      finished.done = true;
+    },
+    () => {
+      finished.done = true;
+    },
+  );
+  latest = { out, finished };
   return {
     adapter,
     present,
     out,
+    finished,
     notices,
     exits,
     configs,
@@ -146,7 +184,7 @@ async function start(t, definition, options = {}, extra = {}) {
 
 test("watch prints what happens as JSON lines until it is stopped", async (t) => {
   const run = await start(t, rows);
-  await sleep(30);
+  await settled();
   assert.deepEqual(run.adapter.opened, [
     { url: "about:blank", browserFamily: null, background: true },
   ]);
@@ -299,7 +337,7 @@ test("watch acts only on a file whose content was allowed by its hash", async (t
     background.push(options.pin);
     return true;
   };
-  await sleep(30);
+  await settled();
   assert.deepEqual(background, [
     { origin: "https://example.com", urlPrefix: "https://example.com/inbox" },
   ]);
@@ -330,7 +368,7 @@ test("--once ends at the first item reported, not at one that was only acted on"
     once: true,
     "allow-steps": probe.hash,
   });
-  await sleep(30);
+  await settled();
   let reading = { banner: [item("b1")], rows: [] };
   run.adapter.readTriggers = async (sessionId, triggers) => ({
     documentId: run.adapter.documentId,
@@ -358,7 +396,7 @@ test("--once ends at the first item reported, not at one that was only acted on"
 
 test("the word after a flag is the file, not the flag's value", async (t) => {
   const first = await start(t, rows);
-  await sleep(30);
+  await settled();
   first.signal();
   await first.done;
   const run = await start(
@@ -367,7 +405,7 @@ test("the word after a flag is the file, not the flag's value", async (t) => {
     { once: first.file, verbose: true },
     { positional: [] },
   );
-  await sleep(30);
+  await settled();
   run.present.push(item("e1"));
   await run.change();
   assert.equal(await run.done, 0);
@@ -399,7 +437,7 @@ test("a signal while the watch is being armed stops it, and a second one exits a
       release = resolve;
     });
   const run = await start(t, rows, {}, { adapter });
-  await sleep(30);
+  await settled();
   run.signal("SIGINT");
   run.signal("SIGINT");
   assert.deepEqual(run.exits, [130]);
@@ -414,7 +452,7 @@ test("a signal while the watch is being armed stops it, and a second one exits a
 
 test("a watch that ends by itself ends the command with 3", async (t) => {
   const run = await start(t, rows);
-  await sleep(30);
+  await settled();
   // Its tab is closed in the browser.
   run.adapter.listSessions = () => [];
   assert.equal(await run.done, 3);
@@ -468,7 +506,7 @@ test("a watch that cannot be armed says why without quoting the page, unless ask
 
 test("a reader that went away ends the command at its next write", async (t) => {
   const run = await start(t, rows);
-  await sleep(30);
+  await settled();
   run.out.state.broken = true;
   run.present.push(item("e1"));
   await run.change();
@@ -479,7 +517,7 @@ test("a reader that went away ends the command at its next write", async (t) => 
 
 test("a slow reader holds the command: events wait in the watch's queue, which drops when full", async (t) => {
   const run = await start(t, rows, {}, { limits: { queueEvents: 2 } });
-  await sleep(30);
+  await settled();
   run.out.state.stalled = true;
   for (const ref of ["e1", "e2", "e3", "e4", "e5"]) {
     run.present.push(item(ref));
@@ -503,7 +541,7 @@ test("a slow reader holds the command: events wait in the watch's queue, which d
 
 test("the last lines are waited for only so long, and then the exit code says so", async (t) => {
   const run = await start(t, rows, {}, { limits: { flushMs: 50 } });
-  await sleep(30);
+  await settled();
   run.out.state.stalled = true;
   run.signal();
   assert.equal(await run.done, 1);
@@ -546,7 +584,7 @@ test("a watch that was armed gets its last line when the command itself fails", 
     }
   }
   const run = await start(t, rows, {}, { Registry: Failing });
-  await sleep(30);
+  await settled();
   run.present.push(item("e1"));
   await run.change();
   assert.equal(await run.done, 1);
@@ -572,7 +610,7 @@ test("notices that nobody reads do not stop the command", async (t) => {
     },
   });
   const run = await start(t, rows, {}, { errorOutput });
-  await sleep(30);
+  await settled();
   run.present.push(item("e1"));
   await run.change();
   run.signal();
@@ -777,4 +815,327 @@ test("--dry-run writes nothing of a reading that came back after the command was
   assert.deepEqual(run.out.types(), ["ended"]);
   assert.equal(run.out.state.lines[0].reason, "stopped");
   assert.deepEqual(run.adapter.closed, ["own-1"]);
+});
+
+// Watchers that share a state directory, as two runs of one watch do.
+async function stateDirectory(t) {
+  const directory = await mkdtemp(path.join(tmpdir(), "watch-state-"));
+  t.after(() =>
+    rm(directory, { recursive: true, force: true, maxRetries: 10 }),
+  );
+  return directory;
+}
+const nameDirectory = (stateDir, name = "inbox") =>
+  path.join(stateDir, "watch", `w-${name}`);
+const kept = { ...rows, afterGap: "fire" };
+
+test('with "afterGap": "fire", a watcher started again reports what came while it was away', async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(t, kept, {}, { stateDir });
+  await settled();
+  first.present.push(item("e1"));
+  await first.change();
+  first.signal();
+  assert.equal(await first.done, 0);
+  assert.deepEqual(first.out.types(), ["armed", "event", "ended"]);
+  assert.equal(first.out.state.lines[0].afterGap, "fire");
+  assert.equal(first.out.state.lines[0].resumed, undefined);
+  assert.equal(first.out.state.lines[1].late, undefined);
+
+  // What is kept: hashes, and nothing of the page or of where it is.
+  const saved = await readFile(
+    path.join(nameDirectory(stateDir), "state.json"),
+    "utf8",
+  );
+  assert.equal(JSON.parse(saved).triggers.rows.here.length, 1);
+  assert.doesNotMatch(saved, /text of|e1|example\.com|\.row/);
+  assert.deepEqual((await readdir(nameDirectory(stateDir))).sort(), [
+    "lock.db",
+    "state.json",
+  ]);
+
+  // Started again: e1 was reported, e2 came meanwhile.
+  const second = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1"), item("e2")]) },
+  );
+  await sleep(60);
+  second.signal();
+  assert.equal(await second.done, 0);
+  assert.deepEqual(second.out.types(), ["armed", "event", "ended"]);
+  assert.deepEqual(second.out.state.lines[0].resumed, ["rows"]);
+  assert.deepEqual(second.out.state.lines[1].fields, { text: "text of e2" });
+  assert.equal(second.out.state.lines[1].late, true);
+
+  // And once more with nothing new: nothing is reported twice.
+  const third = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1"), item("e2")]) },
+  );
+  await sleep(60);
+  third.signal();
+  assert.equal(await third.done, 0);
+  assert.deepEqual(third.out.types(), ["armed", "ended"]);
+});
+
+test("a line that was not taken is reported again at the next start", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(t, kept, {}, { stateDir });
+  await settled();
+  // The reader stops taking lines, an item comes, and the watcher is
+  // stopped before its line was taken.
+  first.out.state.stalled = true;
+  first.present.push(item("e1"));
+  await first.change();
+  first.signal();
+  assert.equal(await first.done, 1);
+  assert.deepEqual(first.out.types(), ["armed"]);
+
+  const second = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1")]) },
+  );
+  await sleep(60);
+  second.signal();
+  assert.equal(await second.done, 0);
+  assert.deepEqual(second.out.types(), ["armed", "event", "ended"]);
+  assert.deepEqual(second.out.state.lines[1].fields, { text: "text of e1" });
+  assert.equal(second.out.state.lines[1].late, true);
+});
+
+test("a name is one watcher at a time, and a dry run takes none", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(t, rows, {}, { stateDir });
+  await settled();
+  assert.deepEqual((await readdir(nameDirectory(stateDir))).sort(), [
+    "lock.db",
+    "run.json",
+  ]);
+  const record = JSON.parse(
+    await readFile(path.join(nameDirectory(stateDir), "run.json"), "utf8"),
+  );
+  assert.equal(record.pid, process.pid);
+  assert.match(record.instance, /^[0-9a-f]{16}$/);
+  assert.ok(Date.parse(record.startedAt) <= Date.now());
+
+  const second = await start(t, rows, {}, { stateDir });
+  assert.equal(await second.done, 1);
+  assert.match(
+    second.notices.join(""),
+    /a watcher named inbox is running\. Stop that one first, or give this one another --name/,
+  );
+  assert.deepEqual(second.adapter.opened, []);
+  assert.deepEqual(second.out.state.lines, []);
+
+  // Another name runs beside it, and so does a dry run of the same file.
+  const other = await start(t, rows, { name: "other" }, { stateDir });
+  const rehearsal = await start(t, rows, { "dry-run": true }, { stateDir });
+  assert.equal(await rehearsal.done, 0);
+  await settled(other);
+  other.signal();
+  assert.equal(await other.done, 0);
+
+  first.signal();
+  assert.equal(await first.done, 0);
+  // Without afterGap nothing is kept but the lock; the record is gone.
+  assert.deepEqual(await readdir(nameDirectory(stateDir)), ["lock.db"]);
+  const again = await start(
+    t,
+    rows,
+    { once: true, timeout: "1" },
+    { stateDir },
+  );
+  assert.equal(await again.done, 124);
+});
+
+test("a trigger the file changed starts fresh, and the others go on", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const two = {
+    ...kept,
+    triggers: [...rows.triggers, { name: "notes", items: ".note" }],
+  };
+  const first = await start(t, two, {}, { stateDir });
+  await settled();
+  first.signal();
+  assert.equal(await first.done, 0);
+  assert.deepEqual(
+    first.notices.filter((line) => /fresh/.test(line)),
+    [],
+  );
+
+  // rows reads other elements now: its saved keys mean nothing for them.
+  const changed = {
+    ...two,
+    triggers: [{ name: "rows", items: ".line" }, two.triggers[1]],
+  };
+  const second = await start(
+    t,
+    changed,
+    {},
+    {
+      stateDir,
+      adapter: tab((name) => [item(name === "rows" ? "e1" : "n1")]),
+    },
+  );
+  await sleep(60);
+  second.signal();
+  assert.equal(await second.done, 0);
+  assert.match(
+    second.notices.join(""),
+    /watch inbox: starting fresh, by existing, for rows:/,
+  );
+  // rows took what is there as its baseline; notes resumed, and n1 came
+  // while it was away.
+  assert.deepEqual(second.out.state.lines[0].resumed, ["notes"]);
+  assert.deepEqual(bare(second.out.state.lines.slice(1, -1), ["seq"]), [
+    {
+      type: "event",
+      trigger: "notes",
+      fields: { text: "text of n1" },
+      late: true,
+    },
+  ]);
+});
+
+test("a saved state that cannot be used stops the start, and says how to start fresh", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(t, kept, {}, { stateDir });
+  await settled();
+  first.signal();
+  assert.equal(await first.done, 0);
+  await writeFile(path.join(nameDirectory(stateDir), "state.json"), "{ oops");
+
+  const second = await start(t, kept, {}, { stateDir });
+  assert.equal(await second.done, 1);
+  assert.match(
+    second.notices.join(""),
+    /the saved state of inbox cannot be used \(the saved state is not JSON\)\. To start fresh, delete .*w-inbox/,
+  );
+  assert.deepEqual(second.adapter.opened, []);
+  // The name is free again, and a watch that keeps nothing still runs.
+  const third = await start(
+    t,
+    rows,
+    { once: true, timeout: "1" },
+    { stateDir },
+  );
+  assert.equal(await third.done, 124);
+
+  // afterGap is one of two words.
+  const wrong = await start(
+    t,
+    { ...rows, afterGap: "replay" },
+    {},
+    { stateDir },
+  );
+  assert.equal(await wrong.done, 1);
+  assert.match(wrong.notices.join(""), /afterGap in the watch file must be/);
+
+  // A state directory that cannot be made says where it is and how to
+  // name another.
+  const blocked = path.join(stateDir, "a-file");
+  await writeFile(blocked, "");
+  const nowhere = await start(t, rows, {}, { stateDir: blocked });
+  assert.equal(await nowhere.done, 1);
+  assert.match(
+    nowhere.notices.join(""),
+    /the state directory cannot be used .*MCP_BROWSER_STATE_DIR names another/,
+  );
+  assert.deepEqual(nowhere.adapter.opened, []);
+});
+
+test("a reaction's key is on disk before its first action is sent", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const adapter = tab((name) => (name === "banner" ? adapter.banners : []));
+  adapter.banners = [];
+  const onDisk = [];
+  adapter.click = async () => {
+    const saved = JSON.parse(
+      await readFile(path.join(nameDirectory(stateDir), "state.json"), "utf8"),
+    );
+    onDisk.push(saved.triggers.banner.here.length);
+    return { found: true, clicked: true };
+  };
+  const definition = { ...dismissing, afterGap: "fire" };
+  const hash = createHash("sha256")
+    .update(JSON.stringify(definition))
+    .digest("hex");
+  const run = await start(
+    t,
+    definition,
+    { "allow-steps": hash },
+    { stateDir, adapter, limits: { saveEveryMs: 60_000 } },
+  );
+  await settled();
+  adapter.banners.push(item("b1"));
+  await run.change();
+  assert.deepEqual(onDisk, [1]);
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.deepEqual(run.out.types(), ["armed", "event", "ended"]);
+  assert.equal(run.out.state.lines[1].handled, true);
+
+  // Started again with the banner still there: it is not clicked again.
+  const second = await start(
+    t,
+    definition,
+    { "allow-steps": hash },
+    {
+      stateDir,
+      adapter: Object.assign(
+        tab(() => [item("b1")]),
+        { click: adapter.click },
+      ),
+    },
+  );
+  await sleep(60);
+  second.signal();
+  assert.equal(await second.done, 0);
+  assert.deepEqual(onDisk, [1]);
+});
+
+test("a watcher whose state cannot be saved ends with an error, and acts on nothing more", async (t) => {
+  const stateDir = await stateDirectory(t);
+  let full = false;
+  const openStore = async (options) => {
+    const store = await openWatchStore(options);
+    const save = store.save;
+    store.save = async (state) => {
+      if (full) {
+        throw new Error("ENOSPC");
+      }
+      return save(state);
+    };
+    return store;
+  };
+  const run = await start(
+    t,
+    kept,
+    {},
+    { stateDir, openStore, limits: { saveEveryMs: 10 } },
+  );
+  await sleep(40);
+  full = true;
+  run.present.push(item("e1"));
+  await run.change();
+  assert.equal(await run.done, 1);
+  assert.equal(run.out.state.lines.at(-1).type, "ended");
+  assert.equal(run.out.state.lines.at(-1).reason, "error");
+  assert.equal(
+    run.notices.filter((line) => /could not be saved/.test(line)).length,
+    1,
+  );
+  assert.deepEqual(run.adapter.closed, ["own-1"]);
+  // The name is free again.
+  const store = await openWatchStore({
+    root: path.join(stateDir, "watch"),
+    name: "inbox",
+  });
+  await store.close();
 });

@@ -50,6 +50,8 @@
     "src/top-level-await.mjs",
     "src/wait-for.mjs",
     "src/watch-command.mjs",
+    "src/watch-memory.mjs",
+    "src/watch-state.mjs",
     "src/action-changes.mjs",
     "src/action-retry.mjs",
     "src/browser-requests.mjs",

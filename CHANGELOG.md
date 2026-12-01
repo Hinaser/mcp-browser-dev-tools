@@ -13,6 +13,19 @@ release history retroactively.
 - `mcp-browser-dev-tools watch <file> --dry-run` reads the page once, prints
   what each trigger of the watch file matches, and stops. It remembers
   nothing and runs no step, so a file can be tried before it is left alone.
+- `"afterGap": "fire"` in a watch file: the `watch` command keeps the keys
+  its triggers have seen, as keyed hashes in the state directory, and a
+  watcher that is started again reports what came while it was away, marked
+  `"late": true`. A report is given at least once and an action is sent at
+  most once; more than 20 late items of a trigger (5 with steps) are one
+  `late-burst` fault. `MCP_BROWSER_STATE_DIR` names the state directory.
+
+### Changed
+
+- A watch name is one watcher at a time: a second `watch` command under a
+  name that is running is refused. The lock is held by the system (through
+  Node's built-in SQLite) and freed when the process ends, however it ends.
+  `--dry-run` takes no name.
 
 ## [0.6.0-beta.2] - 2026-12-01
 
