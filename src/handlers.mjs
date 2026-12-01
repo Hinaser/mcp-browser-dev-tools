@@ -382,6 +382,14 @@ export class LeftOrigin extends Error {
 // A reading the page did not answer in time.
 export class ReadingTimedOut extends Error {}
 
+// A reading that was under way while the page's document was replaced:
+// the browser gives it up ("Inspected target navigated or closed", an
+// execution context that is gone). Nothing was read and nothing done, and
+// the next look reads what came instead. A tab that was closed fails the
+// same way, so whoever looks again does so a few times only.
+export class ReadingInterrupted extends Error {}
+const DOCUMENT_REPLACED = /context|navigat|destroyed/i;
+
 // What the page says is wrong with a step on an item, such as a selector
 // that cannot be used: the step's own failure, not a failed reading.
 class ItemStepError extends Error {}
@@ -649,17 +657,23 @@ export class HandlerSet {
     this.checking = true;
     try {
       const reading = await this.readPage(
-        this.browserAdapter.readTriggers(
-          this.sessionId,
-          active.map(({ handler }) => ({
-            name: handler.name,
-            items: handler.items,
-            fields: handler.fields,
-            where: handler.where,
-            key: handler.key,
-          })),
-          this.pin,
-        ),
+        this.browserAdapter
+          .readTriggers(
+            this.sessionId,
+            active.map(({ handler }) => ({
+              name: handler.name,
+              items: handler.items,
+              fields: handler.fields,
+              where: handler.where,
+              key: handler.key,
+            })),
+            this.pin,
+          )
+          .catch((error) => {
+            throw DOCUMENT_REPLACED.test(error?.message ?? "")
+              ? new ReadingInterrupted(error.message, { cause: error })
+              : error;
+          }),
       );
       if (!reading) {
         return false;

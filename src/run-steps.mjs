@@ -4,6 +4,7 @@ import {
   HandlerSet,
   HandlerStop,
   LeftOrigin,
+  ReadingInterrupted,
   handlersProperty,
   prepareHandlers,
 } from "./handlers.mjs";
@@ -55,6 +56,9 @@ export const DEFAULT_WATCH_EVERY_MS = 1000;
 
 // The least time between two looks, however often the page says it changed.
 export const WATCH_MIN_GAP_MS = 250;
+// How many looks in a row may be given up by the browser because the page
+// was being replaced under them, before the wait fails with that.
+export const WATCH_INTERRUPTED_LOOKS = 3;
 
 // How long the end of a watch step waits for the page's change signal to be
 // taken out, and how long past the step's own time the signal may live in
@@ -1084,6 +1088,8 @@ export class StepRunner {
     // Whether the look just made was the interval's: the first one is.
     let tick = true;
     let nextTickAt = 0;
+    // Looks in a row that the browser gave up as the page was replaced.
+    let interrupted = 0;
     try {
       while (true) {
         if (context.signal?.aborted) {
@@ -1138,9 +1144,24 @@ export class StepRunner {
             result: { leftOrigin: true, ...ended() },
           };
         }
+        if (
+          outcome instanceof ReadingInterrupted &&
+          interrupted < WATCH_INTERRUPTED_LOOKS
+        ) {
+          // The page was on its way to another document: nothing was read.
+          // What it came to is read by the next look, a moment later; a
+          // tab that left its origin is found to have left by that one.
+          interrupted += 1;
+          await sleep(
+            Math.min(WATCH_MIN_GAP_MS, Math.max(0, deadline - Date.now())),
+            context.signal,
+          );
+          continue;
+        }
         if (outcome) {
           throw outcome;
         }
+        interrupted = 0;
 
         // Wait for the page to say it changed, or for the interval. The
         // interval keeps its own beat: a look the page asked for does not

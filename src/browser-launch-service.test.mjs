@@ -297,50 +297,60 @@ test("launchBrowser knows a managed flag by its name, however it is written", as
   }
 });
 
-test("launchBrowser auto-creates a temporary Chromium profile when the browser is already running", async () => {
-  let spawnOptions = null;
+// These model the process list of ps and its command lines. Windows goes
+// by the profile's lock file and by tasklist, which the tests further
+// down give it.
+const READS_PS =
+  process.platform === "win32" && "models ps, which Windows does not have";
 
-  const result = await launchBrowser(
-    {
-      config: loadConfig({}),
-      browserFamily: "chromium",
-      url: "https://example.com/app",
-      waitMs: 0,
-    },
-    {
-      execFileFn: async () => ({ stdout: "chrome\n" }),
-      findBrowserExecutableFn: async () => "/usr/bin/chromium",
-      mkdtempFn: async (prefix) => `${prefix}abcd1234`,
-      tmpdirFn: () => "/tmp",
-      spawnProcess: (command, args, options) => {
-        spawnOptions = { command, args, options };
-        return {
-          pid: 77,
-          unref() {},
-        };
+test(
+  "launchBrowser auto-creates a temporary Chromium profile when the browser is already running",
+  { skip: READS_PS },
+  async () => {
+    let spawnOptions = null;
+
+    const result = await launchBrowser(
+      {
+        config: loadConfig({}),
+        browserFamily: "chromium",
+        url: "https://example.com/app",
+        waitMs: 0,
       },
-      collectDoctorReportFn: async () => ({
-        browserStatus: {
-          available: true,
+      {
+        execFileFn: async () => ({ stdout: "chrome\n" }),
+        findBrowserExecutableFn: async () => "/usr/bin/chromium",
+        mkdtempFn: async (prefix) => `${prefix}abcd1234`,
+        tmpdirFn: () => "/tmp",
+        spawnProcess: (command, args, options) => {
+          spawnOptions = { command, args, options };
+          return {
+            pid: 77,
+            unref() {},
+          };
         },
-      }),
-    },
-  );
+        collectDoctorReportFn: async () => ({
+          browserStatus: {
+            available: true,
+          },
+        }),
+      },
+    );
 
-  assert.equal(spawnOptions.command, "/usr/bin/chromium");
-  assert.deepEqual(spawnOptions.args, [
-    "--remote-debugging-port=9222",
-    "--user-data-dir=/tmp/mcp-browser-dev-tools-chromium-abcd1234",
-    "https://example.com/app",
-  ]);
-  assert.equal(
-    result.userDataDir,
-    "/tmp/mcp-browser-dev-tools-chromium-abcd1234",
-  );
-  assert.equal(result.profileStrategy, "temporary");
-  assert.equal(result.existingBrowserProcess.detected, true);
-  assert.deepEqual(result.existingBrowserProcess.matches, ["chrome"]);
-});
+    assert.equal(spawnOptions.command, "/usr/bin/chromium");
+    assert.deepEqual(spawnOptions.args, [
+      "--remote-debugging-port=9222",
+      "--user-data-dir=/tmp/mcp-browser-dev-tools-chromium-abcd1234",
+      "https://example.com/app",
+    ]);
+    assert.equal(
+      result.userDataDir,
+      "/tmp/mcp-browser-dev-tools-chromium-abcd1234",
+    );
+    assert.equal(result.profileStrategy, "temporary");
+    assert.equal(result.existingBrowserProcess.detected, true);
+    assert.deepEqual(result.existingBrowserProcess.matches, ["chrome"]);
+  },
+);
 
 function launchDeps({ processes = [], available, spawned }) {
   const psColumns = (column) =>
@@ -389,54 +399,94 @@ test("launchBrowser uses MCP_BROWSER_USER_DATA_DIR when no userDataDir is passed
   assert.ok(spawned[0].includes("--user-data-dir=/profiles/debug"));
 });
 
-test("launchBrowser reuses a running browser on the same profile instead of opening another window", async () => {
-  const spawned = [];
-  const deps = launchDeps({
-    processes: [
+test(
+  "launchBrowser reuses a running browser on the same profile instead of opening another window",
+  { skip: READS_PS },
+  async () => {
+    const spawned = [];
+    const deps = launchDeps({
+      processes: [
+        {
+          pid: 501,
+          name: "Google Chrome",
+          comm: CHROME,
+          command: `${CHROME} --remote-debugging-port=9222 --user-data-dir=/profiles/debug about:blank`,
+        },
+      ],
+      available: true,
+      spawned,
+    });
+
+    const result = await launchBrowser(
       {
-        pid: 501,
-        name: "Google Chrome",
-        comm: CHROME,
-        command: `${CHROME} --remote-debugging-port=9222 --user-data-dir=/profiles/debug about:blank`,
+        config: loadConfig({}),
+        browserFamily: "chromium",
+        userDataDir: "/profiles/debug/",
+        waitMs: 0,
       },
-    ],
-    available: true,
-    spawned,
-  });
+      deps,
+    );
 
-  const result = await launchBrowser(
-    {
-      config: loadConfig({}),
-      browserFamily: "chromium",
-      userDataDir: "/profiles/debug/",
-      waitMs: 0,
-    },
-    deps,
-  );
+    assert.deepEqual(spawned, []);
+    assert.equal(result.launched, false);
+    assert.equal(result.profileAlreadyRunning, true);
+    assert.equal(result.pid, null);
+  },
+);
 
-  assert.deepEqual(spawned, []);
-  assert.equal(result.launched, false);
-  assert.equal(result.profileAlreadyRunning, true);
-  assert.equal(result.pid, null);
-});
+test(
+  "launchBrowser refuses to relaunch a running profile whose endpoint is down",
+  { skip: READS_PS },
+  async () => {
+    const spawned = [];
+    const deps = launchDeps({
+      processes: [
+        {
+          pid: 502,
+          name: "chrome",
+          comm: "chrome",
+          command: "chrome --user-data-dir=/profiles/debug",
+        },
+      ],
+      available: false,
+      spawned,
+    });
 
-test("launchBrowser refuses to relaunch a running profile whose endpoint is down", async () => {
-  const spawned = [];
-  const deps = launchDeps({
-    processes: [
-      {
-        pid: 502,
-        name: "chrome",
-        comm: "chrome",
-        command: "chrome --user-data-dir=/profiles/debug",
-      },
-    ],
-    available: false,
-    spawned,
-  });
+    await assert.rejects(
+      launchBrowser(
+        {
+          config: loadConfig({}),
+          browserFamily: "chromium",
+          userDataDir: "/profiles/debug",
+          waitMs: 0,
+        },
+        deps,
+      ),
+      /already running with profile \/profiles\/debug.*nothing was launched/,
+    );
+    assert.deepEqual(spawned, []);
+  },
+);
 
-  await assert.rejects(
-    launchBrowser(
+test(
+  "launchBrowser does not treat a profile whose path only shares a prefix as running",
+  { skip: READS_PS },
+  async () => {
+    const spawned = [];
+    const deps = launchDeps({
+      processes: [
+        {
+          pid: 503,
+          name: "chrome",
+          comm: "chrome",
+          command: "chrome --user-data-dir=/profiles/debug-old",
+        },
+      ],
+      available: true,
+      spawned,
+    });
+
+    const result = await launchBrowser(
       {
         config: loadConfig({}),
         browserFamily: "chromium",
@@ -444,91 +494,71 @@ test("launchBrowser refuses to relaunch a running profile whose endpoint is down
         waitMs: 0,
       },
       deps,
-    ),
-    /already running with profile \/profiles\/debug.*nothing was launched/,
-  );
-  assert.deepEqual(spawned, []);
-});
+    );
 
-test("launchBrowser does not treat a profile whose path only shares a prefix as running", async () => {
-  const spawned = [];
-  const deps = launchDeps({
-    processes: [
+    assert.equal(result.launched, true);
+    assert.equal(spawned.length, 1);
+  },
+);
+
+test(
+  "launchBrowser does not start Firefox without a profile while Firefox is running",
+  { skip: READS_PS },
+  async () => {
+    const spawned = [];
+    const deps = launchDeps({
+      processes: [
+        { pid: 504, name: "firefox", comm: "firefox", command: "firefox" },
+      ],
+      available: false,
+      spawned,
+    });
+    deps.resolveFirefoxDoctorEndpointFn = async () => "ws://127.0.0.1:9222";
+
+    await assert.rejects(
+      launchBrowser(
+        { config: loadConfig({}), browserFamily: "firefox", waitMs: 0 },
+        deps,
+      ),
+      /firefox is already running.*nothing was launched/,
+    );
+    assert.deepEqual(spawned, []);
+  },
+);
+
+test(
+  "launchBrowser ignores non-browser processes that mention the profile",
+  { skip: READS_PS },
+  async () => {
+    const spawned = [];
+    const deps = launchDeps({
+      processes: [
+        {
+          pid: 505,
+          name: "node",
+          comm: "node",
+          command:
+            "node /usr/lib/mcp-browser-dev-tools/cli.mjs open https://example.com --user-data-dir=/profiles/debug",
+        },
+      ],
+      available: true,
+      spawned,
+    });
+
+    const result = await launchBrowser(
       {
-        pid: 503,
-        name: "chrome",
-        comm: "chrome",
-        command: "chrome --user-data-dir=/profiles/debug-old",
+        config: loadConfig({}),
+        browserFamily: "chromium",
+        userDataDir: "/profiles/debug",
+        waitMs: 0,
       },
-    ],
-    available: true,
-    spawned,
-  });
-
-  const result = await launchBrowser(
-    {
-      config: loadConfig({}),
-      browserFamily: "chromium",
-      userDataDir: "/profiles/debug",
-      waitMs: 0,
-    },
-    deps,
-  );
-
-  assert.equal(result.launched, true);
-  assert.equal(spawned.length, 1);
-});
-
-test("launchBrowser does not start Firefox without a profile while Firefox is running", async () => {
-  const spawned = [];
-  const deps = launchDeps({
-    processes: [
-      { pid: 504, name: "firefox", comm: "firefox", command: "firefox" },
-    ],
-    available: false,
-    spawned,
-  });
-  deps.resolveFirefoxDoctorEndpointFn = async () => "ws://127.0.0.1:9222";
-
-  await assert.rejects(
-    launchBrowser(
-      { config: loadConfig({}), browserFamily: "firefox", waitMs: 0 },
       deps,
-    ),
-    /firefox is already running.*nothing was launched/,
-  );
-  assert.deepEqual(spawned, []);
-});
+    );
 
-test("launchBrowser ignores non-browser processes that mention the profile", async () => {
-  const spawned = [];
-  const deps = launchDeps({
-    processes: [
-      {
-        pid: 505,
-        name: "node",
-        comm: "node",
-        command:
-          "node /usr/lib/mcp-browser-dev-tools/cli.mjs open https://example.com --user-data-dir=/profiles/debug",
-      },
-    ],
-    available: true,
-    spawned,
-  });
-
-  const result = await launchBrowser(
-    {
-      config: loadConfig({}),
-      browserFamily: "chromium",
-      userDataDir: "/profiles/debug",
-      waitMs: 0,
-    },
-    deps,
-  );
-
-  assert.equal(result.launched, true);
-  assert.equal(spawned.length, 1);
-});
+    assert.equal(result.launched, true);
+    assert.equal(spawned.length, 1);
+  },
+);
 
 // Windows: a running browser holds its profile's lock file, so opening it
 // for writing fails with EBUSY.

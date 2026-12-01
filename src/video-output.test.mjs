@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  chmod,
   mkdtemp,
   readFile,
   rm,
@@ -12,7 +11,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
+import { fakeFfmpeg, FFMPEG_FAILS } from "./mcp-test-support.mjs";
 import {
+  checkVideoPath,
   concatList,
   encodeVideo,
   evenSize,
@@ -97,22 +98,40 @@ test("ffmpegArgs encodes H.264 yuv420p at a constant rate for the capture's leng
     height: 720,
   });
   assert.equal(
-    formatCommand("/opt/ffmpeg", ["-i", "/tmp/my dir/l.ffconcat", "x.mp4"]),
+    formatCommand(
+      "/opt/ffmpeg",
+      ["-i", "/tmp/my dir/l.ffconcat", "x.mp4"],
+      "linux",
+    ),
     "/opt/ffmpeg -i '/tmp/my dir/l.ffconcat' x.mp4",
+  );
+  // As cmd reads it: a path's backslashes stay as they are, and what
+  // holds a space goes in double quotes.
+  assert.equal(
+    formatCommand(
+      "C:\\Program Files\\ffmpeg\\ffmpeg.exe",
+      ["-i", "C:\\Temp\\rec\\l.ffconcat", "C:\\Temp\\my dir\\x.mp4"],
+      "win32",
+    ),
+    '"C:\\Program Files\\ffmpeg\\ffmpeg.exe" -i C:\\Temp\\rec\\l.ffconcat "C:\\Temp\\my dir\\x.mp4"',
   );
 });
 
 test("findFfmpeg prefers MCP_BROWSER_FFMPEG and otherwise searches PATH", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "ffmpeg-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
+  // Found by being there and runnable; it is not started.
   const fake = path.join(dir, "ffmpeg");
-  await writeFile(fake, "#!/bin/sh\nexit 0\n");
-  await chmod(fake, 0o755);
-  assert.equal(await findFfmpeg({}, { PATH: `${dir}/none:${dir}` }), fake);
-  assert.equal(await findFfmpeg({}, { PATH: `${dir}/none` }), null);
+  await writeFile(fake, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  const none = path.join(dir, "none");
+  assert.equal(
+    await findFfmpeg({}, { PATH: [none, dir].join(path.delimiter) }),
+    fake,
+  );
+  assert.equal(await findFfmpeg({}, { PATH: none }), null);
   assert.equal(await findFfmpeg({ ffmpegPath: fake }, { PATH: "" }), fake);
   assert.equal(
-    await findFfmpeg({ ffmpegPath: `${dir}/missing` }, { PATH: dir }),
+    await findFfmpeg({ ffmpegPath: path.join(dir, "missing") }, { PATH: dir }),
     null,
   );
 });
@@ -148,12 +167,13 @@ test("encodeVideo without ffmpeg keeps the frames and returns the command", asyn
   assert.equal(result.path, undefined);
   assert.match(result.error, /MCP_BROWSER_FFMPEG/);
   assert.match(result.error, /frames are kept in framesDir/);
-  assert.match(
-    result.ffmpegCommand,
-    new RegExp(
-      `^${capture.dir}/no-ffmpeg .* -i ${capture.dir}/frames.ffconcat .* -t 2.000 .* ${capture.dir}/video.mp4$`,
-    ),
-  );
+  // The command as this system's shell reads it, with its paths.
+  const said = (...parts) =>
+    formatCommand(path.join(capture.dir, ...parts), []);
+  assert.ok(result.ffmpegCommand.startsWith(`${said("no-ffmpeg")} `));
+  assert.ok(result.ffmpegCommand.includes(` -i ${said("frames.ffconcat")} `));
+  assert.ok(result.ffmpegCommand.includes(" -t 2.000 "));
+  assert.ok(result.ffmpegCommand.endsWith(` ${said("video.mp4")}`));
   assert.equal(result.durationMs, 2000);
   assert.equal(result.frames, 2);
   assert.equal(result.width, 1280);
@@ -172,10 +192,8 @@ test("encodeVideo without ffmpeg keeps the frames and returns the command", asyn
 
 test("encodeVideo reports a failing ffmpeg and keeps the frames", async (t) => {
   const capture = await fakeCapture(t);
-  const fake = path.join(capture.dir, "ffmpeg");
-  await writeFile(fake, "#!/bin/sh\necho 'bad frame' >&2\nexit 3\n");
-  await chmod(fake, 0o755);
-  const result = await encodeVideo(capture, {}, { ffmpegPath: fake });
+  const { ffmpegPath, spawnFn } = fakeFfmpeg(FFMPEG_FAILS);
+  const result = await encodeVideo(capture, {}, { ffmpegPath }, { spawnFn });
   assert.match(result.error, /ffmpeg exited with 3: bad frame/);
   assert.equal(result.framesDir, capture.dir);
   assert.ok((await stat(path.join(capture.dir, "000000.jpg"))).isFile());
@@ -183,16 +201,12 @@ test("encodeVideo reports a failing ffmpeg and keeps the frames", async (t) => {
 
 test("encodeVideo does not place the video inside the frame directory it deletes", async (t) => {
   const capture = await fakeCapture(t);
-  const fake = path.join(capture.dir, "ffmpeg");
-  await writeFile(
-    fake,
-    '#!/bin/sh\nfor last; do :; done\necho mp4 > "$last"\n',
-  );
-  await chmod(fake, 0o755);
+  const { ffmpegPath, spawnFn } = fakeFfmpeg();
   const result = await encodeVideo(
     capture,
     { path: path.join(capture.dir, "demo.mp4") },
-    { ffmpegPath: fake },
+    { ffmpegPath },
+    { spawnFn },
   );
   t.after(() =>
     rm(path.dirname(result.path), { recursive: true, force: true }),
@@ -211,24 +225,32 @@ test("encodeVideo does not place the video inside the frame directory it deletes
 
 test("encodeVideo catches the frame directory reached through a symlink alias", async (t) => {
   const capture = await fakeCapture(t);
-  const fake = path.join(capture.dir, "ffmpeg");
-  await writeFile(
-    fake,
-    '#!/bin/sh\nfor last; do :; done\necho mp4 > "$last"\n',
-  );
-  await chmod(fake, 0o755);
+  const { ffmpegPath, spawnFn } = fakeFfmpeg();
   const aliasRoot = await mkdtemp(path.join(tmpdir(), "video-alias-"));
   t.after(() => rm(aliasRoot, { recursive: true, force: true }));
   const alias = path.join(aliasRoot, "frames");
-  await symlink(capture.dir, alias);
+  // A junction on Windows, which needs no special right to make.
+  await symlink(capture.dir, alias, "junction");
   const result = await encodeVideo(
     capture,
     { path: path.join(alias, "sub", "demo.mp4") },
-    { ffmpegPath: fake },
+    { ffmpegPath },
+    { spawnFn },
   );
   t.after(() =>
     rm(path.dirname(result.path), { recursive: true, force: true }),
   );
   assert.match(result.error, /inside the frame directory/);
   assert.equal(await readFile(result.path, "utf8"), "mp4\n");
+});
+
+test("a video path on a network share or in a data stream is refused on Windows before anything is touched", async () => {
+  await assert.rejects(
+    checkVideoPath({ path: "//host/share/demo.mp4" }, "win32"),
+    /record_video path must be on a drive, not on a network share/,
+  );
+  await assert.rejects(
+    checkVideoPath({ path: "/videos/name.cmd:demo.mp4" }, "win32"),
+    /not a data stream of one/,
+  );
 });

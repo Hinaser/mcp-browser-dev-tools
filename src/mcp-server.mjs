@@ -126,6 +126,7 @@ export class McpBrowserDevToolsServer {
     config,
     browserAdapter,
     launchBrowser = launchLocalBrowser,
+    spawnFfmpeg,
     statusProbeRetryMs = 500,
     input = process.stdin,
     output = process.stdout,
@@ -143,6 +144,9 @@ export class McpBrowserDevToolsServer {
     this.inflight = new Map();
     this.inputClosed = false;
     this.config = config;
+    // How record_video starts ffmpeg: Node's spawn, unless a test stands
+    // in for it.
+    this.spawnFfmpeg = spawnFfmpeg;
     // Who has a tab's turn: the tools reach the browser through an
     // adapter that brings each call to the tabs it names, and a watch that
     // acts on a tab the caller attached acts only between such calls.

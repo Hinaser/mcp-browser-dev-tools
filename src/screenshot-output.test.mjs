@@ -15,7 +15,11 @@ import path from "node:path";
 
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
-import { namesDataStream, screenshotTarget } from "./screenshot-output.mjs";
+import {
+  namesDataStream,
+  namesShare,
+  screenshotTarget,
+} from "./screenshot-output.mjs";
 import {
   callRunSteps,
   callTool,
@@ -89,7 +93,10 @@ test("take_screenshot with path writes the decoded image and returns its path", 
     overwrite: true,
   });
   assert.equal(replaced.result.structuredContent.path, filePath);
-  assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  // Windows has no such modes: a file there is as private as its folder.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  }
 });
 
 test("take_screenshot replaces a symlink instead of writing through it", async (t) => {
@@ -161,8 +168,11 @@ test("take_screenshot output file defaults to a temp file", async (t) => {
   const filePath = response.result.structuredContent.path;
   t.after(() => rm(path.dirname(filePath), { recursive: true, force: true }));
   assert.ok(filePath.startsWith(tmpdir()));
-  assert.equal((await stat(path.dirname(filePath))).mode & 0o777, 0o700);
-  assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  // Windows has no such modes: a file there is as private as its folder.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(path.dirname(filePath))).mode & 0o777, 0o700);
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  }
   assert.match(filePath, /\.webp$/);
   assert.equal(await readFile(filePath, "utf8"), "fake");
 });
@@ -370,5 +380,45 @@ test("a path that names a data stream of a file is refused on Windows", () => {
     screenshotTarget({ path: "/shots/name.cmd:x.png" }, "chromium", "linux")
       .filePath,
     "/shots/name.cmd:x.png",
+  );
+});
+
+test("a path on a network share or a device is refused on Windows", () => {
+  for (const filePath of [
+    "\\\\host\\share\\x.png",
+    "//host/share/x.png",
+    "\\\\host\\x.png",
+    "\\\\?\\UNC\\host\\share\\x.png",
+    "\\\\.\\UNC\\host\\share\\x.png",
+    "\\\\?\\GLOBALROOT\\Device\\Mup\\host\\share\\x.png",
+    "\\\\.\\pipe\\x.png",
+  ]) {
+    assert.equal(namesShare(filePath, "win32"), true, filePath);
+  }
+  // A drive in either form, a mapped one included, and the WSL file
+  // system, which is this machine.
+  for (const filePath of [
+    "C:\\shots\\x.png",
+    "Z:\\team\\x.png",
+    "\\\\?\\C:\\shots\\x.png",
+    "\\\\.\\C:\\shots\\x.png",
+    "\\shots\\x.png",
+    "\\\\wsl.localhost\\Ubuntu\\home\\me\\x.png",
+    "\\\\wsl$\\Ubuntu\\home\\me\\x.png",
+  ]) {
+    assert.equal(namesShare(filePath, "win32"), false, filePath);
+  }
+  // Elsewhere two slashes at the start are a path like any other.
+  assert.equal(namesShare("//host/share/x.png", "linux"), false);
+  assert.equal(namesShare("//host/share/x.png", "darwin"), false);
+
+  assert.throws(
+    () => screenshotTarget({ path: "//host/share/x.png" }, "chromium", "win32"),
+    /take_screenshot path must be on a drive, not on a network share/,
+  );
+  assert.equal(
+    screenshotTarget({ path: "//host/share/x.png" }, "chromium", "linux")
+      .filePath,
+    "//host/share/x.png",
   );
 });

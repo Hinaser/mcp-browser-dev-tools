@@ -29,17 +29,54 @@ function inside(dir, file) {
   );
 }
 
+// The share a Windows path is on, as \\host\share in lower case, or null
+// for a path on a drive. The long forms (\\?\UNC\host\share and
+// \\.\UNC\host\share) are the same share; \\?\C:\ and \\.\C:\ name no host.
+export function shareRoot(file) {
+  const match =
+    /^[\\/]{2}[?.][\\/]UNC[\\/]+([^\\/]+)[\\/]+([^\\/]+)/i.exec(file) ??
+    /^[\\/]{2}(?![?.][\\/])([^\\/]+)[\\/]+([^\\/]+)/.exec(file);
+  return match ? `\\\\${match[1]}\\${match[2]}`.toLowerCase() : null;
+}
+
+const refusal = (file, allowedDirs) =>
+  new Error(
+    `${file} is outside the directories upload_file may read (the server's working directory, the temp directory, and MCP_BROWSER_UPLOAD_DIRS): ${allowedDirs.join(", ")}`,
+  );
+
 // The real paths of the files to upload; throws for a path that is not
 // absolute, not a regular file, or outside the allowed directories.
-export async function resolveUploadPaths(paths, allowedDirs) {
+export async function resolveUploadPaths(
+  paths,
+  allowedDirs,
+  { platform = process.platform, realpathFn = realpath } = {},
+) {
   const resolved = [];
   for (const file of paths) {
-    if (!path.isAbsolute(file)) {
+    if (!(platform === "win32" ? path.win32 : path).isAbsolute(file)) {
       throw new Error(`Upload path must be absolute: ${file}`);
+    }
+    // On Windows, looking at a path on a share makes the system sign in
+    // to that host. A path that starts with two slashes is looked at only
+    // when it is a drive in its long form or a share an allowed directory
+    // is on; any other is refused by its spelling, before anything is
+    // asked of it, so a page that talks the agent into naming one reaches
+    // no host. That takes in the device paths that lead to a share by
+    // another name (\\?\GLOBALROOT\Device\Mup\host\share). A drive
+    // letter mapped to a share, or a link to one, cannot be told from its
+    // spelling and is looked at.
+    if (platform === "win32" && /^[\\/]{2}/.test(file)) {
+      const share = shareRoot(file);
+      const onDrive = /^[\\/]{2}[?.][\\/][a-z]:[\\/]/i.test(file);
+      const allowedShare =
+        share !== null && allowedDirs.some((dir) => shareRoot(dir) === share);
+      if (!onDrive && !allowedShare) {
+        throw refusal(file, allowedDirs);
+      }
     }
     let real;
     try {
-      real = await realpath(file);
+      real = await realpathFn(file);
     } catch {
       throw new Error(`No file at ${file}`);
     }
@@ -47,9 +84,7 @@ export async function resolveUploadPaths(paths, allowedDirs) {
       throw new Error(`Not a regular file: ${file}`);
     }
     if (!allowedDirs.some((dir) => inside(dir, real))) {
-      throw new Error(
-        `${file} is outside the directories upload_file may read (the server's working directory, the temp directory, and MCP_BROWSER_UPLOAD_DIRS): ${allowedDirs.join(", ")}`,
-      );
+      throw refusal(file, allowedDirs);
     }
     resolved.push(real);
   }

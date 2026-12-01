@@ -55,8 +55,17 @@ test("unhandled rejection is logged to stderr before exit", async () => {
   assert.match(stderr, /process exiting with code 1/);
 });
 
-test("a signal during a fatal shutdown keeps cleanup and exit code 1", async () => {
-  const { code, stderr } = await runScript(`
+// Windows has no signals to catch: there, kill ends the process at once.
+const NO_SIGNALS =
+  process.platform === "win32" && "Windows ends a signalled process at once";
+
+test(
+  "a signal during a fatal shutdown keeps cleanup and exit code 1",
+  {
+    skip: NO_SIGNALS,
+  },
+  async () => {
+    const { code, stderr } = await runScript(`
     import { createBrowserDevToolsApp } from "./src/app.mjs";
     const app = createBrowserDevToolsApp({
       input: new (await import("node:stream")).PassThrough(),
@@ -73,9 +82,10 @@ test("a signal during a fatal shutdown keeps cleanup and exit code 1", async () 
     setTimeout(() => { throw new Error("boom"); }, 10);
   `);
 
-  assert.equal(code, 1);
-  assert.match(stderr, /cleanup finished/);
-});
+    assert.equal(code, 1);
+    assert.match(stderr, /cleanup finished/);
+  },
+);
 
 test("a closed stderr pipe shuts the server down instead of looping", async () => {
   const dir = mkdtempSync(join(tmpdir(), "mbdt-app-"));

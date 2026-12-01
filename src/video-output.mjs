@@ -20,7 +20,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { SCREENSHOT_FILE_MODE, namesDataStream } from "./screenshot-output.mjs";
+import {
+  SCREENSHOT_FILE_MODE,
+  SHARE_REFUSED,
+  namesDataStream,
+  namesShare,
+} from "./screenshot-output.mjs";
 
 // How long an encode may run before it is given up and the frames kept.
 const ENCODE_TIMEOUT_MS = 10 * 60_000;
@@ -130,8 +135,22 @@ function shellQuote(value) {
     : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-export function formatCommand(command, args) {
-  return [command, ...args].map(shellQuote).join(" ");
+// On Windows a path's backslashes need no quoting, and neither cmd nor
+// PowerShell runs a program named in single quotes: double quotes there
+// (PowerShell wants an & before a program in quotes), and only around
+// what holds a space or a character a shell reads. A % in a path stays
+// as it is: cmd has no spelling that keeps it both at the prompt and in
+// a script.
+function windowsQuote(value) {
+  return /^[\w./:=+@%,\\-]+$/.test(value)
+    ? value
+    : `"${value.replaceAll('"', '\\"')}"`;
+}
+
+export function formatCommand(command, args, platform = process.platform) {
+  return [command, ...args]
+    .map(platform === "win32" ? windowsQuote : shellQuote)
+    .join(" ");
 }
 
 async function isExecutable(file) {
@@ -213,17 +232,20 @@ export function runFfmpeg(command, args, { spawnFn = spawn } = {}) {
 }
 
 // Checked before the capture stops, so a bad path does not cost the frames.
-export async function checkVideoPath(args) {
+export async function checkVideoPath(args, platform = process.platform) {
   if (args.path === undefined) {
     return;
   }
   if (!path.isAbsolute(args.path) || !args.path.endsWith(".mp4")) {
     throw new Error("record_video path must be absolute and end in .mp4");
   }
-  if (namesDataStream(args.path)) {
+  if (namesDataStream(args.path, platform)) {
     throw new Error(
       "record_video path must name a file, not a data stream of one (a colon after the drive)",
     );
+  }
+  if (namesShare(args.path, platform)) {
+    throw new Error(`record_video ${SHARE_REFUSED}`);
   }
   if (!args.overwrite) {
     const exists = await lstat(args.path).then(

@@ -293,6 +293,86 @@ test("a watch ends when the tab is on another origin", async () => {
   );
 });
 
+// Chrome gives up a reading that is under way while the page navigates.
+const navigating = () =>
+  new Error("Inspected target navigated or closed (code -32000)");
+
+test("a reading given up as the page navigates is made again, and finds where the tab went", async () => {
+  const manager = watchedManager(() => []);
+  const readTriggers = manager.readTriggers;
+  manager.readTriggers = async (...args) => {
+    const reading = await readTriggers(...args);
+    if (manager.readings === 2) {
+      throw navigating();
+    }
+    if (manager.readings >= 3) {
+      reading.origin = "null";
+    }
+    return reading;
+  };
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 5000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, false);
+  assert.equal(result.steps[0].result.leftOrigin, true);
+  assert.match(result.steps[0].error, /the tab left https:\/\/example\.com/);
+  assert.equal(manager.readings, 3);
+});
+
+test("a reading given up as the page reloads is made again, and the goal is still reached", async () => {
+  const manager = watchedManager((name, reading) =>
+    reading >= 4 ? [item("e1")] : [],
+  );
+  const readTriggers = manager.readTriggers;
+  manager.readTriggers = async (...args) => {
+    const reading = await readTriggers(...args);
+    if (manager.readings === 2 || manager.readings === 3) {
+      throw navigating();
+    }
+    return reading;
+  };
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 5000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.equal(manager.readings, 4);
+});
+
+test("readings that keep being given up fail the wait with what the browser said", async () => {
+  // A closed tab fails the same way: it is not looked at for ever.
+  const manager = watchedManager(() => []);
+  manager.readTriggers = async () => {
+    manager.readings += 1;
+    throw navigating();
+  };
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 5000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.steps[0].error, /Inspected target navigated or closed/);
+  // The look before the step, then the wait's own: one and three more.
+  assert.equal(manager.readings, 5);
+});
+
+test("a reading that fails for another reason fails the wait at once", async () => {
+  const manager = watchedManager(() => []);
+  manager.readTriggers = async () => {
+    manager.readings += 1;
+    throw new Error("the selector is not one the page can use");
+  };
+  const result = await run(manager, {
+    steps: [watch({ timeoutMs: 5000 })],
+    handlers: [done],
+  });
+  assert.equal(result.ok, false);
+  assert.match(result.steps[0].error, /the selector is not one/);
+  // The look before the step, and the wait's one.
+  assert.equal(manager.readings, 2);
+});
+
 test("a reading that does not answer cannot hold the watch or act later", async () => {
   const manager = watchedManager(() => []);
   const clicks = [];

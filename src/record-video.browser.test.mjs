@@ -96,9 +96,14 @@ const ANIMATION_PAGE = `<!doctype html><html><body style="margin:0;background:#1
 
 // Records a CSS animation for about 2 s at a 1920x1080 viewport override
 // and checks the MP4 with ffprobe. Skipped without Chrome or ffmpeg.
+// MCP_BROWSER_FFMPEG names the ffmpeg to use where the first on PATH is
+// not the one that works.
 test("record_video records a page to an MP4 of the viewport's size and the capture's length", async (t) => {
   const chromeExecutable = await findBrowserExecutable("chromium");
-  const ffmpeg = await findFfmpeg({});
+  // The one MCP_BROWSER_FFMPEG names, as the server takes it, else the
+  // first on PATH.
+  const ffmpegPath = process.env.MCP_BROWSER_FFMPEG || undefined;
+  const ffmpeg = await findFfmpeg({ ffmpegPath });
   const ffprobe = ffmpeg && path.join(path.dirname(ffmpeg), "ffprobe");
   if (!chromeExecutable || !ffmpeg) {
     t.skip(
@@ -118,6 +123,7 @@ test("record_video records a page to an MP4 of the viewport's size and the captu
     MCP_BROWSER_FAMILY: "chromium",
     CDP_BASE_URL: `http://127.0.0.1:${port}`,
     MCP_BROWSER_TOOLS: "all",
+    ...(ffmpegPath ? { MCP_BROWSER_FFMPEG: ffmpegPath } : {}),
   });
   const manager = new CdpSessionManager(config);
   const server = new McpBrowserDevToolsServer({
