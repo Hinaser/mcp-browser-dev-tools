@@ -666,6 +666,20 @@ export class WatchRegistry {
         );
         sessionId = session.sessionId;
         this.ownSessions.add(sessionId);
+        // A watch reads. The server answers a tab's dialogs so that they
+        // do not block its page, and on a tab you attached a confirm is
+        // accepted; in a tab nobody is looking at, saying yes to one would
+        // be an act nobody asked for, so here it is dismissed. Before the
+        // page loads, and for as long as the tab lives.
+        await bounded(
+          Promise.resolve().then(() =>
+            this.browserAdapter.setDialogAnswers(sessionId, {
+              confirm: "dismiss",
+            }),
+          ),
+          this.limits.openTabMs,
+          "the tab's dialogs could not be set to be dismissed",
+        );
         if (acting) {
           // Before the page loads, so that it is the same page from the
           // first reading to the last: the browser treats the tab as

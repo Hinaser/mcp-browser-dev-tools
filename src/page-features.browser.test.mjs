@@ -1297,6 +1297,14 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         /front/,
       );
 
+      // A confirm the page raises in the watch's tab is not accepted: a
+      // watch that reads says yes to nothing. In an attached tab it is.
+      assert.equal(
+        await evaluate(armed.sessionId, "confirm('Delete everything?')"),
+        false,
+      );
+      assert.equal(await evaluate(front, "confirm('Proceed?')"), true);
+
       // A row added in the watch's tab, by naming its session.
       const waiting = call("watch", { since: armed.cursor, timeoutMs: 8000 });
       await evaluate(

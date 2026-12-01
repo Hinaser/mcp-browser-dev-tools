@@ -63,8 +63,15 @@ export function tab(items) {
     sessionId: `session-of-${targetId}`,
     targetId,
   });
+  // The dialog answers set on a tab, in order, with what was done next.
+  adapter.dialogs = [];
+  adapter.setDialogAnswers = async (sessionId, options) => {
+    adapter.dialogs.push({ sessionId, ...options });
+    return options;
+  };
   adapter.navigated = [];
   adapter.navigate = async (sessionId, url, options) => {
+    adapter.dialogs.push("navigate");
     adapter.navigated.push({ sessionId, url, ...options });
     return { url };
   };
