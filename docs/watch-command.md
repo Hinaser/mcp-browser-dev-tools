@@ -285,12 +285,12 @@ A program that fails is a `fault` line:
 
 `of` is the `seq` of the line the program was for. `reason` is `"exit"` (with `code`), `"signal"`, `"timeout"`, `"spawn"` (it could not be started) or `"stopped"` (`watch stop --now`). `on.fault` runs for these lines too, but not for a failure of its own program.
 
-A program that takes longer than its `timeout` is ended: it and what it started get `SIGTERM`, and `SIGKILL` two seconds later; on Windows the system's `taskkill` ends its process tree. A process that detached itself can survive that.
+A program that takes longer than its `timeout` is ended: it and what it started get `SIGTERM`, and `SIGKILL` two seconds later; on Windows the system's `taskkill` ends its process tree. A process that detached itself can survive that, and so can one that ignores `SIGTERM` after the program itself has exited: nothing is sent to a program's group once the program is gone.
 
 ### Once for each item
 
 - Without `"afterGap": "fire"`, an item is reported once in a run, so its program runs once in a run. Started again, the watcher takes the page as its baseline.
-- With `"afterGap": "fire"`, an item's key is written down right before its program starts, and not before. So an event whose program had not started when the watcher stopped or died is reported again at the next start, marked `"late": true`, and gets its program then; one whose program had started is not run again. A program is started at most once for one appearance of an item.
+- With `"afterGap": "fire"`, an item's key is written down right before its program starts, and not before. So an event that did not get its program (the watcher stopped or died first, 100 lines were waiting, or the program could not be started) is reported again at the next start, marked `"late": true`, and gets its program then; one whose program had started is not run again. A program is started at most once for one appearance of an item.
 - A watcher that died while a program was running cannot know how that ended. The next start says so once, with a `fault` line of kind `exec-unknown`.
 - What a step acted on is written down before the action, as always. If the watcher dies between the action and the program, the program is not run: an action is never repeated to get a program run.
 

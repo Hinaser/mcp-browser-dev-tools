@@ -214,6 +214,7 @@ test("a key that is held is left out of what is saved until it was let go as oft
       name: "rows",
       here: [...entry.seen].filter(([, here]) => here).map(([key]) => key),
       gone: [...entry.seen].filter(([, here]) => !here).map(([key]) => key),
+      acted: [],
       runs: [],
       off: false,
     },
@@ -258,6 +259,62 @@ test("a key that is held is left out of what is saved until it was let go as oft
     here: [id("a"), id("b")],
     gone: [id("c")],
   });
+});
+
+test("a line that got no program keeps its key off the disk until a later line of the key gets one", async () => {
+  const store = fakeStore();
+  const memory = await open(store);
+  const [entry] = memory.memory.entries;
+  const acted = [];
+  memory.memory.snapshot = () => [
+    {
+      name: "rows",
+      here: [...entry.seen.keys()],
+      gone: [],
+      acted: [...acted],
+      runs: [],
+      off: false,
+    },
+  ];
+  await memory.armed();
+  const saved = async () => {
+    await memory.save();
+    return store.saved.triggers.get("rows").here;
+  };
+  const key = { trigger: 0, id: id("k") };
+  entry.seen.set(id("k"), true);
+  // Held when its line was taken, then refused by a full lane.
+  memory.hold(key);
+  memory.miss(key);
+  memory.release(key);
+  assert.deepEqual(await saved(), []);
+  // The item came back, and this line gets its program: one hold, one
+  // release, and the key is kept.
+  memory.hold(key);
+  assert.deepEqual(await saved(), []);
+  memory.release(key);
+  assert.deepEqual(await saved(), [id("k")]);
+
+  // A line that waits while another of its key is missed stays held, and
+  // the miss outlasts it.
+  memory.hold(key);
+  memory.hold(key);
+  memory.miss(key);
+  memory.release(key);
+  memory.release(key);
+  assert.deepEqual(await saved(), []);
+  // Missed after its hold was let go, as where the watcher began to end
+  // while the key was written down.
+  memory.hold(key);
+  memory.release(key);
+  assert.deepEqual(await saved(), [id("k")]);
+  memory.miss(key);
+  assert.deepEqual(await saved(), []);
+
+  // What a reaction acted on is kept whatever waits: its action must
+  // not be sent again.
+  acted.push(id("k"));
+  assert.deepEqual(await saved(), [id("k")]);
 });
 
 test("the word of a program that was under way is kept until this run has said it", async () => {

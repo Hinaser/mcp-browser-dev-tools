@@ -115,11 +115,14 @@ function identity(info) {
   return [info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join(":");
 }
 
-// The first bytes of something the system runs by itself: a script that
-// names its interpreter, or a native program. A text file with neither
-// would be handed to /bin/sh when it is started.
-const NATIVE = [
-  "7f454c46",
+// The first bytes of something this system runs by itself: a script that
+// names its interpreter, or a native program of the system's own format.
+// A file with neither would be handed to /bin/sh when it is started. (So
+// can a native file the system then refuses for another reason: the
+// system's own way of starting a program does that, and it is not looked
+// for here.)
+const ELF = ["7f454c46"];
+const MACH_O = [
   "feedface",
   "feedfacf",
   "cefaedfe",
@@ -129,10 +132,12 @@ const NATIVE = [
   "bebafeca",
   "bfbafeca",
 ];
-function startsAsProgram(head) {
+function startsAsProgram(head, platform) {
   return (
     head.subarray(0, 2).toString("latin1") === "#!" ||
-    NATIVE.includes(head.subarray(0, 4).toString("hex"))
+    (platform === "darwin" ? MACH_O : ELF).includes(
+      head.subarray(0, 4).toString("hex"),
+    )
   );
 }
 
@@ -220,7 +225,7 @@ export async function inspectProgram(
         throw refused("it is too large to be checked");
       }
     }
-    if (platform !== "win32" && !startsAsProgram(head)) {
+    if (platform !== "win32" && !startsAsProgram(head, platform)) {
       throw refused(
         "it is neither a native program nor a script that starts with #!",
       );
@@ -361,6 +366,7 @@ export function startProgram({
     }
     cause = why;
     let helperMs = 0;
+    let graceMs = 0;
     if (platform === "win32") {
       // The system's own helper ends the tree; named by its path, so
       // that nothing of the same name elsewhere is run in its place.
@@ -382,27 +388,34 @@ export function startProgram({
           ["/PID", String(child.pid), "/T", "/F"],
           { stdio: "ignore", shell: false, windowsHide: true },
         );
-        helper.once("error", afterHelper);
-        helper.once("exit", afterHelper);
-        later(helperMs, () => {
+        // The helper has a time of its own, which the program's exit
+        // does not take away: a helper that hangs is ended all the same.
+        const helperTimer = setTimeout(() => {
           try {
             helper.kill();
           } catch {
             // Gone already.
           }
           afterHelper();
-        });
+        }, helperMs);
+        const helperDone = () => {
+          clearTimeout(helperTimer);
+          afterHelper();
+        };
+        helper.once("error", helperDone);
+        helper.once("exit", helperDone);
       } catch {
         afterHelper();
       }
     } else {
       signalGroup("SIGTERM");
-      // Sent also when the program itself has gone by then: what it
-      // started may have stayed. Not a reason to keep the process alive.
-      setTimeout(() => signalGroup("SIGKILL"), limits.killGraceMs).unref?.();
+      // Only while the program itself is still there: once it has
+      // exited, its group's number may be another's.
+      graceMs = limits.killGraceMs;
+      later(graceMs, () => signalGroup("SIGKILL"));
     }
     // A process that cannot be ended is not waited for for ever.
-    later(helperMs + limits.killGraceMs + limits.giveUpMs, () => {
+    later(helperMs + graceMs + limits.giveUpMs, () => {
       child.unref?.();
       settle({ ok: false, reason: cause });
     });
@@ -412,6 +425,10 @@ export function startProgram({
     done,
     end: () => end("stopped"),
     endNow() {
+      if (settled) {
+        // Gone, and its number may be another's by now.
+        return;
+      }
       cause ??= "stopped";
       if (platform === "win32") {
         killItself();

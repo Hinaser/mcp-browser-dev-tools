@@ -851,7 +851,7 @@ export async function runWatchCommand({
           memo,
         });
     if (answer !== "queued") {
-      unrun += 1;
+      missed(memo);
       if (answer === "overflow") {
         notice(
           `watch ${name}: ${execLimits.waiting} lines wait for their program; those that come now get none`,
@@ -860,6 +860,21 @@ export async function runWatchCommand({
       }
     }
   }
+  // A line that was to get a program and does not: counted, and where
+  // keys are kept its key stays off the disk, so that the next run finds
+  // its item again. held says that the line's hold is still to be let go.
+  function missed(memo, { held = true } = {}) {
+    unrun += 1;
+    if (memo && remembered) {
+      remembered.miss(memo);
+      if (held) {
+        remembered.release(memo);
+      }
+    }
+  }
+  // Fault lines of the command's own that were handed to stdout and are
+  // to get the program of on.fault once they were taken.
+  const owedFaults = new Set();
   // A fault line of the command's own, about a program. It takes the next
   // number, and runs the program of on.fault unless dispatch says not to.
   // Resolves to whether the line was taken.
@@ -877,7 +892,14 @@ export async function runWatchCommand({
         finish("fault", WATCH_EXIT.ended);
       }
     } else if (owed) {
+      // Counted as not run by the ending, if the ending comes before
+      // stdout has taken the line.
+      const waiting = {};
+      owedFaults.add(waiting);
       void taken.then((ok) => {
+        if (!owedFaults.delete(waiting)) {
+          return;
+        }
         if (ok === true) {
           offer("fault", line);
         } else {
@@ -892,7 +914,7 @@ export async function runWatchCommand({
   async function runItem({ kind, text, seq, memo }) {
     const program = programs[kind];
     if (ending || off[kind]) {
-      unrun += 1;
+      missed(memo);
       return;
     }
     const unchanged = await programUnchanged(program, {
@@ -901,7 +923,7 @@ export async function runWatchCommand({
     });
     if (!unchanged && !off[kind]) {
       off[kind] = true;
-      unrun += 1;
+      missed(memo);
       notice(
         `watch ${name}: the program of on.${kind} is not what it was when the watcher started; it is not run again`,
       );
@@ -912,12 +934,13 @@ export async function runWatchCommand({
       );
       return;
     }
+    // A request to stop that is there is heard before anything is
+    // written down for this line.
+    heardStop(await stopAsked());
     if (ending || off[kind]) {
-      unrun += 1;
+      missed(memo);
       return;
     }
-    // From here the line has its program, also where the command begins
-    // to end meanwhile: its key is about to be kept.
     if (remembered) {
       if (memo) {
         remembered.release(memo);
@@ -929,12 +952,13 @@ export async function runWatchCommand({
         unrun += 1;
         return;
       }
-    }
-    heardStop(await stopAsked());
-    if (stopNow) {
-      unrun += 1;
-      await remembered?.ended().catch(() => {});
-      return;
+      if (ending) {
+        // The command began to end while that was written: no program
+        // is started now, and the key is taken off the disk again.
+        missed(memo, { held: false });
+        await remembered.ended().catch(() => {});
+        return;
+      }
     }
     current = startProgram({
       file: program.path,
@@ -949,6 +973,10 @@ export async function runWatchCommand({
     });
     const result = await current.done;
     current = null;
+    if (!result.ok && result.reason === "spawn") {
+      // It never started: the line did not get its program.
+      missed(memo, { held: false });
+    }
     await remembered?.ended().catch(() => {});
     if (!result.ok) {
       laneFault(
@@ -1196,7 +1224,7 @@ export async function runWatchCommand({
             { unless: () => ending !== null },
           ),
         );
-        if (lane && remembered?.unknown && !ending) {
+        if (remembered?.unknown && !ending) {
           // A program of the run before was under way when that run
           // went, and nothing says how it ended. Said once: the word of
           // it is taken off the disk when this line was taken.
@@ -1297,6 +1325,9 @@ export async function runWatchCommand({
         };
         if ((await unlessStopped(writer.write(lostLine))) === true) {
           offer("fault", lostLine);
+        } else if (lane && programs.fault) {
+          // Handed over as the command began to end: no program for it.
+          unrun += 1;
         }
         // What the last tab knew goes on: with saved keys, the keys, so
         // that what came meanwhile is late; without, only what the guards
@@ -1403,6 +1434,9 @@ export async function runWatchCommand({
       byReader: false,
     };
   }
+  // Fault lines that stdout has not taken yet get no program any more.
+  unrun += owedFaults.size;
+  owedFaults.clear();
   const endedLine = ending.reason
     ? {
         type: "ended",
@@ -1435,6 +1469,18 @@ export async function runWatchCommand({
     if (stopNow) {
       return;
     }
+    // Where keys are kept, the disk says that a program is under way, as
+    // for the others: a watcher that dies now leaves word of it.
+    if (remembered && armedOnce) {
+      try {
+        await remembered.began();
+      } catch {
+        notice(
+          `watch ${name}: what it has seen could not be saved; the program of on.ended is not run`,
+        );
+        return;
+      }
+    }
     current = startProgram({
       file: program.path,
       args: program.exec.slice(1),
@@ -1448,6 +1494,9 @@ export async function runWatchCommand({
     });
     const result = await current.done;
     current = null;
+    if (remembered && armedOnce) {
+      await remembered.ended().catch(() => {});
+    }
     if (!result.ok) {
       notice(
         `watch ${name}: the program of on.ended failed (${result.reason})`,

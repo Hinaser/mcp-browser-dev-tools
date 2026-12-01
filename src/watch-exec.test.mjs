@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmod,
   mkdir,
@@ -149,7 +150,9 @@ test(
     assert.equal(found.path, await realpath(file));
     assert.equal(
       found.sha256,
-      execFileSync("shasum", ["-a", "256", file]).toString().slice(0, 64),
+      createHash("sha256")
+        .update(await readFile(file))
+        .digest("hex"),
     );
     assert.equal(found.size, 17);
 
@@ -264,12 +267,18 @@ test(
     const limits = { fileBytes: 1024, hashEveryBytes: 4 };
     const program = await inspectProgram(file, { limits });
     assert.equal(await programUnchanged(program, { limits }), true);
+    // Not hashed while its metadata are the same: a hash that could not
+    // be the file's goes unnoticed. A small file is hashed every time.
+    const other = { ...program, sha256: "0".repeat(64) };
+    assert.equal(await programUnchanged(other, { limits }), true);
+    assert.equal(await programUnchanged(other), false);
     await sleep(20);
     await writeFile(file, "#!/bin/sh\nexit 1\n");
     assert.equal(await programUnchanged(program, { limits }), false);
     await writeFile(file, "#!/bin/sh\nexit 0\n");
     // Other metadata, the same content: hashed, and the same.
     assert.equal(await programUnchanged(program, { limits }), true);
+    assert.equal(await programUnchanged(other, { limits }), false);
   },
 );
 
@@ -286,8 +295,7 @@ process.stdin.on("end", () => {
     input,
     args: process.argv.slice(3),
     cwd: process.cwd(),
-    mark: process.env.WATCH_EXEC_TEST ?? null,
-    names: Object.keys(process.env).filter((name) => /WATCH|MCP_BROWSER/.test(name)),
+    env: process.env,
   }));
 });
 `,
@@ -296,19 +304,40 @@ process.stdin.on("end", () => {
     type: "event",
     fields: { text: 'it\'s "$(x)" ; rm' },
   })}\n`;
+  // What the system needs to start a program at all, and one variable
+  // of the test's own; the test's own environment has another.
+  const given = Object.fromEntries(
+    Object.entries(process.env).filter(([name]) =>
+      /^(PATH|SystemRoot|windir|TEMP|TMP)$/i.test(name),
+    ),
+  );
+  given.WATCH_EXEC_GIVEN = "as given";
+  process.env.WATCH_EXEC_NOT_GIVEN = "the test's own";
+  t.after(() => {
+    delete process.env.WATCH_EXEC_NOT_GIVEN;
+  });
   const program = run(file, [out, "--inbox", "a b", "$HOME", ";", "%PATH%"], {
     input: line,
     cwd: directory,
-    env: { ...process.env, WATCH_EXEC_TEST: "as given" },
+    env: given,
   });
   assert.deepEqual(await program.done, { ok: true });
   const got = JSON.parse(await readFile(out, "utf8"));
   assert.equal(got.input, line);
   assert.deepEqual(got.args, ["--inbox", "a b", "$HOME", ";", "%PATH%"]);
   assert.equal(await realpath(got.cwd), await realpath(directory));
-  assert.equal(got.mark, "as given");
-  // Nothing is added to the environment.
-  assert.deepEqual(got.names, ["WATCH_EXEC_TEST"]);
+  // The environment it was given, as it was, and nothing of the
+  // watcher's beside it. (The system may add a variable of its own.)
+  for (const [name, value] of Object.entries(given)) {
+    assert.equal(got.env[name], value, name);
+  }
+  assert.equal(got.env.WATCH_EXEC_NOT_GIVEN, undefined);
+  assert.deepEqual(
+    Object.keys(got.env).filter(
+      (name) => !(name in given) && !/^__CF/.test(name),
+    ),
+    [],
+  );
 });
 
 test("a program's result is its exit code, and one that does not read its input is no failure", async (t) => {
@@ -508,4 +537,99 @@ test("a failing item does not stop the lane", async () => {
   lane.offer(2);
   await sleep(10);
   assert.deepEqual(ran, [1, 2]);
+});
+
+test(
+  "a native program is one of this system's own format",
+  { skip: windows },
+  async (t) => {
+    const directory = await folder(t);
+    const elf = path.join(directory, "elf");
+    await writeFile(elf, Buffer.from("7f454c460201", "hex"), { mode: 0o755 });
+    const machO = path.join(directory, "mach-o");
+    await writeFile(machO, Buffer.from("cffaedfe0c00", "hex"), {
+      mode: 0o755,
+    });
+    assert.equal((await inspectProgram(elf, { platform: "linux" })).size, 6);
+    assert.equal((await inspectProgram(machO, { platform: "darwin" })).size, 6);
+    // The other system's program would be handed to /bin/sh here.
+    await assert.rejects(
+      inspectProgram(machO, { platform: "linux" }),
+      /neither a native program nor a script/,
+    );
+    await assert.rejects(
+      inspectProgram(elf, { platform: "darwin" }),
+      /neither a native program nor a script/,
+    );
+  },
+);
+
+// A child the test ends itself, and what was asked of it.
+function fakeChild() {
+  const listeners = {};
+  const child = {
+    pid: undefined,
+    kills: 0,
+    stdin: { on() {}, end() {} },
+    once: (name, listener) => {
+      listeners[name] = listener;
+    },
+    kill() {
+      child.kills += 1;
+    },
+    unref() {},
+    exit: (code = 0, signal = null) => listeners.exit?.(code, signal),
+  };
+  return child;
+}
+
+test("nothing is sent to a program that has exited", async () => {
+  const child = fakeChild();
+  const program = startProgram({
+    file: "C:\\tools\\x.exe",
+    timeoutMs: 10_000,
+    platform: "win32",
+    spawn: () => child,
+    limits: QUICK,
+  });
+  child.exit(0);
+  assert.deepEqual(await program.done, { ok: true });
+  // Its number may be another's by now.
+  program.endNow();
+  program.end();
+  await sleep(20);
+  assert.equal(child.kills, 0);
+});
+
+test("on Windows the system's own helper ends the program's tree, within a time of its own", async () => {
+  const child = fakeChild();
+  const helper = fakeChild();
+  const started = [];
+  const program = startProgram({
+    file: "C:\\tools\\x.exe",
+    timeoutMs: 20,
+    platform: "win32",
+    env: { SystemRoot: "D:\\Win" },
+    spawn: (file, args, options) => {
+      started.push({ file, args, options });
+      return started.length === 1 ? child : helper;
+    },
+    limits: { killGraceMs: 500, killHelperMs: 60, giveUpMs: 10_000 },
+  });
+  for (let waited = 0; waited < 2000 && started.length < 2; waited += 5) {
+    await sleep(5);
+  }
+  // By its full path, never by its name alone.
+  assert.equal(started[1].file, "D:\\Win\\System32\\taskkill.exe");
+  assert.deepEqual(started[1].args, ["/PID", "undefined", "/T", "/F"]);
+  assert.equal(started[1].options.shell, false);
+  // The program goes while the helper still runs: the helper is ended
+  // when its own time is up all the same.
+  child.exit(1);
+  assert.deepEqual(await program.done, { ok: false, reason: "timeout" });
+  assert.equal(helper.kills, 0);
+  await sleep(120);
+  assert.equal(helper.kills, 1);
+  // And then the program itself is ended, which here it already has.
+  assert.equal(child.kills, 1);
 });

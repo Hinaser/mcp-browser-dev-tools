@@ -66,7 +66,8 @@ export async function openWatchMemory({
   let started = false;
   let lastSaved = null;
   // Keys left out of what is saved, by trigger: id -> how many lines of
-  // it still wait for their program.
+  // it still wait for their program (waiting), and whether its latest
+  // line is one that will not get its program (missed).
   const held = kept.map(() => new Map());
   // A program is under way; and one of the run before may not have ended,
   // which this run has not said yet.
@@ -84,13 +85,17 @@ export async function openWatchMemory({
         return;
       }
       const state = new Map(
-        source.snapshot().map(({ name, here, gone }, index) => {
+        source.snapshot().map(({ name, here, gone, acted }, index) => {
           // Never more than the file may hold, whatever a reading has
           // just added: the ones seen longest ago go, gone ones first.
           const waiting = held[index];
           if (waiting.size > 0) {
-            here = here.filter((id) => !waiting.has(id));
-            gone = gone.filter((id) => !waiting.has(id));
+            // What a reaction acted on is kept whatever waits: it was
+            // written down so that the action is not sent again.
+            const done = new Set(acted);
+            const keep = (id) => !waiting.has(id) || done.has(id);
+            here = here.filter(keep);
+            gone = gone.filter(keep);
           }
           const over = Math.max(
             0,
@@ -205,17 +210,29 @@ export async function openWatchMemory({
     },
     save,
     // A line of this key waits for its program: the key is left out of
-    // what is saved, until release was called as often as hold.
+    // what is saved, until release was called as often as hold. A line
+    // that will not get its program is a miss: the key stays out, so that
+    // the next run finds its item again, until a later line of it is
+    // held.
     hold({ trigger, id }) {
-      held[trigger].set(id, (held[trigger].get(id) ?? 0) + 1);
+      const entry = held[trigger].get(id) ?? { waiting: 0, missed: false };
+      held[trigger].set(id, { waiting: entry.waiting + 1, missed: false });
     },
     release({ trigger, id }) {
-      const count = held[trigger].get(id) ?? 0;
-      if (count > 1) {
-        held[trigger].set(id, count - 1);
-      } else {
-        held[trigger].delete(id);
+      const entry = held[trigger].get(id);
+      if (!entry) {
+        return;
       }
+      const waiting = Math.max(0, entry.waiting - 1);
+      if (waiting === 0 && !entry.missed) {
+        held[trigger].delete(id);
+      } else {
+        held[trigger].set(id, { ...entry, waiting });
+      }
+    },
+    miss({ trigger, id }) {
+      const entry = held[trigger].get(id) ?? { waiting: 0, missed: false };
+      held[trigger].set(id, { ...entry, missed: true });
     },
     // Around a program: what is saved while it runs says so, so that a
     // watcher that dies meanwhile leaves word of it.

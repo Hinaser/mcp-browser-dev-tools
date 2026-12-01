@@ -2043,7 +2043,8 @@ test("watch stop does not take a name that is held with no record for a watcher 
 // The tests that use it give a spawn of their own, so it is never run.
 async function programFile(t) {
   if (process.platform === "win32") {
-    return process.execPath;
+    // As the command resolves it: Node can be installed behind a link.
+    return realpath(process.execPath);
   }
   const directory = await mkdtemp(path.join(tmpdir(), "watch-program-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -2824,4 +2825,193 @@ test("watch stop waits for the running program, and watch stop --now ends it and
   assert.deepEqual(await readdir(path.join(stateDir, "watch")), [
     "w-inbox.lock",
   ]);
+});
+
+test("a line the lane refused does not keep a later appearance of its key off the disk", async (t) => {
+  const file = await programFile(t);
+  const stateDir = await stateDirectory(t);
+  const definition = {
+    ...kept,
+    triggers: [{ ...kept.triggers[0], refire: "onReturn" }],
+    on: { event: { exec: [file] } },
+  };
+  const present = [];
+  const { spawn, started } = programRuns();
+  const run = await start(t, definition, allowed(definition), {
+    stateDir,
+    spawnProgram: spawn,
+    adapter: tab(() => present),
+    limits: { saveEveryMs: 10, exec: { waiting: 1 } },
+  });
+  await settled();
+  present.push(item("e0"));
+  await run.change();
+  await until(() => started.length === 1, "the program of e0");
+  present.push(item("e1"));
+  await run.change();
+  // e2 comes while one runs and one waits: no program for this
+  // appearance, and its key is not kept.
+  present.push(item("e2"));
+  await run.change();
+  started[0].exit(0);
+  await until(() => started.length === 2, "the program of e1");
+  started[1].exit(0);
+  await sleep(40);
+  assert.equal(started.length, 2);
+  assert.equal(await savedKeys(stateDir), 2);
+  // It goes and comes back: this appearance gets its program, and is
+  // kept from the moment that starts.
+  present.pop();
+  await run.change();
+  present.push(item("e2"));
+  await run.change();
+  await until(() => started.length === 3, "the program of e2");
+  assert.equal(await savedKeys(stateDir), 3);
+  started[2].exit(0);
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(run.out.state.lines.at(-1).unrun, 1);
+  assert.equal(await savedKeys(stateDir), 3);
+});
+
+test("a request to stop is heard before a line's key is written down, and the line is found again", async (t) => {
+  const file = await programFile(t);
+  const stateDir = await stateDirectory(t);
+  const definition = { ...kept, on: { event: { exec: [file] } } };
+  const present = [];
+  const { spawn, started } = programRuns();
+  // A watcher that looks for the request only once a minute, and before
+  // each start of a program.
+  const run = await start(t, definition, allowed(definition), {
+    stateDir,
+    spawnProgram: spawn,
+    adapter: tab(() => present),
+    limits: { stopLookMs: 60_000, saveEveryMs: 10 },
+  });
+  await settled();
+  present.push(item("e1"));
+  await run.change();
+  present.push(item("e2"));
+  await run.change();
+  assert.equal(started.length, 1);
+  const stopping = await admin(t, stateDir, ["stop", "inbox"]);
+  await sleep(100);
+  assert.equal(run.finished.done, false);
+  // The first program ends, and the second is about to start: the
+  // request is there.
+  started[0].exit(0);
+  assert.equal(await run.done, 0);
+  assert.equal(await stopping.done, 0);
+  assert.equal(started.length, 1);
+  assert.equal(run.out.state.lines.at(-1).unrun, 1);
+  assert.equal(await savedKeys(stateDir), 1);
+});
+
+test("a program that could not be started leaves its line without one: counted, and its key not kept", async (t) => {
+  const file = await programFile(t);
+  const stateDir = await stateDirectory(t);
+  const definition = { ...kept, on: { event: { exec: [file] } } };
+  const present = [];
+  const run = await start(t, definition, allowed(definition), {
+    stateDir,
+    spawnProgram: () => {
+      throw Object.assign(new Error("spawn ENOENT"), { code: "ENOENT" });
+    },
+    adapter: tab(() => present),
+    limits: { saveEveryMs: 10 },
+  });
+  await settled();
+  present.push(item("e1"));
+  await run.change();
+  await until(() => run.out.types().includes("fault"), "the fault");
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.deepEqual(bare(run.out.state.lines, ["fields", "origin"]), [
+    { type: "armed", afterGap: "fire", commands: ["event"] },
+    { type: "event", seq: 1, trigger: "rows" },
+    {
+      type: "fault",
+      seq: 2,
+      fault: { kind: "exec-failed", on: "event", of: 1, reason: "spawn" },
+    },
+    { type: "ended", reason: "stopped", unrun: 1 },
+  ]);
+  assert.equal(await savedKeys(stateDir), 0);
+  assert.equal((await savedState(stateDir)).unfinished, undefined);
+});
+
+test("a program of the run before is said to be unknown also by a watch file that has no on any more, and on.ended leaves word while it runs", async (t) => {
+  const file = await programFile(t);
+  const stateDir = await stateDirectory(t);
+  const definition = { ...kept, on: { ended: { exec: [file] } } };
+  const { spawn, started } = programRuns();
+  const run = await start(t, definition, allowed(definition), {
+    stateDir,
+    spawnProgram: spawn,
+    limits: { saveEveryMs: 10 },
+  });
+  await settled();
+  run.signal();
+  await until(() => started.length === 1, "the program of on.ended");
+  // What a watcher that died here would leave.
+  const stateFile = path.join(nameDirectory(stateDir), "state.json");
+  const died = await readFile(stateFile, "utf8");
+  assert.equal(JSON.parse(died).unfinished, true);
+  started[0].exit(0);
+  assert.equal(await run.done, 0);
+  assert.equal((await savedState(stateDir)).unfinished, undefined);
+  await writeFile(stateFile, died);
+
+  const again = await start(t, kept, {}, { stateDir });
+  await settled(again);
+  await until(() => again.out.types().includes("fault"), "the fault");
+  again.signal();
+  assert.equal(await again.done, 0);
+  assert.deepEqual(bare(again.out.state.lines, ["origin"]), [
+    { type: "armed", afterGap: "fire", resumed: ["rows"] },
+    { type: "fault", seq: 1, fault: { kind: "exec-unknown" } },
+    { type: "ended", reason: "stopped" },
+  ]);
+  assert.equal((await savedState(stateDir)).unfinished, undefined);
+});
+
+test("a fault line that stdout had not taken when the watcher ended is counted as not run", async (t) => {
+  const file = await programFile(t);
+  const definition = {
+    ...rows,
+    on: { event: { exec: [file] }, fault: { exec: [file, "fault"] } },
+  };
+  const { spawn, started } = programRuns();
+  const run = await start(t, definition, allowed(definition), {
+    spawnProgram: spawn,
+  });
+  await settled();
+  run.present.push(item("e1"));
+  await run.change();
+  // The reader holds the pipe; the program fails, and its fault line
+  // waits behind nothing but the reader.
+  run.out.state.stalled = true;
+  started[0].exit(1);
+  await sleep(30);
+  run.signal();
+  // The last lines were not taken in time.
+  assert.equal(await run.done, 1);
+  run.out.resume();
+  await until(() => run.out.types().includes("ended"), "the ended line");
+  assert.deepEqual(bare(run.out.state.lines.slice(2), ["fields"]), [
+    {
+      type: "fault",
+      seq: 2,
+      fault: {
+        kind: "exec-failed",
+        on: "event",
+        of: 1,
+        reason: "exit",
+        code: 1,
+      },
+    },
+    { type: "ended", reason: "stopped", unrun: 1 },
+  ]);
+  // on.fault was not started for it.
+  assert.equal(started.length, 1);
 });
