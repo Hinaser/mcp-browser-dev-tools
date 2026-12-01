@@ -21,6 +21,11 @@ command. They are for Chrome and Edge. In Firefox the `watch` tool works
 too, reading on a timer (checked against Firefox on Windows); watches that
 act and the `watch` command are not available there.
 
+Audited before tagging, as the releases since 0.5.9 were. The first two
+rounds each found something in the new watches, and one of them something
+older in `get_events`, noted below as found by the release audit; the
+third candidate came back clean from both agents.
+
 ### Added
 
 - The `watch` tool, with `unwatch` and `list_watches`, in a new tool group
