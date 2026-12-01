@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
-import { SCREENSHOT_FILE_MODE } from "./screenshot-output.mjs";
+import { SCREENSHOT_FILE_MODE, namesDataStream } from "./screenshot-output.mjs";
 
 // How long an encode may run before it is given up and the frames kept.
 const ENCODE_TIMEOUT_MS = 10 * 60_000;
@@ -219,6 +219,11 @@ export async function checkVideoPath(args) {
   }
   if (!path.isAbsolute(args.path) || !args.path.endsWith(".mp4")) {
     throw new Error("record_video path must be absolute and end in .mp4");
+  }
+  if (namesDataStream(args.path)) {
+    throw new Error(
+      "record_video path must name a file, not a data stream of one (a colon after the drive)",
+    );
   }
   if (!args.overwrite) {
     const exists = await lstat(args.path).then(

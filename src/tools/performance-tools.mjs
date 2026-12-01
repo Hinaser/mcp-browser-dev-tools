@@ -4,6 +4,7 @@ import path from "node:path";
 
 import {
   SCREENSHOT_FILE_MODE,
+  namesDataStream,
   writeScreenshotFile,
 } from "../screenshot-output.mjs";
 import { sessionSchema } from "../tool-schemas.mjs";
@@ -26,6 +27,11 @@ async function checkTracePath(args) {
   }
   if (!path.isAbsolute(args.path) || !args.path.endsWith(".json")) {
     throw new Error("record_trace path must be absolute and end in .json");
+  }
+  if (namesDataStream(args.path)) {
+    throw new Error(
+      "record_trace path must name a file, not a data stream of one (a colon after the drive)",
+    );
   }
   if (!args.overwrite) {
     const exists = await lstat(args.path).then(

@@ -26,7 +26,26 @@ export function screenshotFileExtensions(browserFamily) {
 // Only image extensions are accepted, so a screenshot path can never replace
 // a config file or script. (A trace is written the same way to a .json path,
 // and with overwrite it can replace a .json file.)
-export function screenshotTarget(args, browserFamily) {
+// Whether a path names an alternate data stream on Windows: a colon after
+// the drive. "name.cmd:x.png" ends in .png, and writing it would put the
+// picture into a stream of name.cmd and leave an empty name.cmd behind:
+// a file whose extension was never checked.
+export function namesDataStream(filePath, platform = process.platform) {
+  // The drive's own colon is not one, also where the path is in its long
+  // form (\\\\?\\C:\\...).
+  return (
+    platform === "win32" &&
+    String(filePath)
+      .replace(/^(?:[\\/]{2}[?.][\\/])?[a-z]:/i, "")
+      .includes(":")
+  );
+}
+
+export function screenshotTarget(
+  args,
+  browserFamily,
+  platform = process.platform,
+) {
   const output = args.output ?? (args.path === undefined ? "data" : "file");
   if (output !== "file") {
     if (args.path !== undefined || args.overwrite !== undefined) {
@@ -43,6 +62,11 @@ export function screenshotTarget(args, browserFamily) {
 
   if (!path.isAbsolute(args.path)) {
     throw new Error("take_screenshot path must be absolute");
+  }
+  if (namesDataStream(args.path, platform)) {
+    throw new Error(
+      "take_screenshot path must name a file, not a data stream of one (a colon after the drive)",
+    );
   }
 
   const format = SCREENSHOT_FILE_FORMATS[path.extname(args.path).toLowerCase()];
