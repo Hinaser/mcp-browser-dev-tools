@@ -757,3 +757,24 @@ test("--dry-run that cannot read the page writes no ended line", async (t) => {
   assert.match(run.notices.join(""), /elsewhere\.example/);
   assert.deepEqual(adapter.closed, ["own-1"]);
 });
+
+test("--dry-run writes nothing of a reading that came back after the command was told to stop", async (t) => {
+  // A registry whose single reading comes back just as a signal arrives.
+  class Late extends WatchRegistry {
+    async readOnce(args, options) {
+      const reading = await super.readOnce(args, options);
+      run.signal();
+      return reading;
+    }
+  }
+  const run = await start(
+    t,
+    rows,
+    { "dry-run": true },
+    { adapter: tab(() => [item("e1")]), Registry: Late },
+  );
+  assert.equal(await run.done, 0);
+  assert.deepEqual(run.out.types(), ["ended"]);
+  assert.equal(run.out.state.lines[0].reason, "stopped");
+  assert.deepEqual(run.adapter.closed, ["own-1"]);
+});

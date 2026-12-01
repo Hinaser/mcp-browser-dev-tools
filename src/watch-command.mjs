@@ -508,13 +508,18 @@ export async function runWatchCommand({
       // From here on the command has something to end: its last line is
       // written whatever happens to the others.
       armedOnce = true;
-      const written = await writeReading(read, {
-        name,
-        stamp,
-        write: async (line) =>
-          (await unlessStopped(writer.write(line))) === true && !ending,
-        maxBytes: registry.limits.eventBytes,
-      });
+      // Nothing of the reading is written once the command is ending.
+      const written =
+        !ending &&
+        (await writeReading(read, {
+          name,
+          stamp,
+          write: async (line) =>
+            !ending &&
+            (await unlessStopped(writer.write(line))) === true &&
+            !ending,
+          maxBytes: registry.limits.eventBytes,
+        }));
       if (written) {
         finish(
           "read",

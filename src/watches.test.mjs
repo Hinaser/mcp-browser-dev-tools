@@ -2096,9 +2096,9 @@ test("a single reading opens a tab of its own, keeps nothing, and leaves no watc
   };
 
   const read = await watches.readOnce(own);
+  await sleep(5);
   assert.deepEqual(read, {
     origin: "https://example.com",
-    tabClosed: true,
     triggers: [
       {
         name: "rows",
@@ -2140,5 +2140,22 @@ test("a single reading opens a tab of its own, keeps nothing, and leaves no watc
     watches.readOnce({ ...own, name: "other" }),
     /left https:\/\/example\.com before it was read/,
   );
-  assert.deepEqual(adapter.closed, ["own-1", "own-3"]);
+  // One that left right after it answered is not taken either.
+  adapter.readTriggers = async (sessionId, triggers) => {
+    adapter.getPageState = async () => ({ url: "https://example.com/other" });
+    return {
+      origin: "https://example.com",
+      triggers: triggers.map(({ name }) => ({ name, items: [item("e9")] })),
+    };
+  };
+  await assert.rejects(
+    watches.readOnce({
+      ...own,
+      name: "third",
+      urlPrefix: "https://example.com/inbox",
+    }),
+    /left https:\/\/example\.com\/inbox while/,
+  );
+  await sleep(5);
+  assert.deepEqual(adapter.closed, ["own-1", "own-3", "own-4"]);
 });

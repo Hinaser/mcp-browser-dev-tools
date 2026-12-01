@@ -61,7 +61,7 @@ mcp-browser-dev-tools watch mail.json --dry-run
 {"type":"ended","name":"mail","at":"…","reason":"read"}
 ```
 
-- A `match` line is an item as a watch would see it now: its `fields`, and the `key` it is told apart by. Two items with the same key are one item, so a list that prints fewer lines than it has rows needs another `key`.
+- A `match` line is an item as a watch would see it now: its `fields`, and the `key` it is told apart by. Items that pass `where` and have the same key are one item, and print one line: if two rows that should be told apart share a line, the trigger needs another `key`.
 - A `trigger` line follows each trigger's items, with `matched`, and where they apply `invalid` (items with no value for a key field), `truncated` (more than 500 matched), `tooLarge` (lines over 32 KB that were left out) and `error` (the selector cannot be used).
 - Nothing is remembered and no step runs, so a file whose steps act needs no `--allow-steps` here, and nothing is clicked.
 - It exits with 0 when the page was read and every trigger could be used, also with no matches; with 1 when a trigger has an `error`, or all its matches lack a key field, which is what would stop a real start too.

@@ -806,15 +806,15 @@ export class WatchRegistry {
             `the tab left ${urlPrefix ?? origin} before it was read`,
           );
         }
-        const tabClosed = await this.within(
-          this.closeOwnTab(ownTab, sessionId),
-          this.limits.closeTabsMs,
-          false,
-        );
+        // As after the first reading of a watch: an answer the page gave
+        // just before it left is not a reading of the pinned page.
+        await stillInside();
+        // The tab is closed, and not waited for here: whoever ends the
+        // registry waits for it, once.
+        void this.closeOwnTab(ownTab, sessionId);
         return {
           origin,
           ...(urlPrefix ? { urlPrefix } : {}),
-          tabClosed,
           // What the reading kept of each trigger: the items that pass
           // where, one per key, without the refs they were read through.
           triggers: triggers.map(({ name: trigger }, index) => {
