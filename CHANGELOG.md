@@ -19,6 +19,13 @@ release history retroactively.
   most once for one appearance of an item, and an event that did not get
   its program is reported again at the next start. `watch <file>
 --dry-run` prints the programs a start would run.
+- `MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached`: a `watch` armed with
+  `"reactions": "act"` and `"tab": "attached"` acts in a tab you attached.
+  A reaction acts only while no tool call is on that tab, and a call that
+  comes while one acts waits for it; the watch is pinned to the path the
+  tab is on, one watch that acts per tab, and a `confirm` on the tab is
+  dismissed while the watch lives. `1` keeps meaning a tab of the watch's
+  own only. Chrome and Edge.
 - `watch stop <name> --now` ends the program a watcher is running instead
   of waiting for it. `watch stop` waits as long as the watcher's programs
   may take.

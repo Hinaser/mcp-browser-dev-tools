@@ -231,7 +231,14 @@ export function loadConfig(env = process.env) {
     ),
     allowFileUrls: isTruthyFlag(env.MCP_BROWSER_ALLOW_FILE_URLS),
     // A watch may click and type on its own tab with no call in flight.
-    enableWatchReactions: isTruthyFlag(env.MCP_BROWSER_ENABLE_WATCH_REACTIONS),
+    // "attached" also lets a watch act on a tab the caller attached; the
+    // values that turned reactions on before keep meaning a tab of the
+    // watch's own only.
+    enableWatchReactions:
+      isTruthyFlag(env.MCP_BROWSER_ENABLE_WATCH_REACTIONS) ||
+      env.MCP_BROWSER_ENABLE_WATCH_REACTIONS === "attached",
+    enableAttachedWatchReactions:
+      env.MCP_BROWSER_ENABLE_WATCH_REACTIONS === "attached",
     eventBufferSize: parsePositiveInteger(
       env.MCP_BROWSER_EVENT_BUFFER_SIZE,
       DEFAULT_EVENT_BUFFER_SIZE,

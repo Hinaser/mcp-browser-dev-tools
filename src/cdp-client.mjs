@@ -34,6 +34,7 @@ import {
 import { buildCdpKeyEvents } from "./keyboard.mjs";
 import { withinUrlPrefix } from "./url-prefix.mjs";
 import { sendCheckedInput } from "./input-delivery.mjs";
+import { currentReaction } from "./tab-turns.mjs";
 import { imageSize, SCREENSHOT_FILE_MODE } from "./screenshot-output.mjs";
 import {
   applyNetworkOptions,
@@ -111,6 +112,11 @@ const ACTING_PAGE_ACTIONS = new Set([
 // once the tab is back (isOutsidePin in handlers.mjs).
 const OUTSIDE_PIN =
   "the tab is outside the pages its watch is pinned to, so nothing is sent to it there";
+
+// What a reaction is told once its turn on the tab is over or its watch
+// has ended: an action of it that was still under way sends nothing more.
+const NO_LEAVE =
+  "nothing more is sent for this reaction: its turn on the tab is over, or its watch has ended";
 
 // The code of an action's refusal that came before the action sent
 // anything.
@@ -1472,16 +1478,26 @@ export class CdpSession {
     });
   }
 
+  // What input through this session is held to, where it is: the leave
+  // of the reaction that is acting here (a watch on a tab the caller
+  // attached, whose fences are its reactions' and not the session's), or
+  // what the tab of a watch of its own is held to for everyone.
+  fence() {
+    return currentReaction() ?? this.background;
+  }
+
   async runPageAction(payload, options = {}) {
     const route = parseFrameRef(payload.selector);
+    const fence = this.fence();
+    // A reaction whose turn is over, or whose watch has ended, asks
+    // nothing more of the page: the session is the caller's again.
+    if (fence?.revoked || (currentReaction() && fence.signal?.aborted)) {
+      throw new Error(NO_LEAVE);
+    }
     // The page checks the watch's pin where it runs, and inside a frame
     // that is not the page the pin is about: on the tab of a watch that
     // acts, nothing is aimed or set inside a frame.
-    if (
-      route &&
-      this.background?.pin &&
-      ACTING_PAGE_ACTIONS.has(payload.action)
-    ) {
+    if (route && fence?.pin && ACTING_PAGE_ACTIONS.has(payload.action)) {
       return {
         browserFamily: cdpBrowserFamily(this.config),
         selector: payload.selector,
@@ -1504,7 +1520,7 @@ export class CdpSession {
           browserFamily: cdpBrowserFamily(this.config),
           // The pages a watch that acts is pinned to: the page refuses to
           // aim or set anything outside them.
-          ...(this.background?.pin ? { actWithin: this.background.pin } : {}),
+          ...(fence?.pin ? { actWithin: fence.pin } : {}),
           ...payload,
         },
         { serialize: true },
@@ -1981,7 +1997,7 @@ export class CdpSession {
   // on a tab that stays in the background: it is not brought to the front,
   // and the input is not sent a second time.
   inputRecovery() {
-    return this.background ? null : () => this.bringToFront();
+    return this.fence() ? null : () => this.bringToFront();
   }
 
   // Before input is handed to the browser. A tab that belonged to a watch
@@ -2003,12 +2019,18 @@ export class CdpSession {
   // lets a reaction try its item again later. Refused further on, part of
   // the action may have been sent.
   assertMayAct({ finishing = false, entering = false } = {}) {
-    if (this.background?.signal?.aborted) {
+    const fence = this.fence();
+    if (fence?.revoked) {
+      throw new Error(NO_LEAVE);
+    }
+    if (fence?.signal?.aborted) {
       throw new Error(
-        "nothing is sent to this tab any more: the watch it was opened for has ended",
+        fence === this.background
+          ? "nothing is sent to this tab any more: the watch it was opened for has ended"
+          : NO_LEAVE,
       );
     }
-    const pin = this.background?.pin;
+    const pin = fence?.pin;
     if (
       pin &&
       !finishing &&
@@ -3396,6 +3418,36 @@ export class CdpSessionManager {
         () => false,
       );
     return intercepted && (await session.actAsFront());
+  }
+
+  // For a watch that acts on a tab the caller attached. The browser is
+  // asked to treat the tab as focused, as a call's first input asks it, so
+  // that a reaction's input arrives while the tab is in the background.
+  // False when the browser did not agree.
+  async treatAsFocused(sessionId) {
+    return this.getSession(sessionId).actAsFront();
+  }
+
+  // Where the browser says the tab is: not what its page says. Null while
+  // the browser has not told this session.
+  tabAddress(sessionId) {
+    return this.getSession(sessionId).topUrl ?? null;
+  }
+
+  // Dismisses the tab's confirms from here on, for a watch that acts
+  // there: the standing answer of the answers the tab's sessions share,
+  // not an answer set for the next dialog alone. What it returns sets the
+  // answer back to what it was, unless a call has changed it since.
+  dismissConfirms(sessionId) {
+    const answers = this.getSession(sessionId).dialogAnswers;
+    const before = answers.confirm;
+    const ours = { accept: false };
+    answers.confirm = ours;
+    return () => {
+      if (answers.confirm === ours) {
+        answers.confirm = before;
+      }
+    };
   }
 
   // Once no session is left on a tab, what its sessions shared is dropped:

@@ -1,0 +1,292 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { loadConfig } from "./config.mjs";
+import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { callTool, createFakeManager } from "./mcp-test-support.mjs";
+import {
+  TabTurns,
+  currentCall,
+  currentReaction,
+  withTurns,
+} from "./tab-turns.mjs";
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// A promise the test settles itself.
+function gate() {
+  let open;
+  const promise = new Promise((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+test("a reaction takes its turn only while no call is on the tab", async () => {
+  const turns = new TabTurns();
+  const held = gate();
+  const order = [];
+  const call = turns.runCall(async () => {
+    assert.equal(turns.enter("tab-1"), null);
+    // A second thing asked of the same tab is the same call.
+    assert.equal(turns.enter("tab-1"), null);
+    order.push("call on the tab");
+    await held.promise;
+    order.push("call over");
+  });
+  const taking = turns.take("tab-1").then((turn) => {
+    order.push("reaction has the tab");
+    turn.release();
+  });
+  // A call on another tab does not hold it back, and is not held.
+  await turns.runCall(async () => {
+    assert.equal(turns.enter("tab-2"), null);
+  });
+  await sleep(20);
+  assert.deepEqual(order, ["call on the tab"]);
+  held.open();
+  await call;
+  await taking;
+  assert.deepEqual(order, [
+    "call on the tab",
+    "call over",
+    "reaction has the tab",
+  ]);
+  // Nothing is kept for a tab nobody is on.
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a call that comes to the tab while a reaction has its turn waits for it, and goes before the next reaction", async () => {
+  const turns = new TabTurns();
+  const order = [];
+  const first = await turns.take("tab-1");
+  const call = turns.runCall(async () => {
+    const waiting = turns.enter("tab-1");
+    assert.notEqual(waiting, null);
+    await waiting;
+    order.push("call");
+    await sleep(20);
+  });
+  const second = turns.take("tab-1").then((turn) => {
+    order.push("second reaction");
+    turn.release();
+  });
+  await sleep(20);
+  assert.deepEqual(order, []);
+  first.release();
+  // Released twice: nothing more happens.
+  first.release();
+  await Promise.all([call, second]);
+  assert.deepEqual(order, ["call", "second reaction"]);
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a call that is cancelled while it waits stops waiting, and never comes to the tab", async () => {
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-1");
+  const cancel = new AbortController();
+  const call = turns.runCall(() => turns.enter("tab-1"), {
+    signal: cancel.signal,
+  });
+  await sleep(10);
+  cancel.abort();
+  await assert.rejects(call, (error) => error.cancelled === true);
+  // The next reaction is not held back by it.
+  turn.release();
+  const next = await turns.take("tab-1");
+  next.release();
+  assert.equal(turns.tabs.size, 0);
+
+  // Cancelled before it asked.
+  const again = await turns.take("tab-1");
+  const gone = new AbortController();
+  gone.abort();
+  await assert.rejects(
+    turns.runCall(() => turns.enter("tab-1"), { signal: gone.signal }),
+    (error) => error.cancelled === true,
+  );
+  again.release();
+});
+
+test("a reaction that waits stops waiting when its watch ends", async () => {
+  const turns = new TabTurns();
+  const held = gate();
+  const call = turns.runCall(async () => {
+    turns.enter("tab-1");
+    await held.promise;
+  });
+  const ended = new AbortController();
+  const taking = turns.take("tab-1", { signal: ended.signal });
+  await sleep(10);
+  ended.abort();
+  await assert.rejects(taking, (error) => error.cancelled === true);
+  held.open();
+  await call;
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("what a call left running is not the call, and a reaction's work is the reaction's", async () => {
+  const turns = new TabTurns();
+  let later;
+  await turns.runCall(async () => {
+    assert.equal(currentCall().kind, "call");
+    assert.equal(currentReaction(), null);
+    // As a watch's readings are started by the call that arms it.
+    later = sleep(20).then(() => [currentCall(), turns.enter("tab-1")]);
+  });
+  assert.deepEqual(await later, [null, null]);
+  assert.equal(turns.tabs.size, 0);
+  assert.equal(currentCall(), null);
+
+  const turn = await turns.take("tab-1", {
+    leave: { pin: { origin: "https://example.com" } },
+  });
+  const seen = await turn.run(async () => {
+    await sleep(5);
+    return [currentCall(), currentReaction()];
+  });
+  assert.equal(seen[0], null);
+  assert.deepEqual(seen[1].pin, { origin: "https://example.com" });
+  assert.equal(seen[1].revoked, false);
+  // Work that is still under way when the turn is over finds its leave
+  // taken away.
+  const late = turn.run(async () => {
+    await sleep(20);
+    return currentReaction().revoked;
+  });
+  turn.release();
+  assert.equal(await late, true);
+});
+
+test("an adapter's calls come to the tab they name, by a session or by the tab", async () => {
+  const turns = new TabTurns();
+  const calls = [];
+  const adapter = withTurns(
+    {
+      listSessions: () => [
+        { sessionId: "s1", targetId: "t1" },
+        { sessionId: "s2", targetId: "t1" },
+        { sessionId: "s3", targetId: "t2" },
+      ],
+      click: async (sessionId, target) => {
+        calls.push(["click", sessionId, target]);
+        return { clicked: true };
+      },
+      closeTarget: async (targetId) => {
+        calls.push(["close", targetId]);
+      },
+      status: () => "sync, and names no tab",
+      limit: 3,
+    },
+    turns,
+  );
+  assert.equal(adapter.limit, 3);
+  assert.equal(adapter.status(), "sync, and names no tab");
+  // Outside a call nothing is counted.
+  await adapter.click("s1", "#a");
+  assert.equal(turns.tabs.size, 0);
+
+  const turn = await turns.take("t1");
+  const order = [];
+  const call = turns.runCall(async () => {
+    // Another tab is not held.
+    await adapter.click("s3", "#c");
+    order.push("other tab");
+    // Another session of the reaction's tab is.
+    await adapter.click("s2", "#b");
+    order.push("same tab");
+    await adapter.closeTarget("t1");
+    // A name the adapter does not know is the adapter's to refuse.
+    await adapter.click("nobody", "#x");
+  });
+  // As the reaction itself: not held by its own turn.
+  await turn.run(() => adapter.click("s1", "#r"));
+  await sleep(20);
+  assert.deepEqual(order, ["other tab"]);
+  turn.release();
+  await call;
+  assert.deepEqual(order, ["other tab", "same tab"]);
+  assert.deepEqual(calls, [
+    ["click", "s1", "#a"],
+    ["click", "s3", "#c"],
+    ["click", "s1", "#r"],
+    ["click", "s2", "#b"],
+    ["close", "t1"],
+    ["click", "nobody", "#x"],
+  ]);
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a tool call waits for a reaction on the tab it names, however it names it, and other calls do not", async () => {
+  const manager = createFakeManager();
+  // The tools a client lists by default: the others are reached through
+  // more_tools.
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({}),
+    browserAdapter: manager,
+  });
+  // The registry reads through the adapter as it is; the tools through one
+  // that brings each call to its tab.
+  assert.equal(server.watches.browserAdapter, manager);
+  assert.notEqual(server.browserAdapter, manager);
+  assert.equal(server.watches.turns, server.turns);
+
+  const turn = await server.turns.take("tab-1");
+  const done = [];
+  const call = (label, name, args) =>
+    callTool(server, name, args).then((response) => {
+      // It ran, and was not refused before it came to the tab.
+      assert.equal(
+        response.error,
+        undefined,
+        `${label}: ${response.error?.message}`,
+      );
+      assert.notEqual(response.result.isError, true, label);
+      done.push(label);
+    });
+  const waiting = [
+    call("by its session", "click", {
+      sessionId: "session-1",
+      selector: "#save",
+    }),
+    call("by the default session", "click", { selector: "#save" }),
+    call("through more_tools", "more_tools", {
+      name: "get_page_state",
+      arguments: { sessionId: "session-1" },
+    }),
+    call("as a step of a batch", "run_steps", {
+      sessionId: "session-1",
+      steps: [{ tool: "inspect_element", arguments: { selector: "#a" } }],
+    }),
+  ];
+  // Calls that name no tab go through.
+  await call("no tab", "list_tabs", {});
+  await call("no tab either", "more_tools", {
+    name: "list_watches",
+    arguments: {},
+  });
+  await sleep(40);
+  assert.deepEqual(done, ["no tab", "no tab either"]);
+  turn.release();
+  await Promise.all(waiting);
+  assert.equal(done.length, 6);
+  // Nobody is left on the tab.
+  assert.equal(server.turns.tabs.size, 0);
+});
+
+test("the setting says whether a watch may act, and whether also on a tab the caller attached", () => {
+  const read = (value) => {
+    const config = loadConfig(
+      value === undefined ? {} : { MCP_BROWSER_ENABLE_WATCH_REACTIONS: value },
+    );
+    return [config.enableWatchReactions, config.enableAttachedWatchReactions];
+  };
+  assert.deepEqual(read(undefined), [false, false]);
+  // What turned reactions on before means a tab of the watch's own.
+  assert.deepEqual(read("1"), [true, false]);
+  assert.deepEqual(read("true"), [true, false]);
+  assert.deepEqual(read("attached"), [true, true]);
+  // Matched as written.
+  for (const value of ["Attached", " attached", "attached ", "all", "0", ""]) {
+    assert.deepEqual(read(value), [false, false], JSON.stringify(value));
+  }
+});

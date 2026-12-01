@@ -1508,6 +1508,139 @@ test("locators, element queries, and settling in a real browser", async (t) => {
     },
   );
 
+  await t.test(
+    "a watch that acts on a tab you attached acts between calls, inside its pin, and leaves your own calls as they were",
+    async () => {
+      // The watched tab is opened first, so it is not the one in front.
+      const sessionId = await open("/deploy?attached=1#here");
+      await open("/team?front-of-attached");
+      const stay = {
+        name: "session",
+        items: "[role=dialog]",
+        fields: { text: {} },
+        where: { text: { includes: "about to expire" } },
+        steps: [
+          { tool: "click", arguments: { selector: "text=Stay signed in" } },
+        ],
+      };
+      const acting = {
+        name: "attached",
+        tab: "attached",
+        sessionId,
+        reactions: "act",
+        triggers: [stay],
+      };
+      // The setting that allowed a tab of the watch's own does not allow
+      // this.
+      const refused = await callTool(server, "watch", acting);
+      assert.match(
+        JSON.stringify(refused),
+        /MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached/,
+      );
+
+      // A server whose owner allowed it, on the same browser.
+      const allowing = new McpBrowserDevToolsServer({
+        config: loadConfig({
+          MCP_BROWSER_FAMILY: "chromium",
+          CDP_BASE_URL: `http://127.0.0.1:${port}`,
+          MCP_BROWSER_TOOLS: "all",
+          MCP_BROWSER_ENABLE_WATCH_REACTIONS: "attached",
+        }),
+        browserAdapter: manager,
+      });
+      const on = async (name, args) => {
+        const response = await callTool(allowing, name, args);
+        assert.equal(
+          response.error,
+          undefined,
+          `${name}: ${response.error?.message}`,
+        );
+        return response.result.structuredContent;
+      };
+      // What the page shows, asked past the tools: not a call on the tab.
+      const inPage = async (expression) =>
+        (await manager.evaluate(sessionId, expression)).result;
+      const dialogs = () =>
+        inPage("document.querySelectorAll('[role=dialog]').length");
+
+      assert.equal(await inPage("confirm('Before the watch?')"), true);
+      const armed = await on("watch", acting);
+      assert.equal(armed.reactions, "act");
+      // Where the tab is, without its query and fragment.
+      assert.equal(armed.urlPrefix, `${pages.origin}/deploy`);
+      assert.equal(armed.sessionId, sessionId);
+      const second = await callTool(allowing, "watch", {
+        ...acting,
+        name: "second",
+      });
+      assert.match(
+        JSON.stringify(second),
+        /watch attached already acts on that tab/,
+      );
+      // While the watch lives a confirm on the tab is dismissed.
+      assert.equal(await inPage("confirm('Delete everything?')"), false);
+
+      // A call is on the tab for a second and a half. The dialog comes up
+      // meanwhile, and the reaction waits for the call.
+      await inPage(
+        `window.pressed = []; addEventListener("pointerdown", (event) => window.pressed.push(event.isTrusted), true); 1`,
+      );
+      const long = callTool(allowing, "wait_for", {
+        sessionId,
+        selector: "#never-there",
+        timeoutMs: 1500,
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      await inPage(
+        `dialog("Session", "Your session is about to expire", "Stay signed in"); 1`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.equal(
+        await dialogs(),
+        1,
+        "not acted on while the call is on the tab",
+      );
+      await long;
+      const first = await on("watch", { since: armed.cursor, timeoutMs: 8000 });
+      assert.equal(first.event.trigger, "session");
+      assert.equal(first.event.handled, true);
+      assert.equal(await dialogs(), 0);
+      // Real input, in a tab that is not in front.
+      assert.equal(await inPage("window.pressed.join()"), "true");
+
+      // Taken to a page outside the pin, the tab is not read and nothing
+      // is sent to it for the watch; a call of your own still acts there.
+      await on("navigate", { sessionId, url: `${pages.origin}/team?outside` });
+      await inPage(
+        `document.body.insertAdjacentHTML("beforeend", '<div role="dialog"><p>Your session is about to expire</p><button onclick="window.stayed = (window.stayed || 0) + 1">Stay signed in</button></div>'); 1`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      assert.equal(await inPage("window.stayed || 0"), 0);
+      const own = await on("click", {
+        sessionId,
+        selector: "role=dialog >> text=Stay signed in",
+      });
+      assert.equal(own.clicked, true);
+      assert.equal(await inPage("window.stayed"), 1);
+
+      // Unwatched: the confirm answer is what it was, and the tab stays.
+      const ended = await on("unwatch", { name: "attached" });
+      assert.notEqual(ended.tabClosed, true);
+      assert.equal(await inPage("confirm('After the watch?')"), true);
+      assert.equal(
+        (
+          await on("click", {
+            sessionId,
+            selector: "role=dialog >> text=Stay signed in",
+          })
+        ).clicked,
+        true,
+      );
+      assert.equal(await inPage("window.stayed"), 2);
+      await allowing.watches.closeAll();
+    },
+  );
+
   await t.test("a watch ends when the tab leaves its origin", async () => {
     const result = await call("run_steps", {
       sessionId: await open("/deploy?leave"),

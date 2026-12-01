@@ -46,6 +46,7 @@
     "src/session-events.mjs",
     "src/session-ids.mjs",
     "src/server.mjs",
+    "src/tab-turns.mjs",
     "src/tcp-relay.mjs",
     "src/top-level-await.mjs",
     "src/wait-for.mjs",

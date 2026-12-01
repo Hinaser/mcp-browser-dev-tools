@@ -19,6 +19,7 @@ import { validateValue } from "./json-schema.mjs";
 import { createLogger } from "./logger.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { StepRunner, runStepsTool, stepSchema } from "./run-steps.mjs";
+import { TabTurns, withTurns } from "./tab-turns.mjs";
 import { TOOL_GROUPS } from "./tool-sets.mjs";
 import { TabRunner, runTabsTool } from "./run-tabs.mjs";
 import {
@@ -142,7 +143,12 @@ export class McpBrowserDevToolsServer {
     this.inflight = new Map();
     this.inputClosed = false;
     this.config = config;
-    this.browserAdapter = browserAdapter;
+    // Who has a tab's turn: the tools reach the browser through an
+    // adapter that brings each call to the tabs it names, and a watch that
+    // acts on a tab the caller attached acts only between such calls.
+    this.turns = new TabTurns();
+    this.directBrowserAdapter = browserAdapter;
+    this.browserAdapter = withTurns(browserAdapter, this.turns);
     this.launchBrowser = launchBrowser;
     this.statusProbeRetryMs = statusProbeRetryMs;
     this.launchQueue = Promise.resolve();
@@ -308,9 +314,13 @@ export class McpBrowserDevToolsServer {
   createTools() {
     this.changeTracker = new ChangeTracker(this.browserAdapter);
     this.watches = new WatchRegistry({
-      browserAdapter: this.browserAdapter,
+      // Not the adapter the tools are given: a watch's readings are not
+      // calls on its tab.
+      browserAdapter: this.directBrowserAdapter,
       getTools: () => this.stepToolMap,
       allowReactions: this.config.enableWatchReactions === true,
+      allowAttachedReactions: this.config.enableAttachedWatchReactions === true,
+      turns: this.turns,
     });
     // config.tools is the set listed to clients (null for all). The others
     // stay reachable through more_tools and as run_steps and run_tabs
@@ -590,7 +600,12 @@ export class McpBrowserDevToolsServer {
       );
       validateValue("arguments", args, tool.definition.inputSchema);
       tool.validate?.(args);
-      const result = await tool.handler(args, { signal });
+      // The call is on every tab it asks something of, until its work has
+      // ended: a watch that acts on such a tab waits for it.
+      const result = await this.turns.runCall(
+        () => tool.handler(args, { signal }),
+        { signal },
+      );
       response = (tool.formatResult ?? asToolResult)(result, args);
       return response;
     } finally {
