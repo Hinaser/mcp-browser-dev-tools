@@ -235,7 +235,9 @@
         found that the new watches trusted the page for where it was and said
         yes to its <code>confirm</code> dialogs, and that
         <code>get_events</code> passed on raw request headers; the third
-        candidate came back clean.
+        candidate came back clean. The eighth, on the 0.6.0-beta.3 candidate,
+        found that a <code>set_network</code> mock the browser refused was let
+        through to the network; the second candidate came back clean.
       </p>
 
       <div class="prompt">
@@ -255,7 +257,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Seven rounds</h2>
+      <h2>Eight rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -472,6 +474,35 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.3</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                A request that matched a <code>set_network</code> rule was let
+                through to the network when the browser refused the block or the
+                mock, for example a mock with a header the browser does not
+                accept. This was in earlier releases too. Such a request is now
+                failed. <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                The PowerShell command that starts the WSL relay doubled the
+                plain quote in the install path but not the typographic quotes
+                PowerShell also ends a string at. The path is your own, so
+                neither a page nor the agent could reach it.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                The <code>watch</code> command now keeps files of its own: a
+                lock for each watch name and, where the watch file asks for it,
+                keyed hashes of what its triggers have seen. Both agents read
+                what is written and found nothing of a page in it.
+                <span class="fixed">README says what is kept</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -483,8 +514,8 @@
         <li>
           The npm package is byte for byte the source at its signed git tag:
           every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
-          0.6.0-beta.2). For a candidate, the comparison is with the release
-          commit.
+          0.6.0-beta.2, 57 in 0.6.0-beta.3). For a candidate, the comparison is
+          with the release commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -682,7 +713,8 @@
         unit-tested, but not run on Windows. The round on 0.6.0-beta.2 was run
         three times the same way (in Claude Code 2.1.333 by then), with Codex at
         low effort the first time. Its fixes were run in a real headless Chrome,
-        and on a Windows PC in Chrome and Firefox. The fixes are in the
+        and on a Windows PC in Chrome and Firefox. The round on 0.6.0-beta.3 was
+        run twice, with Codex at medium effort. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
