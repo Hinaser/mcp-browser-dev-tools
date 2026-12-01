@@ -8,6 +8,18 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.3] - 2026-12-01
+
+The third beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.3`. What it adds may still
+change before 0.6.0.
+
+It completes the `watch` command: a watch file can be tried without
+running anything, a watcher can be left running across a closed tab or a
+restarted browser, and one that is started again can report what came
+while it was away. The tools are as in 0.6.0-beta.2.
+
 ### Added
 
 - `mcp-browser-dev-tools watch <file> --dry-run` reads the page once, prints
