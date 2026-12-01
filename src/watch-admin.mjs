@@ -83,19 +83,21 @@ export async function runWatchAdmin({
       // One deadline for all of it, by a clock that does not jump.
       const deadline = performance.now() + stopWaitMs;
       const late = () => performance.now() >= deadline;
-      // The run to ask: the one that holds the name. A watcher that has
-      // just started holds it a moment before it says which run it is.
+      // The run to ask: the one that holds the name, once it has said
+      // the same twice. A watcher that has just started holds the name a
+      // moment before it says which run it is.
       let instance = null;
-      for (;;) {
+      for (let said = null; ;) {
         const holder = await watchHolder({ root, name });
         if (!holder.running) {
           say(`watch stop: no watcher named ${name} is running`);
           return 1;
         }
-        if (holder.instance) {
-          ({ instance } = holder);
+        if (holder.instance && holder.instance === said) {
+          instance = said;
           break;
         }
+        said = holder.instance;
         if (late()) {
           say(
             `watch stop: the watcher named ${name} has not said which run it is; try again`,
@@ -104,12 +106,18 @@ export async function runWatchAdmin({
         }
         await sleep(stopPollMs);
       }
+      // (Not written when that run has gone this very moment.)
       await requestWatchStop({ root, name, instance });
-      // Gone when the lock is free, or when another run has the name.
+      // Gone when the lock is free, or when another run says it has the
+      // name. A name that is held with nobody saying so is still that
+      // run's: it writes its record off just before it lets go.
       for (;;) {
         await sleep(stopPollMs);
         const holder = await watchHolder({ root, name });
-        if (!holder.running || holder.instance !== instance) {
+        if (
+          !holder.running ||
+          (holder.instance !== null && holder.instance !== instance)
+        ) {
           // It may have gone before it saw the request.
           await withdrawWatchStop({ root, name, instance });
           say(`watch ${name}: stopped`);

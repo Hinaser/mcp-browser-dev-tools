@@ -401,8 +401,13 @@ export async function openWatchStore({ root, name }) {
   }
   const recordFile = path.join(directory, "run.json");
   const stateFile = path.join(directory, "state.json");
+  // The record of a watcher that was killed goes at once: whoever asks
+  // who holds the name now must not be told of that one.
+  await unlink(recordFile).catch(() => {});
   let secret = null;
   let closed = false;
+  // The look for a request to stop that is under way.
+  let looking = null;
   const store = {
     directory,
     // Who holds the name, for a person and for the commands that list
@@ -498,15 +503,29 @@ export async function openWatchStore({ root, name }) {
     // hold the lock. A request addressed to another run of the name,
     // which is no longer there, is removed.
     async stopRequested(instance) {
-      let asked = false;
-      for (const entry of await readdir(directory).catch(() => [])) {
-        if (entry === `stop-${instance}`) {
-          asked = true;
-        } else if (entry.startsWith("stop-")) {
-          await unlink(path.join(directory, entry)).catch(() => {});
-        }
+      if (closed) {
+        return false;
       }
-      return asked;
+      looking = (async () => {
+        let asked = false;
+        for (const entry of await readdir(directory).catch(() => [])) {
+          if (closed) {
+            // The name may be another's by now, and so may the requests.
+            break;
+          }
+          if (entry === `stop-${instance}`) {
+            asked = true;
+          } else if (entry.startsWith("stop-")) {
+            await unlink(path.join(directory, entry)).catch(() => {});
+          }
+        }
+        return asked;
+      })();
+      try {
+        return await looking;
+      } finally {
+        looking = null;
+      }
     },
     // Removes the requests to stop, all of them: the one that was heard,
     // and those for watchers of this name that are no longer there.
@@ -524,6 +543,10 @@ export async function openWatchStore({ root, name }) {
         return;
       }
       closed = true;
+      // A look for a request that is under way ends before the name is
+      // let go: after that it could take another run's request for an
+      // old one.
+      await looking?.catch(() => {});
       if (!keepRecord) {
         await store.removeRecord();
         await store.clearStopRequests();
@@ -664,21 +687,34 @@ function stopRequestFile(root, name, instance) {
 
 // Asks one run of a watcher to stop: a file addressed to it, which it
 // looks for. Made new, and never opened where something else is: a pipe
-// in its place would hold whoever opens it.
+// in its place would hold whoever opens it. Resolves to whether the
+// request is there: not when the run has gone meanwhile, and its
+// directory with it.
 export async function requestWatchStop({ root, name, instance }) {
   const file = stopRequestFile(root, name, instance);
   try {
     await (await open(file, "wx", 0o600)).close();
+    return true;
   } catch (error) {
+    if (error.code === "ENOENT") {
+      return false;
+    }
     if (error.code !== "EEXIST") {
       throw error;
     }
-    if (!(await lstat(file)).isFile()) {
-      throw new WatchStateUnusable(
-        "the request to stop in the state directory is not a plain file",
-      );
-    }
   }
+  const info = await lstat(file).catch((error) => {
+    if (error.code === "ENOENT") {
+      return null;
+    }
+    throw error;
+  });
+  if (info && !info.isFile()) {
+    throw new WatchStateUnusable(
+      "the request to stop in the state directory is not a plain file",
+    );
+  }
+  return info !== null;
 }
 
 // Takes a request back: for whoever asked, once the run it asked is gone

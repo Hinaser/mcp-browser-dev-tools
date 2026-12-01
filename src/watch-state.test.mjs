@@ -185,12 +185,20 @@ test("the lock is the system's: a holder that is killed frees the name", async (
   await exited;
   // Nothing was cleaned up, and nothing has to be: the record is left,
   // and the name can be taken.
-  const store = await openWatchStore({ root, name: "inbox" });
+  const directory = watchNameDirectory(root, "inbox");
   assert.equal(
-    JSON.parse(await readFile(path.join(store.directory, "run.json"), "utf8"))
+    JSON.parse(await readFile(path.join(directory, "run.json"), "utf8"))
       .instance,
     "killed",
   );
+  // Whoever takes the name removes that record first: nobody who asks
+  // which run holds the name now is told of the dead one.
+  const store = await openWatchStore({ root, name: "inbox" });
+  assert.deepEqual(await readdir(directory), []);
+  assert.deepEqual(await watchHolder({ root, name: "inbox" }), {
+    running: true,
+    instance: null,
+  });
   await store.close();
 });
 
@@ -551,8 +559,8 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   });
   assert.equal(await store.stopRequested(instance), false);
 
-  await requestWatchStop({ root, name: "mail", instance });
-  await requestWatchStop({ root, name: "mail", instance });
+  assert.equal(await requestWatchStop({ root, name: "mail", instance }), true);
+  assert.equal(await requestWatchStop({ root, name: "mail", instance }), true);
   assert.equal(await store.stopRequested(instance), true);
   // Addressed to that run and no other: one for a run that is no longer
   // there is not heard, and is removed.
@@ -569,6 +577,10 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   await requestWatchStop({ root, name: "mail", instance });
   await store.clearStopRequests();
   assert.equal(await store.stopRequested(instance), false);
+
+  // A run that has gone, and its directory with it, is not asked, and
+  // that is not an error.
+  assert.equal(await requestWatchStop({ root, name: "gone", instance }), false);
 
   // An instance is sixteen hex digits, and nothing that could name
   // another file.
@@ -630,4 +642,25 @@ test("what is kept for a name is removed, but not while a watcher holds it", asy
   // Held in this process: refused here too.
   await opened(t, { root, name: "here" });
   await assert.rejects(removeWatch({ root, name: "here" }), WatchNameTaken);
+});
+
+test("a look for a request that is under way ends before the name is let go", async (t) => {
+  const root = await stateRoot(t);
+  const instance = "a".repeat(16);
+  const store = await openWatchStore({ root, name: "mail" });
+  await store.writeRecord({ instance });
+  await requestWatchStop({ root, name: "mail", instance: "b".repeat(16) });
+  // The look starts, and the store is closed before it has ended: the
+  // close waits for it, and a store that is closed looks at nothing.
+  const looking = store.stopRequested(instance);
+  await store.close({ keepRecord: true });
+  assert.equal(await looking, false);
+  assert.equal(await store.stopRequested(instance), false);
+  // Whatever the next holder is asked is its own to hear.
+  const next = await opened(t, { root, name: "mail" });
+  const successor = "c".repeat(16);
+  await next.writeRecord({ instance: successor });
+  await requestWatchStop({ root, name: "mail", instance: successor });
+  assert.equal(await store.stopRequested(instance), false);
+  assert.equal(await next.stopRequested(successor), true);
 });
