@@ -1388,6 +1388,21 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         false,
       );
 
+      // Nothing is aimed into a frame on this tab: what is in it is
+      // another document, which the pin says nothing about.
+      await evaluate(
+        armed.sessionId,
+        `document.body.insertAdjacentHTML("beforeend", '<iframe id="inner" srcdoc="<button>In</button>" style="width:200px;height:80px"></iframe>'); 1`,
+      );
+      const intoFrame = await callTool(server, "click", {
+        sessionId: armed.sessionId,
+        selector: "#inner",
+      });
+      assert.match(
+        JSON.stringify(intoFrame),
+        /nothing is sent into a frame there/,
+      );
+
       // Outside the pages the watch is pinned to, nothing is sent to the
       // tab, by a call that names its session either.
       await call("navigate", {

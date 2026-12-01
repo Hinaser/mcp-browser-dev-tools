@@ -990,6 +990,34 @@ test("CdpSession sends nothing to a watch's tab that the browser says is outside
   await assert.rejects(session.hover("button.cta"), /outside/);
 });
 
+test("CdpSession lets go of no button for a drag that was refused before it pressed one", async () => {
+  const { session } = createInputSession({ pointer_target: pointerTarget });
+  session.background = {
+    signal: null,
+    pin: { origin: "https://mail.example", urlPrefix: null },
+  };
+  session.bufferEvent("Page.frameNavigated", {
+    frame: { id: "top", url: "https://mail.example/inbox" },
+  });
+  const sent = [];
+  session.send = async (method, params) => {
+    sent.push(params?.type ?? method);
+    // The tab leaves the pin while the drag is being set up.
+    if (method === "Input.setInterceptDrags" && params.enabled) {
+      session.bufferEvent("Page.frameNavigated", {
+        frame: { id: "top", url: "https://evil.example/" },
+      });
+    }
+    return {};
+  };
+
+  await assert.rejects(session.drag("button.cta", "button.cta"), /outside/);
+  assert.deepEqual(
+    sent.filter((type) => type.startsWith("mouse") || type.startsWith("drag")),
+    [],
+  );
+});
+
 test("CdpSession keeps no raw headers or cookies among its events", () => {
   const { session } = createInputSession({});
   session.bufferEvent("Network.requestWillBeSentExtraInfo", {

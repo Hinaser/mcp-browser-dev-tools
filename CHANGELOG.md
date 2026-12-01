@@ -38,9 +38,10 @@ release history retroactively.
   started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, and works in Chrome
   and Edge only. Such a watch is pinned to the page it was sent to (or to
   `urlPrefix`), acts on nothing while it is being armed, sends no action
-  twice for one appearance of an item, and sends nothing once it has ended,
-  nor while the browser reports its tab to be on a page outside the pin
-  (the page's own word is not taken for that; found by the release audit).
+  twice for one appearance of an item, and sends nothing once it has ended.
+  It begins no action while the browser reports its tab to be on a page
+  outside the pin, and aims none into a frame (the page's own word is not
+  taken for where the tab is; found by the release audit).
   Its tab is treated as focused by the browser, so that input arrives there
   in the background: the page reads as visible. A `confirm` there is
   dismissed, and the tab is never brought to the front. A reaction that

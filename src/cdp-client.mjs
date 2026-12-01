@@ -2045,11 +2045,14 @@ export class CdpSession {
     const held = { button: "left", buttons: 1 };
     const release = { button: "left", buttons: 0, clickCount: 1 };
     let delivery;
+    let pressed = false;
     let released = false;
     try {
       delivery = await sendCheckedInput({
         send: async () => {
           await this.dispatchMouse("mouseMoved", source.point);
+          // Sent or not, from here on there may be a button to let go.
+          pressed = true;
           await this.dispatchMouse("mousePressed", source.point, {
             ...held,
             clickCount: 1,
@@ -2084,8 +2087,8 @@ export class CdpSession {
       released = true;
     } finally {
       // A drag that failed partway must not leave the button down for the
-      // next action.
-      if (!released) {
+      // next action. One that never pressed has nothing to let go.
+      if (pressed && !released) {
         if (dragData) {
           await this.dispatchDrag("dragCancel", target.point, dragData).catch(
             () => {},
