@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The files of `MCP_BROWSER_LOG_FILE` and `MCP_BROWSER_TIMING_LOG` are
+  created readable and writable by the owner alone. A file that is already
+  there keeps its permissions.
+
 ## [0.6.0-beta.3] - 2026-12-01
 
 The third beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.

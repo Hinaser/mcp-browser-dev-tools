@@ -624,7 +624,13 @@ export class McpBrowserDevToolsServer {
     }
 
     try {
-      await appendFile(this.config.timingLogFile, `${JSON.stringify(entry)}\n`);
+      await appendFile(
+        this.config.timingLogFile,
+        `${JSON.stringify(entry)}\n`,
+        {
+          mode: 0o600,
+        },
+      );
     } catch (error) {
       this.logger.error(`failed to write timing log: ${error.message}`);
     }

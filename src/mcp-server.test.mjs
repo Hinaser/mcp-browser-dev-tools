@@ -2,7 +2,7 @@ import test from "node:test";
 
 import assert from "node:assert/strict";
 
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
@@ -1753,6 +1753,10 @@ test("tool calls append timing entries when MCP_BROWSER_TIMING_LOG is set", asyn
     .split("\n")
     .map((line) => JSON.parse(line));
   assert.equal(entries.length, 3);
+  // The file it made is the owner's alone to read.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(logFile)).mode & 0o777, 0o600);
+  }
   assert.equal(entries[0].tool, "take_screenshot");
   assert.equal(entries[0].ok, true);
   assert.equal(entries[0].images, 1);
