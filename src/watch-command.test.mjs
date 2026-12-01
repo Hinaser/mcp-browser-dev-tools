@@ -851,10 +851,7 @@ test('with "afterGap": "fire", a watcher started again reports what came while i
   assert.equal(JSON.parse(saved).triggers.rows.here.length, 1);
   // (The item's key is ["e1"]; its hash may hold any two characters.)
   assert.doesNotMatch(saved, /text of|\["e1"\]|example\.com|\.row/);
-  assert.deepEqual((await readdir(nameDirectory(stateDir))).sort(), [
-    "lock.db",
-    "state.json",
-  ]);
+  assert.deepEqual(await readdir(nameDirectory(stateDir)), ["state.json"]);
 
   // Started again: e1 was reported, e2 came meanwhile.
   const second = await start(
@@ -915,10 +912,7 @@ test("a name is one watcher at a time, and a dry run takes none", async (t) => {
   const stateDir = await stateDirectory(t);
   const first = await start(t, rows, {}, { stateDir });
   await settled();
-  assert.deepEqual((await readdir(nameDirectory(stateDir))).sort(), [
-    "lock.db",
-    "run.json",
-  ]);
+  assert.deepEqual(await readdir(nameDirectory(stateDir)), ["run.json"]);
   const record = JSON.parse(
     await readFile(path.join(nameDirectory(stateDir), "run.json"), "utf8"),
   );
@@ -945,8 +939,12 @@ test("a name is one watcher at a time, and a dry run takes none", async (t) => {
 
   first.signal();
   assert.equal(await first.done, 0);
-  // Without afterGap nothing is kept but the lock; the record is gone.
-  assert.deepEqual(await readdir(nameDirectory(stateDir)), ["lock.db"]);
+  // Without afterGap nothing is kept: the record is gone, and the name's
+  // directory with it. Only locks are left, beside where directories go.
+  assert.deepEqual((await readdir(path.join(stateDir, "watch"))).sort(), [
+    "w-inbox.lock",
+    "w-other.lock",
+  ]);
   const again = await start(
     t,
     rows,
@@ -1803,8 +1801,9 @@ test("watch ls lists what is kept for each name, and watch stop stops a running 
   assert.equal(await running.done, 0);
   assert.equal(running.out.state.lines.at(-1).reason, "stopped");
   assert.deepEqual(running.adapter.closed, ["own-1"]);
-  // Nothing is left of the request, and nobody is there to ask now.
-  assert.deepEqual(await readdir(nameDirectory(stateDir)), ["lock.db"]);
+  // Nothing is left of the request, or of the name's directory, and
+  // nobody is there to ask now.
+  assert.ok(!(await readdir(path.join(stateDir, "watch"))).includes("w-inbox"));
   for (const name of ["inbox", "killed", "never"]) {
     const nobody = await admin(t, stateDir, ["stop", name]);
     assert.equal(await nobody.done, 1);
@@ -1855,7 +1854,11 @@ test("watch rm removes what is kept for a name, but not under a running watcher"
 
   const removed = await admin(t, stateDir, ["rm", "inbox"]);
   assert.equal(await removed.done, 0);
-  assert.deepEqual(await readdir(path.join(stateDir, "watch")), ["secret"]);
+  // The secret is the installation's, and the lock is never removed.
+  assert.deepEqual((await readdir(path.join(stateDir, "watch"))).sort(), [
+    "secret",
+    "w-inbox.lock",
+  ]);
   const again = await admin(t, stateDir, ["rm", "inbox"]);
   assert.equal(await again.done, 1);
   assert.match(
@@ -1921,17 +1924,22 @@ test("--exit-with-pid stops the watcher when that process is gone", async (t) =>
   assert.deepEqual(run.adapter.closed, ["own-1"]);
 
   // Gone before the start: it ends at once, with no tab opened.
+  const lateState = await stateDirectory(t);
   const late = await start(
     t,
     rows,
     { "exit-with-pid": "4242" },
-    { processAlive: () => false, limits: FAST },
+    { processAlive: () => false, limits: FAST, stateDir: lateState },
   );
+  late.stateDir = lateState;
   assert.equal(await late.done, 0);
   assert.deepEqual(late.out.types(), ["ended"]);
   assert.deepEqual(late.adapter.opened, []);
 
-  for (const value of ["0", "abc", "12.5", "-3"]) {
+  // Nothing was made in the state directory for it either.
+  await assert.rejects(readdir(path.join(late.stateDir, "watch")), /ENOENT/);
+
+  for (const value of ["0", "abc", "12.5", "-3", "2147483648", "4294967296"]) {
     const wrong = await start(t, rows, { "exit-with-pid": value });
     assert.equal(await wrong.done, 1);
     assert.match(
@@ -1976,4 +1984,26 @@ test("--exit-on-fault ends the command after the first fault line", async (t) =>
     assert.equal(await refused.done, 1);
     assert.match(refused.notices.join(""), /--dry-run takes one reading/);
   }
+});
+
+test("watch stop waits for a watcher that has just started to say which run it is", async (t) => {
+  const stateDir = await stateDirectory(t);
+  // A watcher whose record takes a while to be written.
+  const openStore = async (options) => {
+    const store = await openWatchStore(options);
+    const writeRecord = store.writeRecord;
+    store.writeRecord = async (record) => {
+      await sleep(150);
+      return writeRecord(record);
+    };
+    return store;
+  };
+  const run = await start(t, rows, {}, { stateDir, openStore, limits: FAST });
+  // Asked while the name is held and nobody has said who holds it.
+  await sleep(40);
+  const stopping = await admin(t, stateDir, ["stop", "inbox"]);
+  assert.equal(await stopping.done, 0);
+  assert.match(stopping.notices.join(""), /watch inbox: stopped/);
+  assert.equal(await run.done, 0);
+  assert.equal(run.out.state.lines.at(-1).reason, "stopped");
 });

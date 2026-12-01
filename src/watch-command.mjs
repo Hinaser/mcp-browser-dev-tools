@@ -204,7 +204,9 @@ export async function readWatchPlan(positional, options) {
     exitWithPid = /^[1-9][0-9]{0,9}$/.test(String(flags["exit-with-pid"]))
       ? Number(flags["exit-with-pid"])
       : NaN;
-    if (!Number.isSafeInteger(exitWithPid)) {
+    // A process id is a 32-bit number: a larger one would be taken for
+    // another, or for a group of processes.
+    if (!(exitWithPid >= 1 && exitWithPid <= 0x7fffffff)) {
       throw new Error("--exit-with-pid takes the id of a process");
     }
   }
@@ -769,7 +771,7 @@ export async function runWatchCommand({
   try {
     // A dry run takes no name: it can run beside the watcher it is a
     // rehearsal for.
-    if (!plan.dryRun) {
+    if (!ending && !plan.dryRun) {
       await openState();
     }
     // Not waited for past the command's end, like everything after it.

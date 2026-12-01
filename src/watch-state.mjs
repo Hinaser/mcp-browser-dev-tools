@@ -3,11 +3,13 @@ import { constants } from "node:fs";
 import {
   access,
   link,
+  lstat,
   mkdir,
   open,
   readdir,
   rename,
   rm,
+  rmdir,
   stat,
   unlink,
 } from "node:fs/promises";
@@ -89,16 +91,36 @@ export function watchStateRoot({
   return path.join(base, "watch");
 }
 
+const WATCH_NAME = /^[a-z0-9_-]{1,40}$/;
+
 // A name's directory. The prefix keeps a watch named "secret", or "con"
-// on Windows, from meaning another file.
+// on Windows, from meaning another file. Nothing but a watch name makes a
+// path here, so none leads out of the state directory.
 export function watchNameDirectory(root, name) {
+  if (typeof name !== "string" || !WATCH_NAME.test(name)) {
+    throw new WatchStateUnusable("that is not a watch name");
+  }
   return path.join(root, `w-${name}`);
+}
+
+// A name's lock: a file beside its directory, not in it, so that the
+// directory can be removed under the lock, and by one removal. It is
+// never removed itself.
+function watchLockFile(root, name) {
+  return `${watchNameDirectory(root, name)}.lock`;
 }
 
 // Makes a directory that only its owner can use, or refuses one that is
 // not: whoever can write there can stop a watcher or forge its state.
-async function privateDirectory(directory) {
+async function privateDirectory(directory, { real = false } = {}) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
+  // A name's directory is a directory of its own, not a link to one:
+  // what is removed for a name must be what was kept for it.
+  if (real && !(await lstat(directory)).isDirectory()) {
+    throw new WatchStateUnusable(
+      `${path.basename(directory)} in the state directory is not a directory`,
+    );
+  }
   if (process.platform === "win32") {
     // No such modes there; the folder is under the user's profile.
     return;
@@ -370,8 +392,13 @@ export async function openWatchStore({ root, name }) {
   const directory = watchNameDirectory(root, name);
   await privateDirectory(path.dirname(root));
   await privateDirectory(root);
-  await privateDirectory(directory);
-  const release = await takeLock(path.join(directory, "lock.db"), name);
+  const release = await takeLock(watchLockFile(root, name), name);
+  try {
+    await privateDirectory(directory, { real: true });
+  } catch (error) {
+    release();
+    throw error;
+  }
   const recordFile = path.join(directory, "run.json");
   const stateFile = path.join(directory, "state.json");
   let secret = null;
@@ -468,12 +495,18 @@ export async function openWatchStore({ root, name }) {
     },
     // Whether watch stop has asked the watcher with this instance id to
     // stop: a file addressed to it, written by a command that cannot
-    // hold the lock.
+    // hold the lock. A request addressed to another run of the name,
+    // which is no longer there, is removed.
     async stopRequested(instance) {
-      return access(path.join(directory, `stop-${instance}`)).then(
-        () => true,
-        () => false,
-      );
+      let asked = false;
+      for (const entry of await readdir(directory).catch(() => [])) {
+        if (entry === `stop-${instance}`) {
+          asked = true;
+        } else if (entry.startsWith("stop-")) {
+          await unlink(path.join(directory, entry)).catch(() => {});
+        }
+      }
+      return asked;
     },
     // Removes the requests to stop, all of them: the one that was heard,
     // and those for watchers of this name that are no longer there.
@@ -494,6 +527,8 @@ export async function openWatchStore({ root, name }) {
       if (!keepRecord) {
         await store.removeRecord();
         await store.clearStopRequests();
+        // A name with nothing kept leaves no directory behind.
+        await rmdir(directory).catch(() => {});
       }
       release();
     },
@@ -503,14 +538,17 @@ export async function openWatchStore({ root, name }) {
 
 // The names that have something kept for them, in order.
 export async function listWatchNames(root) {
-  const entries = await readdir(root).catch((error) => {
-    if (error.code === "ENOENT") {
-      return [];
-    }
-    throw error;
-  });
+  const entries = await readdir(root, { withFileTypes: true }).catch(
+    (error) => {
+      if (error.code === "ENOENT") {
+        return [];
+      }
+      throw error;
+    },
+  );
   return entries
-    .map((entry) => NAME_DIRECTORY.exec(entry)?.[1])
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => NAME_DIRECTORY.exec(entry.name)?.[1])
     .filter(Boolean)
     .sort();
 }
@@ -518,16 +556,15 @@ export async function listWatchNames(root) {
 // Whether a watcher holds the name now: its lock is asked for once and
 // let go at once. Nothing is made for a name that has nothing.
 async function nameHeld(root, name) {
-  const file = path.join(watchNameDirectory(root, name), "lock.db");
+  const file = watchLockFile(root, name);
   if (heldLocks.has(file)) {
     return true;
   }
-  if (
-    !(await access(file).then(
-      () => true,
-      () => false,
-    ))
-  ) {
+  const there = await access(file).then(
+    () => true,
+    () => false,
+  );
+  if (!there) {
     return false;
   }
   try {
@@ -541,12 +578,32 @@ async function nameHeld(root, name) {
   }
 }
 
+// A file of a name's directory as JSON: null when it is not there,
+// undefined when it is there and cannot be read as JSON.
 async function readJson(file) {
   try {
     return JSON.parse(await readPlainFile(file, "utf8"));
   } catch (error) {
     return error.code === "ENOENT" ? null : undefined;
   }
+}
+
+function recordInstance(record) {
+  return record &&
+    typeof record.instance === "string" &&
+    INSTANCE_PATTERN.test(record.instance)
+    ? record.instance
+    : null;
+}
+
+// Who holds a name now: whether its lock is held, and the run that says
+// it holds it, once it has said so.
+export async function watchHolder({ root, name }) {
+  const running = await nameHeld(root, name);
+  const record = running
+    ? await readJson(path.join(watchNameDirectory(root, name), "run.json"))
+    : null;
+  return { running, instance: recordInstance(record) };
 }
 
 // What is kept for a name, for a person: whether a watcher runs under it
@@ -562,18 +619,17 @@ export async function inspectWatch({ root, name }) {
     saved && typeof saved.triggers === "object" && saved.triggers !== null
       ? Object.entries(saved.triggers)
       : null;
+  const instance = recordInstance(record);
   return {
     name,
-    state: running ? "running" : record ? "dead" : "stopped",
+    // A record that is there says a watcher was, also where it cannot be
+    // read.
+    state: running ? "running" : record !== null ? "dead" : "stopped",
     ...(record && Number.isInteger(record.pid) ? { pid: record.pid } : {}),
     ...(record && typeof record.startedAt === "string"
       ? { startedAt: record.startedAt }
       : {}),
-    ...(record &&
-    typeof record.instance === "string" &&
-    INSTANCE_PATTERN.test(record.instance)
-      ? { instance: record.instance }
-      : {}),
+    ...(instance ? { instance } : {}),
     ...(saved === null
       ? {}
       : {
@@ -599,49 +655,57 @@ export async function inspectWatch({ root, name }) {
   };
 }
 
-// Asks the watcher that runs under a name to stop: a file addressed to
-// its instance, which it looks for. Resolves to whether one was asked.
-export async function requestWatchStop({ root, name }) {
-  const { state, instance } = await inspectWatch({ root, name });
-  if (state !== "running" || !instance) {
-    return false;
+function stopRequestFile(root, name, instance) {
+  if (!INSTANCE_PATTERN.test(String(instance))) {
+    throw new WatchStateUnusable("that is not a run of a watcher");
   }
-  const file = path.join(watchNameDirectory(root, name), `stop-${instance}`);
-  await (await open(file, "a", 0o600)).close();
-  return true;
+  return path.join(watchNameDirectory(root, name), `stop-${instance}`);
 }
 
-// Removes everything kept for a name. Its lock is held meanwhile, so it
-// is refused while a watcher runs under the name (WatchNameTaken), and
-// none can start while it works. Resolves to whether there was anything.
+// Asks one run of a watcher to stop: a file addressed to it, which it
+// looks for. Made new, and never opened where something else is: a pipe
+// in its place would hold whoever opens it.
+export async function requestWatchStop({ root, name, instance }) {
+  const file = stopRequestFile(root, name, instance);
+  try {
+    await (await open(file, "wx", 0o600)).close();
+  } catch (error) {
+    if (error.code !== "EEXIST") {
+      throw error;
+    }
+    if (!(await lstat(file)).isFile()) {
+      throw new WatchStateUnusable(
+        "the request to stop in the state directory is not a plain file",
+      );
+    }
+  }
+}
+
+// Takes a request back: for whoever asked, once the run it asked is gone
+// and can no longer remove it itself.
+export async function withdrawWatchStop({ root, name, instance }) {
+  await unlink(stopRequestFile(root, name, instance)).catch(() => {});
+}
+
+// Removes everything kept for a name, by one removal under the name's
+// lock: it is refused while a watcher runs under the name
+// (WatchNameTaken), and none can start while it works. A link in place
+// of the directory is removed as a link. Resolves to whether there was
+// anything.
 export async function removeWatch({ root, name }) {
   const directory = watchNameDirectory(root, name);
-  if (
-    !(await access(directory).then(
-      () => true,
-      () => false,
-    ))
-  ) {
+  const there = await lstat(directory).then(
+    () => true,
+    () => false,
+  );
+  if (!there) {
     return false;
   }
-  const lockFile = path.join(directory, "lock.db");
-  const release = await takeLock(lockFile, name);
+  const release = await takeLock(watchLockFile(root, name), name);
   try {
-    for (const entry of await readdir(directory)) {
-      if (entry !== "lock.db") {
-        await rm(path.join(directory, entry), { recursive: true, force: true });
-      }
-    }
-    // Where an open file cannot be removed the lock goes first; elsewhere
-    // it is held until its file is gone.
-    if (process.platform !== "win32") {
-      await rm(directory, { recursive: true, force: true });
-    }
+    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
   } finally {
     release();
   }
-  await rm(directory, { recursive: true, force: true, maxRetries: 5 }).catch(
-    () => {},
-  );
   return true;
 }

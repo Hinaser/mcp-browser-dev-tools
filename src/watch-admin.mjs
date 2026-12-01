@@ -5,7 +5,9 @@ import {
   listWatchNames,
   removeWatch,
   requestWatchStop,
+  watchHolder,
   watchStateRoot,
+  withdrawWatchStop,
 } from "./watch-state.mjs";
 
 // watch ls, watch stop and watch rm: what is kept for watch names, read
@@ -78,25 +80,48 @@ export async function runWatchAdmin({
     }
 
     if (command === "stop") {
-      const before = await inspectWatch({ root, name });
-      if (!(await requestWatchStop({ root, name }))) {
-        say(`watch stop: no watcher named ${name} is running`);
-        return 1;
-      }
-      // Gone when its lock is free, or when another watcher has the
-      // name by now.
-      for (let waited = 0; waited < stopWaitMs; waited += stopPollMs) {
+      // One deadline for all of it, by a clock that does not jump.
+      const deadline = performance.now() + stopWaitMs;
+      const late = () => performance.now() >= deadline;
+      // The run to ask: the one that holds the name. A watcher that has
+      // just started holds it a moment before it says which run it is.
+      let instance = null;
+      for (;;) {
+        const holder = await watchHolder({ root, name });
+        if (!holder.running) {
+          say(`watch stop: no watcher named ${name} is running`);
+          return 1;
+        }
+        if (holder.instance) {
+          ({ instance } = holder);
+          break;
+        }
+        if (late()) {
+          say(
+            `watch stop: the watcher named ${name} has not said which run it is; try again`,
+          );
+          return 1;
+        }
         await sleep(stopPollMs);
-        const now = await inspectWatch({ root, name });
-        if (now.state !== "running" || now.instance !== before.instance) {
+      }
+      await requestWatchStop({ root, name, instance });
+      // Gone when the lock is free, or when another run has the name.
+      for (;;) {
+        await sleep(stopPollMs);
+        const holder = await watchHolder({ root, name });
+        if (!holder.running || holder.instance !== instance) {
+          // It may have gone before it saw the request.
+          await withdrawWatchStop({ root, name, instance });
           say(`watch ${name}: stopped`);
           return 0;
         }
+        if (late()) {
+          say(
+            `watch stop: the watcher named ${name} was asked to stop and is still running after ${stopWaitMs / 1000} s`,
+          );
+          return 1;
+        }
       }
-      say(
-        `watch stop: the watcher named ${name} was asked to stop and is still running after ${stopWaitMs / 1000} s`,
-      );
-      return 1;
     }
 
     try {

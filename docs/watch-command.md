@@ -68,7 +68,7 @@ mcp-browser-dev-tools watch mail.json --dry-run
 - A `trigger` line follows each trigger's items, with `matched`, and where they apply `invalid` (items with no value for a key field), `truncated` (more than 500 matched), `tooLarge` (lines over 32 KB that were left out) and `error` (the selector cannot be used).
 - Nothing is remembered and no step runs, so a file whose steps act needs no `--allow-steps` here, and nothing is clicked.
 - It exits with 0 when the page was read and every trigger could be used, also with no matches; with 1 when a trigger has an `error`, or all its matches lack a key field, which is what would stop a real start too.
-- `--timeout` and a signal end it as they end a watch. `--once`, `--heartbeat` and `--reconnect` do not go with it.
+- `--timeout` and a signal end it as they end a watch. `--once`, `--heartbeat`, `--reconnect`, `--exit-with-pid` and `--exit-on-fault` do not go with it.
 
 ## Output
 
@@ -125,7 +125,7 @@ watch: a watcher named mail is running. Stop that one first, or give this one an
 
 The name's lock is held by the system for as long as the process lives and is freed when it ends, however it ends, so a watcher that was killed never blocks the next one. `--dry-run` takes no name and can run beside the watcher it rehearses.
 
-The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a folder `watch/w-<name>/` there with its lock, a record of the running watcher (its process id and start time), and, only with `"afterGap": "fire"`, its saved keys. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
+The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a lock file `watch/w-<name>.lock` there, and while a watcher runs or has saved keys a folder `watch/w-<name>/` with a record of the running watcher (its process id and start time) and, only with `"afterGap": "fire"`, its saved keys. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
 
 The lock needs a file system that locks files; a home directory on a network share may not. Point `MCP_BROWSER_STATE_DIR` at a local folder then.
 
@@ -140,8 +140,8 @@ mcp-browser-dev-tools watch rm mail
 ```
 
 - **`watch ls`** prints one JSON line for each name that has a folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). `state` is `"running"`, `"stopped"`, or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
-- **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time.
-- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name.
+- **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it.
+- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays.
 
 A watch file that is itself called `ls`, `stop` or `rm` is given with a path: `watch ./ls`.
 
