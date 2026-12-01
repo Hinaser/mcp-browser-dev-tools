@@ -2,6 +2,7 @@ import { stoppedError } from "./action-retry.mjs";
 import { MAX_RUN_STEPS, stepSchema } from "./run-steps.mjs";
 import { asImageToolResult } from "./tool-results.mjs";
 import { waitUntilProperty, withoutDescriptions } from "./tool-schemas.mjs";
+import { withCallSignal } from "./tab-turns.mjs";
 
 export const MAX_TABS = 8;
 export const DEFAULT_TAB_TIMEOUT_MS = 60_000;
@@ -150,7 +151,9 @@ export class TabRunner {
     let opened = null;
     let sessionId = tab.sessionId;
 
-    const work = (async () => {
+    // The tab's own signal is what ends a wait for a tab's turn, should
+    // the tab be one a watch's reaction is acting on.
+    const work = withCallSignal(controller.signal, async () => {
       const context = {
         sessionId,
         continueOnError: options.continueOnError,
@@ -187,7 +190,7 @@ export class TabRunner {
       } finally {
         await this.stepRunner.stopWatching(context).catch(() => {});
       }
-    })();
+    });
 
     const timeout = timeoutAfter(options.timeoutMs);
     let timedOut = false;

@@ -269,6 +269,7 @@ test("loadConfig applies defaults", () => {
     enableEvaluate: true,
     enableUnsafeLaunchArgs: false,
     enableWatchReactions: false,
+    enableAttachedWatchReactions: false,
     allowFileUrls: false,
     eventBufferSize: DEFAULT_EVENT_BUFFER_SIZE,
     logLevel: DEFAULT_LOG_LEVEL,

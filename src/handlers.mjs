@@ -458,6 +458,8 @@ export class HandlerSet {
     signal,
     readTimeoutMs = HANDLER_READ_TIMEOUT_MS,
     actionTimeoutMs = null,
+    turn = null,
+    turnMs = null,
     onFire = null,
     onFault = null,
     memory = null,
@@ -476,6 +478,11 @@ export class HandlerSet {
     this.firing = null;
     // With onFire: how long one action of a reaction may take in all.
     this.actionTimeoutMs = actionTimeoutMs;
+    // For a watch that acts on a tab the caller attached: turn() resolves
+    // once no call is on the tab, to { run, release }, and the reaction
+    // then has turnMs in all.
+    this.turn = turn;
+    this.turnMs = turnMs;
     // Told of each fault as it is noted, so that it keeps its place among
     // what onFire is told.
     this.onFault = onFault;
@@ -1089,6 +1096,85 @@ export class HandlerSet {
   // "handled" when an action was sent, "ignored" when none was, "stale"
   // when the item went away or changed before anything was sent.
   async runSteps(handler, item) {
+    // The reaction's turn on a tab the caller attached, once it has it.
+    // From then on the whole reaction has turnMs, its readings included,
+    // and it is over at once when its watch ends: a call that waits for
+    // the tab waits no longer than that.
+    let turn = null;
+    let timer;
+    let cut;
+    const cutShort = new Promise((resolve, reject) => {
+      cut = reject;
+    });
+    cutShort.catch(() => {});
+    const state = { dispatched: false };
+    const onEnd = () =>
+      cut(
+        new ActionUnanswered(
+          "a reaction was cut short by the end of its watch",
+        ),
+      );
+    const steps = this.runStepsInTurn(handler, item, state, {
+      take: async () => {
+        turn = await this.turn();
+        timer = setTimeout(
+          () =>
+            cut(
+              new ActionUnanswered(
+                "a reaction was not over within the time it may hold its tab",
+              ),
+            ),
+          this.turnMs,
+        );
+        timer.unref?.();
+        this.signal?.addEventListener("abort", onEnd, { once: true });
+        if (this.signal?.aborted) {
+          onEnd();
+        }
+        return turn;
+      },
+    });
+    // What is still under way once the reaction was cut short ends by
+    // itself, and sends nothing: its leave is gone.
+    steps.catch(() => {});
+    // The turn's time can be found to be up where an input was about to
+    // be sent, before the timer that ends the turn has run: that is the
+    // same end, however the steps themselves came out.
+    const outOfTime = () =>
+      turn?.expired()
+        ? new HandlerFailure(
+            handler.name,
+            new ActionUnanswered(
+              "a reaction was not over within the time it may hold its tab",
+            ),
+            state.dispatched,
+          )
+        : null;
+    try {
+      const outcome = await Promise.race([steps, cutShort]);
+      const late = outOfTime();
+      if (late) {
+        throw late;
+      }
+      return outcome;
+    } catch (error) {
+      if (error instanceof ActionUnanswered) {
+        throw new HandlerFailure(handler.name, error, state.dispatched);
+      }
+      throw outOfTime() ?? error;
+    } finally {
+      clearTimeout(timer);
+      this.signal?.removeEventListener("abort", onEnd);
+      // The tab is the caller's again, and what is still under way of
+      // this reaction sends nothing more.
+      turn?.release();
+    }
+  }
+
+  // state.dispatched says whether an action of the reaction was sent, for
+  // whoever cuts it short.
+  async runStepsInTurn(handler, item, state, { take }) {
+    let turn = null;
     let dispatched = false;
     // Whether whoever keeps the keys was told that this one is about to
     // be acted on.
@@ -1166,6 +1252,18 @@ export class HandlerSet {
           }
           return { ...read, ...step.value };
         } else {
+          if (this.turn && !turn) {
+            // On a tab the caller attached: not while a call is on the
+            // tab. The turn is taken before the item is looked at again,
+            // and given back at once if it has changed or gone.
+            try {
+              turn = await take();
+            } catch {
+              // The watch ended while the reaction waited.
+              throw new StaleItem();
+            }
+            fresh = false;
+          }
           if (!dispatched && !noted) {
             // Noted as acted on before anything is sent, and where keys
             // are saved, written down first: a watcher that dies in the
@@ -1192,7 +1290,7 @@ export class HandlerSet {
           // before each later try.
           let result;
           try {
-            result = await this.act(() =>
+            const send = () =>
               this.getTools()
                 .get(step.tool)
                 .handler(
@@ -1202,8 +1300,10 @@ export class HandlerSet {
                     sessionId: this.sessionId,
                   },
                   { reportChanges: false, beforeRetry, signal: this.signal },
-                ),
-            );
+                );
+            // In its turn, the action runs as the reaction: what it sends
+            // is held to the reaction's own leave.
+            result = await this.act(turn ? () => turn.run(send) : send);
           } catch (error) {
             // Nothing was sent: the item gone before anything was, or the
             // check before a next try.
@@ -1255,6 +1355,7 @@ export class HandlerSet {
             throw this.onFire ? new ItemStepError(missing) : new Error(missing);
           }
           dispatched = true;
+          state.dispatched = true;
         }
       }
       return null;

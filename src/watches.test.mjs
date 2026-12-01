@@ -6,6 +6,7 @@ import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { callTool } from "./mcp-test-support.mjs";
 import { item, tab } from "./watch-test-support.mjs";
+import { TabTurns, currentReaction } from "./tab-turns.mjs";
 import { WatchRegistry, withinUrlPrefix } from "./watches.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2699,4 +2700,456 @@ test("a key that was acted on and is seen to be gone is kept as gone, so its ret
   await change(never.adapter);
   assert.deepEqual(kept.snapshot()[0].here, [idOf("n1")]);
   assert.deepEqual(kept.snapshot()[0].gone, [idOf("n2")]);
+});
+
+// A watch that acts on a tab the caller attached: the fake browser says
+// where the tab is and agrees to treat it as focused, and each tool notes
+// who it ran as.
+function actingAttached(items, { limits = {}, allowAttached = true } = {}) {
+  const adapter = tab(items);
+  adapter.address = "https://example.com/inbox?folder=1#top";
+  adapter.tabAddress = () => adapter.address;
+  adapter.focused = 0;
+  adapter.treatAsFocused = async () => {
+    adapter.focused += 1;
+    return true;
+  };
+  adapter.confirm = "accept";
+  adapter.dismissConfirms = () => {
+    const before = adapter.confirm;
+    adapter.confirm = "dismiss";
+    return () => {
+      adapter.confirm = before;
+    };
+  };
+  const sent = [];
+  const tool = (name) => [
+    name,
+    {
+      definition: { name, inputSchema: { type: "object" } },
+      handler: async (args, options) => {
+        const as = currentReaction();
+        sent.push({ tool: name, selector: args.selector, as });
+        return adapter.act ? adapter.act(name, args, options) : { found: true };
+      },
+    },
+  ];
+  const turns = new TabTurns();
+  const watches = new WatchRegistry({
+    browserAdapter: adapter,
+    getTools: () => new Map(["click", "hover", "type", "select"].map(tool)),
+    limits: { ...QUICK, ...limits },
+    allowReactions: true,
+    allowAttachedReactions: allowAttached,
+    turns,
+  });
+  return { adapter, watches, sent, turns };
+}
+const armAttached = (watches, extra = {}, options) =>
+  watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      sessionId: "session-1",
+      reactions: "act",
+      triggers: [dismiss],
+      ...extra,
+    },
+    options,
+  );
+// A promise the test settles itself.
+function latch() {
+  let open;
+  const promise = new Promise((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+test("a watch acts on an attached tab only where the owner allows that too, one watch per tab, on an http page", async (t) => {
+  const own = actingAttached(() => [], { allowAttached: false });
+  t.after(() => own.watches.closeAll());
+  await assert.rejects(
+    armAttached(own.watches),
+    /needs tab: "own" here.*a tab you attached, which may be one that is in use.*MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached/,
+  );
+  // With nothing allowed at all, the value to set is still that one.
+  const none = new WatchRegistry({
+    browserAdapter: own.adapter,
+    getTools: () => new Map(),
+    limits: QUICK,
+  });
+  t.after(() => none.closeAll());
+  await assert.rejects(
+    armAttached(none),
+    /MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached/,
+  );
+  assert.equal(own.adapter.focused, 0);
+  assert.equal(own.adapter.confirm, "accept");
+
+  const { adapter, watches } = actingAttached(() => []);
+  t.after(() => watches.closeAll());
+  await assert.rejects(
+    armAttached(watches, { triggers: [{ ...dismiss, existing: "fire" }] }),
+    /existing cannot be "fire" for a trigger whose steps act/,
+  );
+  await assert.rejects(
+    armAttached(watches, { sessionId: "session-9" }),
+    /no attached tab has the session session-9/,
+  );
+  for (const address of [
+    "chrome://settings/",
+    "about:blank",
+    "chrome-extension://abc/page.html",
+    null,
+    undefined,
+  ]) {
+    adapter.address = address;
+    await assert.rejects(
+      armAttached(watches),
+      /needs Chrome or Edge, and a tab on an http: or https: page/,
+      String(address),
+    );
+  }
+  adapter.address = `https://example.com/${"a".repeat(2000)}?q=1`;
+  await assert.rejects(
+    armAttached(watches),
+    /the tab's address is longer than urlPrefix may be/,
+  );
+  adapter.address = "https://example.com/inbox?folder=1#top";
+  await assert.rejects(
+    armAttached(watches, { urlPrefix: "https://example.com/settings" }),
+    /the tab is outside urlPrefix/,
+  );
+  adapter.treatAsFocused = async () => false;
+  await assert.rejects(
+    armAttached(watches),
+    /cannot act on a tab in the background/,
+  );
+  adapter.treatAsFocused = async () => true;
+  // Every refusal gave the tab's place back, and touched no dialog answer.
+  assert.equal(watches.actingTabs.size, 0);
+  assert.equal(adapter.confirm, "accept");
+
+  const armed = await armAttached(watches);
+  assert.equal(armed.armed, true);
+  await assert.rejects(
+    armAttached(watches, { name: "second" }),
+    /watch inbox already acts on that tab; one watch that acts per tab/,
+  );
+  // The same call again is the same watch, wherever the tab has gone.
+  adapter.address = "https://example.com/elsewhere";
+  const again = await armAttached(watches);
+  assert.equal(again.already, true);
+  // A watch that only reads is not counted.
+  const reading = await arm(watches, { name: "reader" });
+  assert.equal(reading.armed, true);
+  await watches.unwatch("inbox");
+  assert.equal(watches.actingTabs.size, 0);
+  adapter.address = "https://example.com/inbox";
+  assert.equal((await armAttached(watches, { name: "second" })).armed, true);
+});
+
+test("a watch that acts on an attached tab is pinned to the path the browser says the tab is on, and dismisses confirms while it lives", async (t) => {
+  const { adapter, watches } = actingAttached(() => []);
+  t.after(() => watches.closeAll());
+  const order = [];
+  const treatAsFocused = adapter.treatAsFocused;
+  adapter.treatAsFocused = async (...args) => {
+    order.push("focused");
+    return treatAsFocused(...args);
+  };
+  const dismissConfirms = adapter.dismissConfirms;
+  adapter.dismissConfirms = (...args) => {
+    order.push("confirms");
+    return dismissConfirms(...args);
+  };
+  const readTriggers = adapter.readTriggers;
+  adapter.readTriggers = async (...args) => {
+    order.push("reading");
+    return readTriggers(...args);
+  };
+
+  const armed = await armAttached(watches);
+  assert.equal(armed.reactions, "act");
+  // Without its query and fragment.
+  assert.equal(armed.urlPrefix, "https://example.com/inbox");
+  // The watch has no session of its own: the caller's is its handle.
+  assert.equal(armed.sessionId, "session-1");
+  // Focused before the page is read; the confirms last, when the watch
+  // goes live.
+  assert.deepEqual(order, ["focused", "reading", "confirms"]);
+  assert.deepEqual(adapter.pins.at(-1), {
+    origin: "https://example.com",
+    urlPrefix: "https://example.com/inbox",
+  });
+  const [listed] = watches.list().watches;
+  assert.equal(listed.reactions, "act");
+  assert.equal(listed.urlPrefix, "https://example.com/inbox");
+  assert.equal(adapter.confirm, "dismiss");
+  await watches.unwatch("inbox");
+  assert.equal(adapter.confirm, "accept");
+
+  // A urlPrefix that was given is the pin.
+  const wide = await armAttached(watches, {
+    name: "wide",
+    urlPrefix: "https://example.com/",
+  });
+  assert.equal(wide.urlPrefix, "https://example.com/");
+});
+
+test("an arming that is cancelled or fails after the tab's place was taken gives it back and leaves the confirms alone", async (t) => {
+  const { adapter, watches } = actingAttached(() => []);
+  t.after(() => watches.closeAll());
+  const held = latch();
+  adapter.treatAsFocused = async () => {
+    await held.promise;
+    return true;
+  };
+  const cancel = new AbortController();
+  const arming = armAttached(watches, {}, { signal: cancel.signal });
+  await sleep(10);
+  // Its place is taken while it is being armed.
+  await assert.rejects(
+    armAttached(watches, { name: "second" }),
+    /watch inbox already acts on that tab/,
+  );
+  cancel.abort();
+  await assert.rejects(arming);
+  held.open();
+  assert.equal(watches.actingTabs.size, 0);
+  assert.equal(adapter.confirm, "accept");
+});
+
+test("a reaction on an attached tab acts between calls, as itself, and never during one", async (t) => {
+  const present = [];
+  const { adapter, watches, sent, turns } = actingAttached(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armAttached(watches);
+
+  // A call is on the tab: the reaction waits for it.
+  const call = latch();
+  const calling = turns.runCall(async () => {
+    assert.equal(turns.enter("tab-1"), null);
+    await call.promise;
+  });
+  present.push(item("e1", { text: "Session expires soon" }));
+  await change(adapter);
+  await sleep(40);
+  assert.deepEqual(sent, []);
+  call.open();
+  await calling;
+  await sleep(40);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].selector, "ref=e1 >> text=Dismiss");
+  // It ran as the reaction, held to the watch's pin; and now that its
+  // turn is over, its leave is taken away.
+  assert.deepEqual(sent[0].as.pin, {
+    origin: "https://example.com",
+    urlPrefix: "https://example.com/inbox",
+  });
+  assert.equal(sent[0].as.revoked, true);
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(got.event.handled, true);
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a call that comes to the tab while a reaction acts waits for the reaction", async (t) => {
+  const present = [];
+  const { adapter, watches, turns } = actingAttached(() => present);
+  t.after(() => watches.closeAll());
+  await armAttached(watches);
+  const acting = latch();
+  let revokedWhileActing = null;
+  adapter.act = async () => {
+    revokedWhileActing = currentReaction().revoked;
+    await acting.promise;
+    return { found: true };
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  assert.equal(revokedWhileActing, false);
+  const order = [];
+  const calling = turns.runCall(async () => {
+    await turns.enter("tab-1");
+    order.push("call");
+  });
+  await sleep(40);
+  assert.deepEqual(order, []);
+  acting.open();
+  await calling;
+  assert.deepEqual(order, ["call"]);
+});
+
+test("a reaction that is not over in its time ends the watch, loses its leave, and lets the call go on", async (t) => {
+  const present = [];
+  const { adapter, watches, turns } = actingAttached(() => present, {
+    limits: { turnMs: 60 },
+  });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armAttached(watches);
+  let as = null;
+  let left = null;
+  adapter.act = async () => {
+    as = currentReaction();
+    left = as.expiresAt - performance.now();
+    // The browser never answers.
+    await new Promise(() => {});
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  const startedAt = Date.now();
+  await turns.runCall(() => turns.enter("tab-1"));
+  assert.ok(Date.now() - startedAt < 500, "the call did not wait for ever");
+  assert.equal(as.revoked, true);
+  // Its leave carries the time the turn may last, the registry's own:
+  // what is left of 60 ms when its first action starts.
+  assert.ok(left > 0 && left <= 60, `left ${left}`);
+  const got = await watches.pull({ since: cursor, timeoutMs: 200 });
+  assert.equal(got.event.ended, "readings");
+  assert.equal(watches.actingTabs.size, 0);
+  assert.equal(adapter.confirm, "accept");
+});
+
+test("an item that changed while its reaction waited for the tab is not acted on, and a watch that ends stops waiting", async (t) => {
+  const present = [];
+  const { adapter, watches, sent, turns } = actingAttached(() => present);
+  t.after(() => watches.closeAll());
+  await armAttached(watches);
+  const call = latch();
+  const calling = turns.runCall(async () => {
+    turns.enter("tab-1");
+    await call.promise;
+  });
+  present.push(item("e1"));
+  await change(adapter);
+  // Gone by the time the call is over.
+  adapter.readTriggerItem = async () => ({ found: false });
+  call.open();
+  await calling;
+  await sleep(40);
+  assert.deepEqual(sent, []);
+  assert.equal(turns.tabs.size, 0);
+
+  // Back, and waiting again behind another call when the watch is ended.
+  adapter.readTriggerItem = async (sessionId, ref) => ({
+    found: true,
+    documentId: adapter.documentId,
+    passes: true,
+    matched: true,
+    key: `["${ref}"]`,
+    fields: { text: `text of ${ref}` },
+  });
+  const second = latch();
+  const again = turns.runCall(async () => {
+    turns.enter("tab-1");
+    await second.promise;
+  });
+  await change(adapter);
+  await sleep(20);
+  await watches.unwatch("inbox");
+  second.open();
+  await again;
+  await sleep(40);
+  assert.deepEqual(sent, []);
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a reaction has its time for all of it, its readings included, and gives the tab back at once when its watch ends", async (t) => {
+  const present = [];
+  const read = {
+    ...dismiss,
+    steps: [
+      ...dismiss.steps,
+      { tool: "return", arguments: { read: { text: {} } } },
+    ],
+  };
+  const slow = actingAttached(() => present, { limits: { turnMs: 80 } });
+  t.after(() => slow.watches.closeAll());
+  const { cursor } = await armAttached(slow.watches, { triggers: [read] });
+  // The click is answered at once; the reading after it never is.
+  let clicked = false;
+  slow.adapter.act = async () => {
+    clicked = true;
+    return { found: true };
+  };
+  const readTriggerItem = slow.adapter.readTriggerItem;
+  slow.adapter.readTriggerItem = async (...args) =>
+    clicked ? new Promise(() => {}) : readTriggerItem(...args);
+  present.push(item("e1"));
+  await change(slow.adapter);
+  const startedAt = Date.now();
+  await slow.turns.runCall(() => slow.turns.enter("tab-1"));
+  assert.ok(Date.now() - startedAt < 1000, "the call waited the turn's time");
+  // It acted, and was then not over in time: told as handled, and the
+  // watch ends.
+  const first = await slow.watches.pull({ since: cursor, timeoutMs: 200 });
+  assert.equal(first.event.handled, true);
+  const last = await slow.watches.pull({
+    since: first.cursor,
+    timeoutMs: 200,
+  });
+  assert.equal(last.event.ended, "readings");
+
+  // A watch that is ended while its reaction's action is not answered.
+  const hung = actingAttached(() => present);
+  t.after(() => hung.watches.closeAll());
+  await armAttached(hung.watches);
+  let as = null;
+  hung.adapter.act = async () => {
+    as = currentReaction();
+    await new Promise(() => {});
+  };
+  present.push(item("e2"));
+  await change(hung.adapter);
+  assert.notEqual(as, null);
+  await hung.watches.unwatch("inbox");
+  const waitedFrom = Date.now();
+  await hung.turns.runCall(() => hung.turns.enter("tab-1"));
+  assert.ok(Date.now() - waitedFrom < 500, "the tab was given back at once");
+  assert.equal(as.revoked, true);
+});
+
+test("arming a watch on an attached tab is a call on the tab, whether the watch acts or only reads", async (t) => {
+  const { adapter, watches, turns } = actingAttached(() => []);
+  t.after(() => watches.closeAll());
+  // A reaction of some watch has the tab.
+  const turn = await turns.take("tab-1");
+  let armed = false;
+  const arming = turns
+    .runCall(() => arm(watches, { name: "reader" }))
+    .then(() => {
+      armed = true;
+    });
+  await sleep(40);
+  assert.equal(armed, false);
+  assert.equal(adapter.readings, 0);
+  turn.release();
+  await arming;
+  assert.equal(armed, true);
+});
+
+test("a reaction whose time was found to be up where its input was about to be sent ends the watch all the same", async (t) => {
+  const present = [];
+  const { adapter, watches } = actingAttached(() => present, {
+    limits: { turnMs: 40 },
+  });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armAttached(watches);
+  adapter.act = async () => {
+    // The browser's answer is handled after the turn's time is up and
+    // before the timer that would end the turn has run: the send that
+    // follows finds the leave gone, and the action fails like any other.
+    const until = Date.now() + 120;
+    while (Date.now() < until) {
+      // Holds the event loop, so that the timer cannot run first.
+    }
+    throw new Error("nothing more is sent for this reaction");
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  const got = await watches.pull({ since: cursor, timeoutMs: 300 });
+  // Not a failed step of a watch that goes on.
+  assert.equal(got.event.fault, undefined, JSON.stringify(got.event));
+  assert.equal(got.event.ended, "readings");
 });

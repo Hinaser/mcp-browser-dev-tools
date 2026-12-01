@@ -32,7 +32,7 @@ Version-controlled ruleset definitions live in `.github/rulesets/`.
 - Keep browser endpoints loopback-only by default.
 - Do not allow non-loopback `open --address` unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`.
 - `evaluate_js` and `expression` conditions are on by default; keep `MCP_BROWSER_ENABLE_EVAL=0` working as the way to turn both off.
-- A watch only reads its page. It acts (`"reactions": "act"`) only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, on a tab of its own, inside the pages it is pinned to.
+- A watch only reads its page. It acts (`"reactions": "act"`) only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, on a tab of its own, inside the pages it is pinned to. On a tab the caller attached it acts only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached`, between the calls on that tab; `1` never means that.
 - The server starts no program for a watch. The `watch` command starts one only where the watch file names it under `on` and `--allow-exec` carries the file's hash: directly, never through a shell, and with nothing of the page in its arguments, environment or working directory.
 - `upload_file` reads only from the server's working directory, the system temp directory, and `MCP_BROWSER_UPLOAD_DIRS`, comparing real paths so symlinks cannot reach outside them.
 - Keep inbound JSON-RPC/stdin message size bounded.

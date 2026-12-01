@@ -10,6 +10,7 @@ import {
   prepareHandlers,
 } from "./handlers.mjs";
 import { validateValue } from "./json-schema.mjs";
+import { TabTurns, inBackground } from "./tab-turns.mjs";
 import { conditionSchema } from "./tool-schemas.mjs";
 import { webUrl, withinUrlPrefix } from "./url-prefix.mjs";
 import { normalizeWaitForOptions } from "./wait-for.mjs";
@@ -67,6 +68,10 @@ export const WATCH_LIMITS = {
   // One action of a reaction, its waiting for the element included: not
   // answered in this time, it ends the watch.
   actionMs: 30_000,
+  // How long a whole reaction may take on a tab the caller attached, from
+  // its turn to its last step: a call on the tab waits for it that long at
+  // most.
+  turnMs: 30_000,
   errorCharacters: 500,
 };
 
@@ -226,11 +231,21 @@ export class WatchRegistry {
     getTools,
     limits = {},
     allowReactions = false,
+    allowAttachedReactions = false,
+    turns = new TabTurns(),
   }) {
     this.browserAdapter = browserAdapter;
     this.getTools = getTools;
-    // Whether a watch may act on its page at all: the owner's setting.
+    // Whether a watch may act on its page at all, and whether also on a
+    // tab the caller attached: the owner's settings.
     this.allowReactions = allowReactions;
+    this.allowAttachedReactions = allowReactions && allowAttachedReactions;
+    // Who has a tab's turn: a watch that acts on an attached tab acts only
+    // while no call is on the tab.
+    this.turns = turns;
+    // The browser tabs on which a watch acts through a session the caller
+    // attached, armed or being armed: tab -> the watch's name. One each.
+    this.actingTabs = new Map();
     this.limits = { ...WATCH_LIMITS, ...limits };
     this.byName = new Map();
     this.byInstance = new Map();
@@ -362,9 +377,9 @@ export class WatchRegistry {
       if (args.reactions !== "act") {
         throw new Error('reactions must be "act", or left out');
       }
-      if (!own) {
+      if (!own && !this.allowAttachedReactions) {
         throw new Error(
-          'reactions: "act" needs tab: "own": a watch acts only on a tab nobody else works in',
+          'reactions: "act" needs tab: "own" here: a watch acts only on a tab nobody else works in. A watch that clicks and types in a tab you attached, which may be one that is in use, has to be allowed by the owner separately, with MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached in the server\'s environment',
         );
       }
       if (!this.allowReactions) {
@@ -386,9 +401,10 @@ export class WatchRegistry {
         );
       }
       urlPrefix = `${prefix.origin}${prefix.pathname}`;
-    } else if (acting) {
+    } else if (acting && own) {
       // A watch that acts is pinned to a path, never to the origin alone:
-      // without urlPrefix, to the page it was sent to.
+      // without urlPrefix, to the page it was sent to. (On an attached
+      // tab, to where the browser says the tab is when it is armed.)
       const page = webUrl(own.url);
       urlPrefix = `${page.origin}${page.pathname}`;
       if (urlPrefix.length > MAX_URL_PREFIX) {
@@ -506,15 +522,12 @@ export class WatchRegistry {
   // Arming adds memory.snapshot, which gives what to keep at that moment.
   async arm(args, { signal, dry = false, memory = null } = {}) {
     let sessionId = args.sessionId;
-    const {
-      triggers,
-      ready,
-      loadTimeoutMs,
-      own,
-      urlPrefix,
-      acting,
-      definition,
-    } = this.prepare(args, sessionId);
+    const prepared = this.prepare(args, sessionId);
+    const { triggers, ready, loadTimeoutMs, own, acting, definition } =
+      prepared;
+    // On an attached tab a watch that acts with no urlPrefix is pinned to
+    // where the tab is, which is known only once the browser was asked.
+    let { urlPrefix } = prepared;
     const name = args.name;
     if (this.closed) {
       throw new Error("the server is shutting down");
@@ -560,6 +573,9 @@ export class WatchRegistry {
     this.armingControllers.add(controller);
     // The tab opened for this watch, once there is one.
     let ownTab = null;
+    // The browser tab whose place this watch holds, where it acts on a tab
+    // the caller attached.
+    let actingTab = null;
     const onCancel = () => controller.abort();
     signal?.addEventListener("abort", onCancel, { once: true });
     if (signal?.aborted) {
@@ -758,6 +774,90 @@ export class WatchRegistry {
           );
         }
       } else {
+        // The browser's tab the session is on.
+        const tab =
+          this.browserAdapter
+            .listSessions?.()
+            .find((session) => session.sessionId === sessionId)?.targetId ??
+          null;
+        if (acting) {
+          // One watch that acts per browser tab, and none on a tab that a
+          // watch opened for itself. The place is taken before anything is
+          // waited for, so that two arming calls cannot both get it.
+          if (tab === null) {
+            throw new Error(`no attached tab has the session ${sessionId}`);
+          }
+          if (this.ownsSession(sessionId, tab)) {
+            throw new Error(
+              'that tab was opened by a watch for itself; reactions: "act" on an attached tab is for a tab you attached',
+            );
+          }
+          const holder = this.actingTabs.get(tab);
+          if (holder !== undefined) {
+            throw new Error(
+              `watch ${holder} already acts on that tab; one watch that acts per tab`,
+            );
+          }
+          this.actingTabs.set(tab, name);
+          actingTab = tab;
+        }
+        if (tab !== null) {
+          // The arming call is a call on the tab like any other, whether
+          // its watch acts or only reads: it waits for a reaction that has
+          // the tab, and holds the next one back until it is over.
+          await this.turns.enter(tab);
+          stopIfCancelled();
+        }
+        if (acting) {
+          // The pin is a path, taken from where the browser says the tab
+          // is: not from what its page says.
+          const address = await bounded(
+            Promise.resolve().then(() =>
+              this.browserAdapter.tabAddress(sessionId),
+            ),
+            this.limits.openTabMs,
+            "the browser did not say where the tab is",
+          ).catch((error) => {
+            if (controller.signal.aborted) {
+              throw error;
+            }
+            return null;
+          });
+          stopIfCancelled();
+          const page = typeof address === "string" ? webUrl(address) : null;
+          if (!page) {
+            throw new Error(
+              'reactions: "act" on an attached tab needs Chrome or Edge, and a tab on an http: or https: page',
+            );
+          }
+          const path = `${page.origin}${page.pathname}`;
+          if (urlPrefix === null) {
+            if (path.length > MAX_URL_PREFIX) {
+              throw new Error(
+                `the tab's address is longer than urlPrefix may be (${MAX_URL_PREFIX} characters); give a urlPrefix`,
+              );
+            }
+            urlPrefix = path;
+          } else if (!withinUrlPrefix(address, urlPrefix)) {
+            throw new Error("the tab is outside urlPrefix");
+          }
+          // The browser treats the tab as focused, as a call's first input
+          // asks it, so that a reaction's input arrives while the tab is
+          // in the background.
+          const agreed = await bounded(
+            Promise.resolve().then(() =>
+              this.browserAdapter.treatAsFocused(sessionId),
+            ),
+            this.limits.openTabMs,
+            "the browser did not say whether it can act on a background tab",
+          );
+          stopIfCancelled();
+          if (!agreed) {
+            throw new Error(
+              'this browser cannot act on a tab in the background, so reactions: "act" is not available here; it needs Chrome or Edge',
+            );
+          }
+        }
         // An attached tab is pinned to where it is now.
         const here = await whereIsIt();
         stopIfCancelled();
@@ -851,6 +951,7 @@ export class WatchRegistry {
         urlPrefix,
         acting,
         own: ownTab,
+        actingTab,
         armedAt: new Date().toISOString(),
         state: "arming",
         away: false,
@@ -906,6 +1007,21 @@ export class WatchRegistry {
         memory: memory?.entries ?? null,
         checkpoint: memory?.checkpoint ?? null,
         onChange: memory?.onChange ?? null,
+        // On a tab the caller attached a reaction acts only while no call
+        // is on the tab, and its input is held to a leave of its own: the
+        // pin, and the end of the watch.
+        turn: actingTab
+          ? () =>
+              this.turns.take(actingTab, {
+                signal: controller.signal,
+                limitMs: this.limits.turnMs,
+                leave: {
+                  signal: controller.signal,
+                  pin: { origin, urlPrefix },
+                },
+              })
+          : null,
+        turnMs: this.limits.turnMs,
       });
       watch.set.pinOrigin(origin, urlPrefix);
       if (memory) {
@@ -973,6 +1089,15 @@ export class WatchRegistry {
       await this.installSignal(watch);
       stopIfCancelled();
 
+      if (actingTab) {
+        // The last step, so that an arming that fails has touched
+        // nothing: while the watch lives a confirm on the tab is
+        // dismissed, since a reaction's click may raise one and nobody is
+        // there to read it. Set back when the watch ends.
+        watch.restoreConfirm =
+          await this.browserAdapter.dismissConfirms(sessionId);
+        stopIfCancelled();
+      }
       watch.set.holding = false;
       watch.state = "watching";
       // One look soon: what changed between the first reading and the
@@ -999,8 +1124,13 @@ export class WatchRegistry {
       controller.abort();
       if (watch) {
         this.stop(watch);
-      } else if (ownTab) {
-        void this.closeOwnTab(ownTab, sessionId);
+      } else {
+        if (ownTab) {
+          void this.closeOwnTab(ownTab, sessionId);
+        }
+        if (actingTab) {
+          this.actingTabs.delete(actingTab);
+        }
       }
       throw error;
     } finally {
@@ -1122,7 +1252,8 @@ export class WatchRegistry {
     watch.changed = false;
     watch.lastLookAt = Date.now();
     try {
-      await this.read(watch);
+      // A reading belongs to no call, whatever started it.
+      await inBackground(() => this.read(watch));
     } finally {
       watch.looking = false;
       this.plan(watch);
@@ -1395,6 +1526,17 @@ export class WatchRegistry {
     if (watch.own) {
       void this.closeOwnTab(watch.own, watch.sessionId);
     }
+    // What a watch that acts on an attached tab took: the tab's place,
+    // and the tab's answer to a confirm.
+    if (
+      watch.actingTab &&
+      this.actingTabs.get(watch.actingTab) === watch.name
+    ) {
+      this.actingTabs.delete(watch.actingTab);
+    }
+    const restoreConfirm = watch.restoreConfirm;
+    watch.restoreConfirm = null;
+    restoreConfirm?.();
   }
 
   // A watch that ends by itself: its last event says why, and it is kept

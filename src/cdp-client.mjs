@@ -34,6 +34,13 @@ import {
 import { buildCdpKeyEvents } from "./keyboard.mjs";
 import { withinUrlPrefix } from "./url-prefix.mjs";
 import { sendCheckedInput } from "./input-delivery.mjs";
+import {
+  callHoldGone,
+  callIsOver,
+  currentReaction,
+  inputHeld,
+  leaveGone,
+} from "./tab-turns.mjs";
 import { imageSize, SCREENSHOT_FILE_MODE } from "./screenshot-output.mjs";
 import {
   applyNetworkOptions,
@@ -111,6 +118,16 @@ const ACTING_PAGE_ACTIONS = new Set([
 // once the tab is back (isOutsidePin in handlers.mjs).
 const OUTSIDE_PIN =
   "the tab is outside the pages its watch is pinned to, so nothing is sent to it there";
+
+// What a reaction is told once its turn on the tab is over or its watch
+// has ended: an action of it that was still under way sends nothing more.
+const NO_LEAVE =
+  "nothing more is sent for this reaction: its turn on the tab is over, or its watch has ended";
+// The code of that refusal, for whoever runs the reaction.
+export const LEAVE_GONE = "LEAVE_GONE";
+const noLeave = () => Object.assign(new Error(NO_LEAVE), { code: LEAVE_GONE });
+// What is left of a call once its work has ended is told this.
+const CALL_OVER = "nothing more is sent for this call: its work has ended";
 
 // The code of an action's refusal that came before the action sent
 // anything.
@@ -881,6 +898,11 @@ export class CdpSession {
       if (parent) {
         await this.frameOffset(parent.frameId, true);
       }
+      // Not for what a call left running: the wait above may have
+      // outlasted the call.
+      if (callIsOver()) {
+        throw new Error(CALL_OVER);
+      }
       await this.send(
         "DOM.scrollIntoViewIfNeeded",
         { backendNodeId: owner.backendNodeId },
@@ -916,6 +938,11 @@ export class CdpSession {
       : this.frameContexts.get(`${frame.sessionId ?? ""}:${frame.id}`);
     if (!before || (!frame.root && contextId === undefined)) {
       return unknownFrame(frameKey, payload.selector);
+    }
+    // Looked at again here: finding the frame took a moment, and the call
+    // may have ended meanwhile.
+    if (callIsOver() && ACTING_PAGE_ACTIONS.has(payload.action)) {
+      throw new Error(CALL_OVER);
     }
     const response = await this.send(
       "Runtime.evaluate",
@@ -1480,16 +1507,32 @@ export class CdpSession {
     });
   }
 
+  // What input through this session is held to, where it is: the leave
+  // of the reaction that is acting here (a watch on a tab the caller
+  // attached, whose fences are its reactions' and not the session's), or
+  // what the tab of a watch of its own is held to for everyone.
+  fence() {
+    return currentReaction() ?? this.background;
+  }
+
   async runPageAction(payload, options = {}) {
     const route = parseFrameRef(payload.selector);
+    const fence = this.fence();
+    // A reaction whose turn is over, or whose watch has ended, asks
+    // nothing more of the page: the session is the caller's again.
+    const reaction = currentReaction();
+    if (reaction && (leaveGone(reaction) || reaction.signal?.aborted)) {
+      throw noLeave();
+    }
+    // Nor does what a call left running aim, focus or set anything in the
+    // page once the call's work has ended.
+    if (callIsOver() && ACTING_PAGE_ACTIONS.has(payload.action)) {
+      throw new Error(CALL_OVER);
+    }
     // The page checks the watch's pin where it runs, and inside a frame
     // that is not the page the pin is about: on the tab of a watch that
     // acts, nothing is aimed or set inside a frame.
-    if (
-      route &&
-      this.background?.pin &&
-      ACTING_PAGE_ACTIONS.has(payload.action)
-    ) {
+    if (route && fence?.pin && ACTING_PAGE_ACTIONS.has(payload.action)) {
       return {
         browserFamily: cdpBrowserFamily(this.config),
         selector: payload.selector,
@@ -1512,7 +1555,7 @@ export class CdpSession {
           browserFamily: cdpBrowserFamily(this.config),
           // The pages a watch that acts is pinned to: the page refuses to
           // aim or set anything outside them.
-          ...(this.background?.pin ? { actWithin: this.background.pin } : {}),
+          ...(fence?.pin ? { actWithin: fence.pin } : {}),
           ...payload,
         },
         { serialize: true },
@@ -1882,11 +1925,19 @@ export class CdpSession {
     await this.dispatchMouse("mouseMoved", point);
     for (let count = 1; count <= (options.clickCount ?? 1); count += 1) {
       const press = { button, clickCount: count };
-      await this.dispatchMouse("mousePressed", point, { ...press, buttons });
-      await this.dispatchMouse("mouseReleased", point, {
-        ...press,
-        buttons: 0,
-      });
+      // The call that presses stays on the tab until the button is let
+      // go, also if its work ends in between: this gesture's own hold,
+      // let go whether the release was sent, refused or failed.
+      const letGo = inputHeld();
+      try {
+        await this.dispatchMouse("mousePressed", point, { ...press, buttons });
+        await this.dispatchMouse("mouseReleased", point, {
+          ...press,
+          buttons: 0,
+        });
+      } finally {
+        letGo();
+      }
     }
   }
 
@@ -1906,6 +1957,8 @@ export class CdpSession {
   async dispatchKeyEvents(events) {
     // The keys that are down, by code.
     const down = new Set();
+    // The call that presses them stays on the tab until they are let go.
+    const letGo = inputHeld();
     try {
       for (const params of events) {
         const up = params.type === "keyUp";
@@ -1931,6 +1984,8 @@ export class CdpSession {
         }
       }
       throw error;
+    } finally {
+      letGo();
     }
   }
 
@@ -2011,7 +2066,13 @@ export class CdpSession {
   // on a tab that stays in the background: it is not brought to the front,
   // and the input is not sent a second time.
   inputRecovery() {
-    return this.background ? null : () => this.bringToFront();
+    return this.fence()
+      ? null
+      : async () => {
+          // Not for what a call left running once its work had ended.
+          this.assertMayAct();
+          await this.bringToFront();
+        };
   }
 
   // Before input is handed to the browser. A tab that belonged to a watch
@@ -2033,12 +2094,24 @@ export class CdpSession {
   // lets a reaction try its item again later. Refused further on, part of
   // the action may have been sent.
   assertMayAct({ finishing = false, entering = false } = {}) {
-    if (this.background?.signal?.aborted) {
-      throw new Error(
-        "nothing is sent to this tab any more: the watch it was opened for has ended",
-      );
+    const fence = this.fence();
+    if (fence !== this.background && fence && leaveGone(fence)) {
+      throw noLeave();
     }
-    const pin = this.background?.pin;
+    // What a call left running once its work had ended begins nothing
+    // more: the tab may be a reaction's by now. A button or a key it has
+    // down is still let go.
+    if (callIsOver() && (!finishing || callHoldGone())) {
+      throw new Error(CALL_OVER);
+    }
+    if (fence?.signal?.aborted) {
+      throw fence === this.background
+        ? new Error(
+            "nothing is sent to this tab any more: the watch it was opened for has ended",
+          )
+        : noLeave();
+    }
+    const pin = fence?.pin;
     if (
       pin &&
       !finishing &&
@@ -2089,6 +2162,14 @@ export class CdpSession {
       return target;
     }
 
+    // Asked again: finding where to drop took a moment, and nothing is
+    // set up on the tab for what may no longer act there.
+    try {
+      this.assertMayAct();
+    } catch (error) {
+      await this.readInputProbe(token, true, from);
+      throw error;
+    }
     await this.send("Input.setInterceptDrags", { enabled: true });
     let dragData = null;
     const intercepted = this.createEventWaiter(
@@ -2107,6 +2188,9 @@ export class CdpSession {
     let delivery;
     let pressed = false;
     let released = false;
+    // The drag's own hold: its call stays on the tab from the press to
+    // the last try at letting the button go.
+    let letGo = null;
     try {
       delivery = await sendCheckedInput({
         send: async () => {
@@ -2116,6 +2200,7 @@ export class CdpSession {
           // line on there may be a button down.
           this.assertMayAct();
           pressed = true;
+          letGo ??= inputHeld();
           await this.dispatchMouse("mousePressed", source.point, {
             ...held,
             clickCount: 1,
@@ -2161,6 +2246,7 @@ export class CdpSession {
           () => {},
         );
       }
+      letGo?.();
       intercepted.cancel();
       await this.send("Input.setInterceptDrags", { enabled: false }).catch(
         () => {},
@@ -3426,6 +3512,36 @@ export class CdpSessionManager {
         () => false,
       );
     return intercepted && (await session.actAsFront());
+  }
+
+  // For a watch that acts on a tab the caller attached. The browser is
+  // asked to treat the tab as focused, as a call's first input asks it, so
+  // that a reaction's input arrives while the tab is in the background.
+  // False when the browser did not agree.
+  async treatAsFocused(sessionId) {
+    return this.getSession(sessionId).actAsFront();
+  }
+
+  // Where the browser says the tab is: not what its page says. Null while
+  // the browser has not told this session.
+  tabAddress(sessionId) {
+    return this.getSession(sessionId).topUrl ?? null;
+  }
+
+  // Dismisses the tab's confirms from here on, for a watch that acts
+  // there: the standing answer of the answers the tab's sessions share,
+  // not an answer set for the next dialog alone. What it returns sets the
+  // answer back to what it was, unless a call has changed it since.
+  dismissConfirms(sessionId) {
+    const answers = this.getSession(sessionId).dialogAnswers;
+    const before = answers.confirm;
+    const ours = { accept: false };
+    answers.confirm = ours;
+    return () => {
+      if (answers.confirm === ours) {
+        answers.confirm = before;
+      }
+    };
   }
 
   // Once no session is left on a tab, what its sessions shared is dropped:

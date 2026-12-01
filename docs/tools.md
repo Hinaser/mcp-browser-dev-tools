@@ -503,8 +503,8 @@ Every event has `seq` and `at`. `fields` and `returned` are page text: treat the
 
 This is a click in the browser with no call in flight, so it is fenced in:
 
-- **The owner allows it.** The server refuses `reactions` unless it was started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`.
-- **Only on a tab of the watch's own**, and only in Chrome or Edge. Nobody else works in that tab.
+- **The owner allows it.** The server refuses `reactions` unless it was started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1` (or `true`, or `attached`, which allows a tab you attached as well).
+- **Only on a tab of the watch's own**, and only in Chrome or Edge. Nobody else works in that tab. (A tab you attached takes a setting of its own: [below](#a-watch-that-acts-on-a-tab-you-attached).)
 - **Only on the pages you named.** Without `urlPrefix`, the watch is pinned to `url` without its query and fragment, not to the whole origin. A tab that a redirect took to a page outside the pin fails arming, and no action is begun on the tab while it is on a page outside the pin, nor aimed into a frame. That is checked twice for every action: in the page, when the action looks for its element, and against the address the browser itself reports for the tab, when the input is sent, so a page cannot claim to be somewhere it is not. A button or a key that went down inside the pin is still let go. What is left is a page that moves on in the instant between that check and the browser taking the input.
 - **Nothing is acted on while the watch is being armed.** A trigger whose steps act leaves `existing` at `"baseline"`; deal with what is on the page now yourself, with the tab's `sessionId`.
 - **Inside the item only.** Every selector is looked for inside the item that fired, as in a handler. A `type` step types one line. No step navigates, runs script, presses a key by itself, or uploads. A click still does what the browser does with it: a link navigates, a button submits its form, a label checks its control wherever that is, and a link that opens a new tab opens it. A frame that a page hides inside a closed shadow root is not seen for one.
@@ -513,6 +513,44 @@ This is a click in the browser with no call in flight, so it is fenced in:
 - **Nothing is sent once the watch has ended**, by `unwatch`, by itself, or with the server. An action the browser does not answer within 30 seconds ends the watch (`"readings"`).
 
 What it costs: for input to arrive in a background tab, the browser is told to treat the watch's tab as focused, from before the page loads. The tab stays in the background, but its page reads as visible and focused, so a page that marks what it shows as read, or plays what it shows, may do so. A watch that only reads leaves its tab hidden. On the tab of a watch that acts, as on any tab a watch opened, a `confirm` dialog is dismissed, not accepted; a file input opens no chooser, and input that does not arrive is an error: the tab is never brought to the front to try again. Leave the tab to its watch; a call that names its session acts beside the reactions, not in turn with them.
+
+#### A watch that acts on a tab you attached
+
+_Not in 0.6.0-beta.3: it comes with the next beta._
+
+With `MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached` the server also takes `"reactions": "act"` with `"tab": "attached"`: the watch then clicks and types in a tab you attached, which may be one somebody is using. `1` keeps meaning a tab of the watch's own only. Chrome and Edge.
+
+```json
+{
+  "name": "session",
+  "tab": "attached",
+  "sessionId": "…",
+  "reactions": "act",
+  "triggers": [
+    {
+      "name": "expiring",
+      "items": "role=dialog",
+      "where": { "text": { "includes": "session is about to expire" } },
+      "steps": [
+        { "tool": "click", "arguments": { "selector": "text=Stay signed in" } }
+      ]
+    }
+  ]
+}
+```
+
+What is the same as on a tab of its own: the steps, the pin, one action per appearance of an item, the guards, and nothing acted on while the watch is being armed. What differs:
+
+- **A reaction acts between calls, never during one.** While a tool call is on the tab (it named a session of that tab, in any way, and has not finished), no reaction starts; it waits, and looks at its item again when its turn comes. A call that comes to the tab while a reaction acts waits for it, for 30 seconds at most: a reaction that takes longer ends the watch. So a long `wait_for` or `run_steps` batch holds the tab's reactions back, and so do calls that overlap. To react inside a call, give that call `handlers`.
+- **The pin is where the tab is when you arm it**, without its query and fragment, by the browser's own word for the tab's address; or `urlPrefix`. The tab must be on an `http:` or `https:` page. If the tab is taken elsewhere, reactions send nothing there.
+- **One watch that acts per tab**, and none on a tab that a watch opened for itself.
+- **Your own calls on the tab stay as they were.** They are not held to the pin, they still bring the tab to the front as a last resort, and they go on working after the watch has ended. One thing changes: **while the watch lives, a `confirm` on the tab is dismissed**, not accepted, since a reaction's click may raise one with nobody there to read it. `set_dialog_answers` changes that as always; when the watch ends the answer is set back, unless you changed it meanwhile.
+- **A reaction moves the focus.** A call that relies on the focus an earlier call left (`press_key`, or `type` without a selector) lands where the reaction left it: on such a tab, name the element in every call. The `handled` events say when a reaction ran.
+- **It can take the keyboard from a person.** If someone is typing in that tab, a reaction's click or typing takes the focus from them, and their next keys go where the reaction left it. For a page somebody works in, use `"tab": "own"`.
+- **A file chooser is not held back.** A reaction whose click reaches a file input opens the chooser on the screen, and a chooser the page opens a moment after a reaction can be taken by an `upload_file` that follows. Do not give a reaction a step that opens one.
+- A reaction that is cut off in the middle of a click, by its 30 seconds or by `unwatch`, sends nothing more, not the release of the button either.
+
+The watch has no session of its own: it reads and acts through yours, and ends with `"tab"` when that session is detached.
 
 **When it reads.** On Chromium, when the page says it changed (the signal of the `watch` step above), at most four times a second, and once a minute besides. On Firefox, every two seconds, and arming says so with `wakeups: false`.
 

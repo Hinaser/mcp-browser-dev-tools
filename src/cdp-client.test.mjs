@@ -10,6 +10,7 @@ import {
   CdpSession,
   CdpSessionManager,
 } from "./cdp-client.mjs";
+import { TabTurns } from "./tab-turns.mjs";
 
 test("CdpSession getSummary reports the configured browser family", () => {
   const session = new CdpSession(
@@ -607,6 +608,391 @@ test("CdpSession element screenshots ask the page for its scroll on Chromium wit
     (command) => command.method === "Page.captureScreenshot",
   );
   assert.deepEqual([capture.params.clip.x, capture.params.clip.y], [25, 430]);
+});
+
+test("CdpSession holds a reaction on an attached tab to its own leave, and the caller's calls to nothing", async () => {
+  const { session, sentCommands } = createInputSession({
+    pointer_target: pointerTarget,
+    select: () => ({ found: true }),
+  });
+  const top = (url) =>
+    session.bufferEvent("Page.frameNavigated", { frame: { id: "top", url } });
+  const pin = {
+    origin: "https://mail.example",
+    urlPrefix: "https://mail.example/mail/u/0",
+  };
+  const ended = new AbortController();
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-1", {
+    leave: { signal: ended.signal, pin },
+  });
+
+  // Outside the pin, by the browser's word: nothing of the reaction is
+  // sent, and the page is not asked to aim or set anything.
+  top("https://evil.example/mail/u/0/inbox");
+  await assert.rejects(
+    turn.run(() => session.click("button.cta")),
+    (error) => {
+      assert.match(error.message, /outside the pages its watch is pinned to/);
+      assert.equal(error.code, "NOTHING_SENT");
+      return true;
+    },
+  );
+  await assert.rejects(
+    turn.run(() => session.select("#pick", { value: "a" })),
+    /outside/,
+  );
+  assert.deepEqual(sentCommands, []);
+  // The caller's own call on the same session is not held to the pin.
+  assert.equal((await session.click("button.cta")).clicked, true);
+  assert.equal(typeof session.inputRecovery(), "function");
+  sentCommands.length = 0;
+
+  // Inside it the reaction acts, never brings the tab to the front, and
+  // the page is told the pin for its own check.
+  top("https://mail.example/mail/u/0/inbox");
+  assert.equal(
+    (await turn.run(() => session.click("button.cta"))).clicked,
+    true,
+  );
+  assert.equal(
+    turn.run(() => session.inputRecovery()),
+    null,
+  );
+  assert.deepEqual(
+    turn.run(() => session.fence().pin),
+    pin,
+  );
+  assert.equal(session.fence(), null);
+
+  // An action that is still under way when the turn is over sends
+  // nothing more: not its release either.
+  sentCommands.length = 0;
+  const send = session.send;
+  const types = [];
+  session.send = async (method, params) => {
+    types.push(params?.type ?? method);
+    if (params?.type === "mousePressed") {
+      turn.release();
+    }
+    return send(method, params);
+  };
+  await assert.rejects(
+    turn.run(() => session.click("button.cta")),
+    /nothing more is sent for this reaction/,
+  );
+  assert.deepEqual(
+    types.filter((type) => type.startsWith("mouse")),
+    ["mouseMoved", "mousePressed"],
+  );
+  session.send = send;
+  // And nothing is asked of the page for it.
+  await assert.rejects(
+    turn.run(() => session.select("#pick", { value: "a" })),
+    /nothing more is sent for this reaction/,
+  );
+  // The session is the caller's again.
+  assert.equal((await session.click("button.cta")).clicked, true);
+
+  // A watch that has ended: the same for a reaction that still has the tab.
+  const next = await turns.take("tab-1", {
+    leave: { signal: ended.signal, pin },
+  });
+  ended.abort();
+  await assert.rejects(
+    next.run(() => session.click("button.cta")),
+    /nothing more is sent for this reaction/,
+  );
+  next.release();
+  assert.equal((await session.click("button.cta")).clicked, true);
+});
+
+test("CdpSession sends nothing more for a reaction whose time is up, and begins nothing for a call whose work has ended", async () => {
+  const { session } = createInputSession({ pointer_target: pointerTarget });
+  const turns = new TabTurns();
+  // The time of the turn is up, and nobody has taken the leave away yet.
+  const turn = await turns.take("tab-1", { limitMs: 0 });
+  await assert.rejects(
+    turn.run(() => session.click("button.cta")),
+    /nothing more is sent for this reaction/,
+  );
+  turn.release();
+
+  // A click that its call gave up waiting for: the press is on its way
+  // when the call's work ends.
+  const send = session.send;
+  const types = [];
+  let pressed;
+  const press = new Promise((resolve) => {
+    pressed = resolve;
+  });
+  let letGo;
+  const holding = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  session.send = async (method, params) => {
+    types.push(params?.type ?? method);
+    if (params?.type === "mousePressed") {
+      pressed();
+      await holding;
+    }
+    return send(method, params);
+  };
+  let click;
+  let later;
+  await turns.runCall(async () => {
+    click = session.click("button.cta");
+    click.catch(() => {});
+    // Something else the call would have done next.
+    later = holding.then(() => session.click("button.cta"));
+    later.catch(() => {});
+    await press;
+  });
+  letGo();
+  // The button that is down is let go; nothing new is begun.
+  await click;
+  await assert.rejects(later, /nothing more is sent for this call/);
+  assert.deepEqual(
+    types.filter((type) => type.startsWith("mouse")),
+    ["mouseMoved", "mousePressed", "mouseReleased"],
+  );
+  session.send = send;
+  // A call of its own is as ever.
+  assert.equal(
+    (await turns.runCall(() => session.click("button.cta"))).clicked,
+    true,
+  );
+});
+
+test("CdpSession asks the page to aim or set nothing, and brings no tab to the front, for a call whose work has ended", async () => {
+  const session = new CdpSession(
+    {
+      targetId: "target-1",
+      title: "Example",
+      url: "https://example.com",
+      webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+    },
+    { config: { browserFamily: "chromium" } },
+  );
+  const asked = [];
+  session.evaluateRuntime = async (expression) => {
+    asked.push(expression);
+    return { result: { value: JSON.stringify({ found: true }) } };
+  };
+  const sent = [];
+  session.send = async (method) => {
+    sent.push(method);
+    return {};
+  };
+  const turns = new TabTurns();
+  let rest;
+  let recover;
+  let leave;
+  const gone = new Promise((resolve) => {
+    leave = resolve;
+  });
+  // A call of its own may bring its tab to the front.
+  await turns.runCall(() => session.inputRecovery()());
+  assert.deepEqual(sent, ["Page.bringToFront"]);
+  sent.length = 0;
+  await turns.runCall(async () => {
+    // What the call would do next, once what it waits for answers.
+    rest = gone.then(async () => [
+      await session
+        .runPageAction({ action: "prepare_type", selector: "#date" })
+        .then(
+          () => "prepared",
+          (error) => error.message,
+        ),
+      // Reading the page is no input.
+      await session
+        .runPageAction({ action: "inspect", selector: "#date" })
+        .then(
+          () => "inspected",
+          (error) => error.message,
+        ),
+    ]);
+    // The retry that brings the tab to the front when input did not
+    // arrive, run when the check that asks for it answers.
+    const bringToFront = session.inputRecovery();
+    recover = gone.then(() => bringToFront());
+    recover.catch(() => {});
+  });
+  leave();
+  const [prepared, inspected] = await rest;
+  assert.match(prepared, /nothing more is sent for this call/);
+  assert.equal(inspected, "inspected");
+  assert.equal(asked.length, 1);
+  await assert.rejects(recover, /nothing more is sent for this call/);
+  assert.equal(sent.includes("Page.bringToFront"), false);
+});
+
+test("CdpSession keeps a call on its tab for the button it has down, each click for itself, and for nothing once the click is over", async () => {
+  const { session } = createInputSession({ pointer_target: pointerTarget });
+  const turns = new TabTurns();
+  const send = session.send;
+  const idle = async () => {
+    const startedAt = Date.now();
+    (await turns.take("tab-1")).release();
+    return Date.now() - startedAt;
+  };
+
+  // A press the browser refuses: nothing is down, and nothing is held.
+  session.send = async (method, params) => {
+    if (params?.type === "mousePressed") {
+      throw new Error("Target closed");
+    }
+    return send(method, params);
+  };
+  await turns
+    .runCall(async () => {
+      turns.enter("tab-1");
+      await session.click("button.cta");
+    })
+    .catch(() => {});
+  assert.ok((await idle()) < 500, "a failed press holds the tab for nothing");
+
+  // A press whose answer is late: its call's work ends, another call
+  // clicks through the same session meanwhile, and the first call is
+  // still on the tab until its own button is let go.
+  let answer;
+  const late = new Promise((resolve) => {
+    answer = resolve;
+  });
+  let first = true;
+  session.send = async (method, params) => {
+    if (params?.type === "mousePressed" && first) {
+      first = false;
+      await late;
+    }
+    return send(method, params);
+  };
+  let slow;
+  await turns.runCall(async () => {
+    turns.enter("tab-1");
+    slow = session.click("button.cta");
+    slow.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  await turns.runCall(async () => {
+    turns.enter("tab-1");
+    await session.click("button.cta", { button: "right" });
+  });
+  let taken = false;
+  const taking = turns.take("tab-1").then((turn) => {
+    taken = true;
+    return turn;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(taken, false, "the first call still has its button down");
+  answer();
+  await slow;
+  (await taking).release();
+  session.send = send;
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("CdpSession tells the page a reaction's pin, and asks nothing of the page for a reaction whose turn is over", async () => {
+  const session = new CdpSession(
+    {
+      targetId: "target-1",
+      title: "Example",
+      url: "https://example.com",
+      webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+    },
+    { config: { browserFamily: "chromium" } },
+  );
+  // What the page is asked to run, with the page's answer stubbed.
+  const asked = [];
+  session.evaluateRuntime = async (expression) => {
+    asked.push(expression);
+    return { result: { value: JSON.stringify({ found: true }) } };
+  };
+  const pin = {
+    origin: "https://mail.example",
+    urlPrefix: "https://mail.example/mail/u/0",
+  };
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-1", { leave: { pin } });
+
+  await session.runPageAction({ action: "pointer_target", selector: "#a" });
+  assert.equal(asked.length, 1);
+  // A call of the caller's own: the page is told no pin.
+  assert.doesNotMatch(asked[0], /"actWithin":/);
+  await turn.run(() =>
+    session.runPageAction({ action: "pointer_target", selector: "#a" }),
+  );
+  assert.equal(asked.length, 2);
+  // In what the page's script is called with, not in its source.
+  assert.ok(
+    asked[1].includes(`"actWithin":${JSON.stringify(pin)}`),
+    asked[1].slice(-300),
+  );
+  // Nothing is aimed into a frame for a reaction.
+  const framed = await turn.run(() =>
+    session.runPageAction({ action: "pointer_target", selector: "ref=f1e2" }),
+  );
+  assert.match(framed.error, /nothing is sent into a frame there/);
+  assert.equal(asked.length, 2);
+
+  turn.release();
+  await assert.rejects(
+    turn.run(() =>
+      session.runPageAction({ action: "pointer_target", selector: "#a" }),
+    ),
+    /nothing more is sent for this reaction/,
+  );
+  assert.equal(asked.length, 2);
+});
+
+test("CdpSessionManager dismisses a tab's confirms for a watch that acts there, and sets the answer back unless a call changed it", async () => {
+  const manager = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9222",
+    cdpBaseUrls: ["http://127.0.0.1:9222"],
+  });
+  const { session } = createInputSession({});
+  session.id = "session-1";
+  manager.sessions.set("session-1", session);
+  const before = session.dialogAnswers.confirm;
+  assert.equal(before.accept, true);
+
+  const restore = manager.dismissConfirms("session-1");
+  assert.equal(session.dialogAnswers.confirm.accept, false);
+  // An answer for the next dialog alone is the caller's, and stays.
+  manager.getSession("session-1").setDialogAnswers({
+    confirm: "accept",
+    once: true,
+  });
+  assert.equal(session.dialogAnswers.once.confirm.accept, true);
+  assert.equal(session.dialogAnswers.confirm.accept, false);
+  restore();
+  assert.equal(session.dialogAnswers.confirm, before);
+  // Set back once only.
+  session.dialogAnswers.confirm = { accept: false };
+  restore();
+  assert.equal(session.dialogAnswers.confirm.accept, false);
+
+  // A call that set the standing answer while the watch lived is left
+  // alone, whichever way it set it.
+  for (const choice of ["accept", "dismiss"]) {
+    const again = manager.dismissConfirms("session-1");
+    manager.getSession("session-1").setDialogAnswers({ confirm: choice });
+    const chosen = session.dialogAnswers.confirm;
+    again();
+    assert.equal(session.dialogAnswers.confirm, chosen);
+  }
+
+  // Where the browser says the tab is, and whether it treats it as
+  // focused.
+  assert.equal(manager.tabAddress("session-1"), null);
+  session.bufferEvent("Page.frameNavigated", {
+    frame: { id: "top", url: "https://example.com/inbox?x=1" },
+  });
+  assert.equal(
+    manager.tabAddress("session-1"),
+    "https://example.com/inbox?x=1",
+  );
 });
 
 test("CdpSession waits for the page to be drawn before an element screenshot when reaching the element scrolled it", async () => {

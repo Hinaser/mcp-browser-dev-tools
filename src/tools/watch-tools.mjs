@@ -50,7 +50,7 @@ export function watchTools(server) {
                 type: "string",
                 enum: ["act"],
                 description:
-                  'On tab "own", if the server allows it: steps may also click, hover, type, select in the item. The page then reads as visible and focused.',
+                  'On tab "own", if the server allows it: steps may also click, hover, type, select in the item. The page then reads as visible and focused. On tab "attached" only where the server allows that too: reactions run between calls on the tab (to react during one, give it handlers), its confirms are dismissed, and focus can move, so name the element in every call there.',
               },
               since: { type: "string" },
               timeoutMs: {

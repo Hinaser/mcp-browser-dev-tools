@@ -74,7 +74,7 @@ export function inspectionTools(server) {
           inputSchema: sessionWithLimitSchema(),
         },
         handler: async (args) => ({
-          messages: server.browserAdapter.getConsoleMessages(
+          messages: await server.browserAdapter.getConsoleMessages(
             args.sessionId,
             args.limit ?? 50,
           ),
@@ -90,7 +90,7 @@ export function inspectionTools(server) {
           inputSchema: sessionWithLimitSchema(),
         },
         handler: async (args) => ({
-          requests: server.browserAdapter.getNetworkRequests(
+          requests: await server.browserAdapter.getNetworkRequests(
             args.sessionId,
             args.limit ?? 50,
           ),
@@ -343,7 +343,7 @@ export function inspectionTools(server) {
           },
         },
         handler: async (args) => ({
-          events: server.browserAdapter.getEvents(
+          events: await server.browserAdapter.getEvents(
             args.sessionId,
             args.limit ?? 50,
           ),

@@ -278,6 +278,18 @@ export class MultiBrowserAdapter {
     return this.delegateSession(sessionId, "actInBackground", [options]);
   }
 
+  treatAsFocused(sessionId) {
+    return this.delegateSession(sessionId, "treatAsFocused", []);
+  }
+
+  tabAddress(sessionId) {
+    return this.delegateSession(sessionId, "tabAddress", []);
+  }
+
+  dismissConfirms(sessionId) {
+    return this.delegateSession(sessionId, "dismissConfirms", []);
+  }
+
   uploadFiles(sessionId, selector, files) {
     return this.delegateSession(sessionId, "uploadFiles", [selector, files]);
   }
