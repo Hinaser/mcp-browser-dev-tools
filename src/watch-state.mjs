@@ -392,18 +392,28 @@ export async function openWatchStore({ root, name }) {
   const directory = watchNameDirectory(root, name);
   await privateDirectory(path.dirname(root));
   await privateDirectory(root);
+  const recordFile = path.join(directory, "run.json");
+  const stateFile = path.join(directory, "state.json");
   const release = await takeLock(watchLockFile(root, name), name);
+  // The record of a watcher that was killed goes first of all: whoever
+  // asks who holds the name now must not be told of that one. (Between
+  // the lock and this, which is no time at all unless the process is
+  // suspended right there, it still is.)
+  // Only in a directory of the name's own: a link in its place is
+  // refused below, and nothing behind it is touched.
+  const own = await lstat(directory).then(
+    (info) => info.isDirectory(),
+    () => false,
+  );
+  if (own) {
+    await unlink(recordFile).catch(() => {});
+  }
   try {
     await privateDirectory(directory, { real: true });
   } catch (error) {
     release();
     throw error;
   }
-  const recordFile = path.join(directory, "run.json");
-  const stateFile = path.join(directory, "state.json");
-  // The record of a watcher that was killed goes at once: whoever asks
-  // who holds the name now must not be told of that one.
-  await unlink(recordFile).catch(() => {});
   let secret = null;
   let closed = false;
   // The look for a request to stop that is under way.

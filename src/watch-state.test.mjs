@@ -623,10 +623,16 @@ test("what is kept for a name is removed, but not while a watcher holds it", asy
   const elsewhere = path.join(path.dirname(root), "elsewhere");
   await mkdir(elsewhere);
   await writeFile(path.join(elsewhere, "keep.txt"), "mine");
+  await writeFile(path.join(elsewhere, "run.json"), "not a watcher's");
   await symlink(elsewhere, path.join(root, "w-link"), "junction");
   await assert.rejects(
     openWatchStore({ root, name: "link" }),
     /w-link in the state directory is not a directory/,
+  );
+  // Nothing behind the link was touched by the start that was refused.
+  assert.equal(
+    await readFile(path.join(elsewhere, "run.json"), "utf8"),
+    "not a watcher's",
   );
   assert.equal(await removeWatch({ root, name: "link" }), true);
   assert.equal(
