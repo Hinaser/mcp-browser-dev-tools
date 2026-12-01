@@ -827,6 +827,71 @@ test("CdpSession asks the page to aim or set nothing, and brings no tab to the f
   assert.equal(sent.includes("Page.bringToFront"), false);
 });
 
+test("CdpSession keeps a call on its tab for the button it has down, each click for itself, and for nothing once the click is over", async () => {
+  const { session } = createInputSession({ pointer_target: pointerTarget });
+  const turns = new TabTurns();
+  const send = session.send;
+  const idle = async () => {
+    const startedAt = Date.now();
+    (await turns.take("tab-1")).release();
+    return Date.now() - startedAt;
+  };
+
+  // A press the browser refuses: nothing is down, and nothing is held.
+  session.send = async (method, params) => {
+    if (params?.type === "mousePressed") {
+      throw new Error("Target closed");
+    }
+    return send(method, params);
+  };
+  await turns
+    .runCall(async () => {
+      turns.enter("tab-1");
+      await session.click("button.cta");
+    })
+    .catch(() => {});
+  assert.ok((await idle()) < 500, "a failed press holds the tab for nothing");
+
+  // A press whose answer is late: its call's work ends, another call
+  // clicks through the same session meanwhile, and the first call is
+  // still on the tab until its own button is let go.
+  let answer;
+  const late = new Promise((resolve) => {
+    answer = resolve;
+  });
+  let first = true;
+  session.send = async (method, params) => {
+    if (params?.type === "mousePressed" && first) {
+      first = false;
+      await late;
+    }
+    return send(method, params);
+  };
+  let slow;
+  await turns.runCall(async () => {
+    turns.enter("tab-1");
+    slow = session.click("button.cta");
+    slow.catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  await turns.runCall(async () => {
+    turns.enter("tab-1");
+    await session.click("button.cta", { button: "right" });
+  });
+  let taken = false;
+  const taking = turns.take("tab-1").then((turn) => {
+    taken = true;
+    return turn;
+  });
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(taken, false, "the first call still has its button down");
+  answer();
+  await slow;
+  (await taking).release();
+  session.send = send;
+  assert.equal(turns.tabs.size, 0);
+});
+
 test("CdpSession tells the page a reaction's pin, and asks nothing of the page for a reaction whose turn is over", async () => {
   const session = new CdpSession(
     {

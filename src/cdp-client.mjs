@@ -889,6 +889,11 @@ export class CdpSession {
       if (parent) {
         await this.frameOffset(parent.frameId, true);
       }
+      // Not for what a call left running: the wait above may have
+      // outlasted the call.
+      if (callIsOver()) {
+        throw new Error(CALL_OVER);
+      }
       await this.send(
         "DOM.scrollIntoViewIfNeeded",
         { backendNodeId: owner.backendNodeId },
@@ -924,6 +929,11 @@ export class CdpSession {
       : this.frameContexts.get(`${frame.sessionId ?? ""}:${frame.id}`);
     if (!before || (!frame.root && contextId === undefined)) {
       return unknownFrame(frameKey, payload.selector);
+    }
+    // Looked at again here: finding the frame took a moment, and the call
+    // may have ended meanwhile.
+    if (callIsOver() && ACTING_PAGE_ACTIONS.has(payload.action)) {
+      throw new Error(CALL_OVER);
     }
     const response = await this.send(
       "Runtime.evaluate",
@@ -1884,11 +1894,19 @@ export class CdpSession {
     await this.dispatchMouse("mouseMoved", point);
     for (let count = 1; count <= (options.clickCount ?? 1); count += 1) {
       const press = { button, clickCount: count };
-      await this.dispatchMouse("mousePressed", point, { ...press, buttons });
-      await this.dispatchMouse("mouseReleased", point, {
-        ...press,
-        buttons: 0,
-      });
+      // The call that presses stays on the tab until the button is let
+      // go, also if its work ends in between: this gesture's own hold,
+      // let go whether the release was sent, refused or failed.
+      const letGo = inputHeld();
+      try {
+        await this.dispatchMouse("mousePressed", point, { ...press, buttons });
+        await this.dispatchMouse("mouseReleased", point, {
+          ...press,
+          buttons: 0,
+        });
+      } finally {
+        letGo();
+      }
     }
   }
 
@@ -1897,25 +1915,12 @@ export class CdpSession {
     // already sent must not become a click. But a press that was sent
     // inside the pin is let go wherever its page has moved to since.
     this.assertMayAct({ finishing: type === "mouseReleased" });
-    if (type === "mousePressed") {
-      // The call that pressed stays on the tab until the button is let
-      // go, also if its work ends in between.
-      this.mouseHeld?.();
-      this.mouseHeld = inputHeld();
-    }
-    try {
-      await this.send("Input.dispatchMouseEvent", {
-        type,
-        x: point.x,
-        y: point.y,
-        ...extra,
-      });
-    } finally {
-      if (type === "mouseReleased") {
-        this.mouseHeld?.();
-        this.mouseHeld = null;
-      }
-    }
+    await this.send("Input.dispatchMouseEvent", {
+      type,
+      x: point.x,
+      y: point.y,
+      ...extra,
+    });
   }
 
   async dispatchKeyEvents(events) {
@@ -2144,6 +2149,9 @@ export class CdpSession {
     let delivery;
     let pressed = false;
     let released = false;
+    // The drag's own hold: its call stays on the tab from the press to
+    // the last try at letting the button go.
+    const letGo = inputHeld();
     try {
       delivery = await sendCheckedInput({
         send: async () => {
@@ -2198,6 +2206,7 @@ export class CdpSession {
           () => {},
         );
       }
+      letGo();
       intercepted.cancel();
       await this.send("Input.setInterceptDrags", { enabled: false }).catch(
         () => {},
