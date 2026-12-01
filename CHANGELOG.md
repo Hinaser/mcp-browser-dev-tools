@@ -29,6 +29,11 @@ release history retroactively.
   page where it now was, and showed what had been at that place before.
   The capture now waits for two frames after such a scroll (150 ms at most
   in a tab that draws none). Seen with Chrome on Windows.
+- On Windows a path for a screenshot, a trace or a video with a colon
+  after the drive, such as `name.cmd:x.png`, named a data stream of
+  `name.cmd`: the capture went into the stream and an empty `name.cmd` was
+  left behind, a file whose extension was never checked. Such a path is
+  refused.
 
 ## [0.6.0-beta.3] - 2026-12-01
 
