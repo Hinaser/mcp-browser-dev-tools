@@ -1297,8 +1297,8 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         /front/,
       );
 
-      // A confirm the page raises in the watch's tab is not accepted: a
-      // watch that reads says yes to nothing. In an attached tab it is.
+      // A confirm the page raises in the watch's tab is not accepted:
+      // nobody asked the watch to say yes. In an attached tab it is.
       assert.equal(
         await evaluate(armed.sessionId, "confirm('Delete everything?')"),
         false,
