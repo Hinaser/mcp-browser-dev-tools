@@ -8,6 +8,14 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Fixed
+
+- `take_screenshot` with a `selector`: when reaching the element scrolled
+  the page, the picture could be taken before the browser had drawn the
+  page where it now was, and showed what had been at that place before.
+  The capture now waits for two frames after such a scroll (150 ms at most
+  in a tab that draws none). Seen with Chrome on Windows.
+
 ## [0.6.0-beta.3] - 2026-12-01
 
 The third beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
