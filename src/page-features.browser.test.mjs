@@ -655,11 +655,13 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         { tool: "click", arguments: { selector: "#shrink" } },
         { tool: "query_elements", arguments: { selector: "#box", box: true } },
       ]);
+      // The width at the transition's end is what shows the wait covered
+      // it: read any earlier, the box is still between 300 and 120. How
+      // long the wait itself took says less: of the transition's 400 ms,
+      // a slow runner spends a part in the click step before this one
+      // starts to wait (164 ms were left of it in one CI run).
       assert.equal(measured.result.elements[0].box.width, 120);
-      assert.ok(
-        measured.settledMs >= 300,
-        `settled in ${measured.settledMs} ms`,
-      );
+      assert.ok(measured.settledMs > 0, `settled in ${measured.settledMs} ms`);
     },
   );
 
