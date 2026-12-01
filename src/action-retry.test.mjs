@@ -31,7 +31,9 @@ test("actions retry while the element is missing or not actionable", async () =>
 
   assert.equal(calls.length, 3);
   assert.equal(result.clicked, true);
-  assert.equal(result.waitedMs >= 200, true);
+  // Two waits of 100 ms, measured by a clock of whole milliseconds: a
+  // little under 200 came out once in CI.
+  assert.equal(result.waitedMs >= 190, true);
 });
 
 test("actions fail with the last reason once timeoutMs passes", async () => {
