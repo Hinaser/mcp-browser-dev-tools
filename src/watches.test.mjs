@@ -2989,8 +2989,10 @@ test("a reaction that is not over in its time ends the watch, loses its leave, a
   t.after(() => watches.closeAll());
   const { cursor } = await armAttached(watches);
   let as = null;
+  let left = null;
   adapter.act = async () => {
     as = currentReaction();
+    left = as.expiresAt - performance.now();
     // The browser never answers.
     await new Promise(() => {});
   };
@@ -3000,6 +3002,9 @@ test("a reaction that is not over in its time ends the watch, loses its leave, a
   await turns.runCall(() => turns.enter("tab-1"));
   assert.ok(Date.now() - startedAt < 500, "the call did not wait for ever");
   assert.equal(as.revoked, true);
+  // Its leave carries the time the turn may last, the registry's own:
+  // what is left of 60 ms when its first action starts.
+  assert.ok(left > 0 && left <= 60, `left ${left}`);
   const got = await watches.pull({ since: cursor, timeoutMs: 200 });
   assert.equal(got.event.ended, "readings");
   assert.equal(watches.actingTabs.size, 0);
@@ -3122,4 +3127,29 @@ test("arming a watch on an attached tab is a call on the tab, whether the watch 
   turn.release();
   await arming;
   assert.equal(armed, true);
+});
+
+test("a reaction whose time was found to be up where its input was about to be sent ends the watch all the same", async (t) => {
+  const present = [];
+  const { adapter, watches } = actingAttached(() => present, {
+    limits: { turnMs: 40 },
+  });
+  t.after(() => watches.closeAll());
+  const { cursor } = await armAttached(watches);
+  adapter.act = async () => {
+    // The browser's answer is handled after the turn's time is up and
+    // before the timer that would end the turn has run: the send that
+    // follows finds the leave gone, and the action fails like any other.
+    const until = Date.now() + 120;
+    while (Date.now() < until) {
+      // Holds the event loop, so that the timer cannot run first.
+    }
+    throw new Error("nothing more is sent for this reaction");
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  const got = await watches.pull({ since: cursor, timeoutMs: 300 });
+  // Not a failed step of a watch that goes on.
+  assert.equal(got.event.fault, undefined, JSON.stringify(got.event));
+  assert.equal(got.event.ended, "readings");
 });

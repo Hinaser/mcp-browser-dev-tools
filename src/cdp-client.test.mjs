@@ -764,6 +764,69 @@ test("CdpSession sends nothing more for a reaction whose time is up, and begins 
   );
 });
 
+test("CdpSession asks the page to aim or set nothing, and brings no tab to the front, for a call whose work has ended", async () => {
+  const session = new CdpSession(
+    {
+      targetId: "target-1",
+      title: "Example",
+      url: "https://example.com",
+      webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+    },
+    { config: { browserFamily: "chromium" } },
+  );
+  const asked = [];
+  session.evaluateRuntime = async (expression) => {
+    asked.push(expression);
+    return { result: { value: JSON.stringify({ found: true }) } };
+  };
+  const sent = [];
+  session.send = async (method) => {
+    sent.push(method);
+    return {};
+  };
+  const turns = new TabTurns();
+  let rest;
+  let recover;
+  let leave;
+  const gone = new Promise((resolve) => {
+    leave = resolve;
+  });
+  // A call of its own may bring its tab to the front.
+  await turns.runCall(() => session.inputRecovery()());
+  assert.deepEqual(sent, ["Page.bringToFront"]);
+  sent.length = 0;
+  await turns.runCall(async () => {
+    // What the call would do next, once what it waits for answers.
+    rest = gone.then(async () => [
+      await session
+        .runPageAction({ action: "prepare_type", selector: "#date" })
+        .then(
+          () => "prepared",
+          (error) => error.message,
+        ),
+      // Reading the page is no input.
+      await session
+        .runPageAction({ action: "inspect", selector: "#date" })
+        .then(
+          () => "inspected",
+          (error) => error.message,
+        ),
+    ]);
+    // The retry that brings the tab to the front when input did not
+    // arrive, run when the check that asks for it answers.
+    const bringToFront = session.inputRecovery();
+    recover = gone.then(() => bringToFront());
+    recover.catch(() => {});
+  });
+  leave();
+  const [prepared, inspected] = await rest;
+  assert.match(prepared, /nothing more is sent for this call/);
+  assert.equal(inspected, "inspected");
+  assert.equal(asked.length, 1);
+  await assert.rejects(recover, /nothing more is sent for this call/);
+  assert.equal(sent.includes("Page.bringToFront"), false);
+});
+
 test("CdpSession tells the page a reaction's pin, and asks nothing of the page for a reaction whose turn is over", async () => {
   const session = new CdpSession(
     {

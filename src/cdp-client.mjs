@@ -34,7 +34,12 @@ import {
 import { buildCdpKeyEvents } from "./keyboard.mjs";
 import { withinUrlPrefix } from "./url-prefix.mjs";
 import { sendCheckedInput } from "./input-delivery.mjs";
-import { callIsOver, currentReaction, leaveGone } from "./tab-turns.mjs";
+import {
+  callIsOver,
+  currentReaction,
+  inputHeld,
+  leaveGone,
+} from "./tab-turns.mjs";
 import { imageSize, SCREENSHOT_FILE_MODE } from "./screenshot-output.mjs";
 import {
   applyNetworkOptions,
@@ -117,6 +122,11 @@ const OUTSIDE_PIN =
 // has ended: an action of it that was still under way sends nothing more.
 const NO_LEAVE =
   "nothing more is sent for this reaction: its turn on the tab is over, or its watch has ended";
+// The code of that refusal, for whoever runs the reaction.
+export const LEAVE_GONE = "LEAVE_GONE";
+const noLeave = () => Object.assign(new Error(NO_LEAVE), { code: LEAVE_GONE });
+// What is left of a call once its work has ended is told this.
+const CALL_OVER = "nothing more is sent for this call: its work has ended";
 
 // The code of an action's refusal that came before the action sent
 // anything.
@@ -1493,7 +1503,12 @@ export class CdpSession {
     // nothing more of the page: the session is the caller's again.
     const reaction = currentReaction();
     if (reaction && (leaveGone(reaction) || reaction.signal?.aborted)) {
-      throw new Error(NO_LEAVE);
+      throw noLeave();
+    }
+    // Nor does what a call left running aim, focus or set anything in the
+    // page once the call's work has ended.
+    if (callIsOver() && ACTING_PAGE_ACTIONS.has(payload.action)) {
+      throw new Error(CALL_OVER);
     }
     // The page checks the watch's pin where it runs, and inside a frame
     // that is not the page the pin is about: on the tab of a watch that
@@ -1882,17 +1897,32 @@ export class CdpSession {
     // already sent must not become a click. But a press that was sent
     // inside the pin is let go wherever its page has moved to since.
     this.assertMayAct({ finishing: type === "mouseReleased" });
-    await this.send("Input.dispatchMouseEvent", {
-      type,
-      x: point.x,
-      y: point.y,
-      ...extra,
-    });
+    if (type === "mousePressed") {
+      // The call that pressed stays on the tab until the button is let
+      // go, also if its work ends in between.
+      this.mouseHeld?.();
+      this.mouseHeld = inputHeld();
+    }
+    try {
+      await this.send("Input.dispatchMouseEvent", {
+        type,
+        x: point.x,
+        y: point.y,
+        ...extra,
+      });
+    } finally {
+      if (type === "mouseReleased") {
+        this.mouseHeld?.();
+        this.mouseHeld = null;
+      }
+    }
   }
 
   async dispatchKeyEvents(events) {
     // The keys that are down, by code.
     const down = new Set();
+    // The call that presses them stays on the tab until they are let go.
+    const letGo = inputHeld();
     try {
       for (const params of events) {
         const up = params.type === "keyUp";
@@ -1918,6 +1948,8 @@ export class CdpSession {
         }
       }
       throw error;
+    } finally {
+      letGo();
     }
   }
 
@@ -1998,7 +2030,13 @@ export class CdpSession {
   // on a tab that stays in the background: it is not brought to the front,
   // and the input is not sent a second time.
   inputRecovery() {
-    return this.fence() ? null : () => this.bringToFront();
+    return this.fence()
+      ? null
+      : async () => {
+          // Not for what a call left running once its work had ended.
+          this.assertMayAct();
+          await this.bringToFront();
+        };
   }
 
   // Before input is handed to the browser. A tab that belonged to a watch
@@ -2022,20 +2060,20 @@ export class CdpSession {
   assertMayAct({ finishing = false, entering = false } = {}) {
     const fence = this.fence();
     if (fence !== this.background && fence && leaveGone(fence)) {
-      throw new Error(NO_LEAVE);
+      throw noLeave();
     }
     // What a call left running once its work had ended begins nothing
     // more: the tab may be a reaction's by now. A button or a key it has
     // down is still let go.
     if (!finishing && callIsOver()) {
-      throw new Error("nothing more is sent for this call: its work has ended");
+      throw new Error(CALL_OVER);
     }
     if (fence?.signal?.aborted) {
-      throw new Error(
-        fence === this.background
-          ? "nothing is sent to this tab any more: the watch it was opened for has ended"
-          : NO_LEAVE,
-      );
+      throw fence === this.background
+        ? new Error(
+            "nothing is sent to this tab any more: the watch it was opened for has ended",
+          )
+        : noLeave();
     }
     const pin = fence?.pin;
     if (

@@ -1137,13 +1137,31 @@ export class HandlerSet {
     // What is still under way once the reaction was cut short ends by
     // itself, and sends nothing: its leave is gone.
     steps.catch(() => {});
+    // The turn's time can be found to be up where an input was about to
+    // be sent, before the timer that ends the turn has run: that is the
+    // same end, however the steps themselves came out.
+    const outOfTime = () =>
+      turn?.expired()
+        ? new HandlerFailure(
+            handler.name,
+            new ActionUnanswered(
+              "a reaction was not over within the time it may hold its tab",
+            ),
+            state.dispatched,
+          )
+        : null;
     try {
-      return await Promise.race([steps, cutShort]);
+      const outcome = await Promise.race([steps, cutShort]);
+      const late = outOfTime();
+      if (late) {
+        throw late;
+      }
+      return outcome;
     } catch (error) {
       if (error instanceof ActionUnanswered) {
         throw new HandlerFailure(handler.name, error, state.dispatched);
       }
-      throw error;
+      throw outOfTime() ?? error;
     } finally {
       clearTimeout(timer);
       this.signal?.removeEventListener("abort", onEnd);

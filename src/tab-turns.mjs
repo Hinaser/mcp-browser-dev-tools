@@ -48,6 +48,37 @@ export function callIsOver() {
   return store?.kind === "call" && store.ended === true;
 }
 
+// Notes that the call running here has a button or keys down, on a tab it
+// is on. What it returns says they were let go. A call whose work ends
+// with something still down stays on its tabs until that is let go, or a
+// moment has passed: its release must not land in the middle of what a
+// reaction sends next.
+export function inputHeld() {
+  const store = context.getStore();
+  const call = store?.kind === "call" ? store.root : null;
+  if (!call) {
+    return () => {};
+  }
+  call.held += 1;
+  let letGo = false;
+  return () => {
+    if (letGo) {
+      return;
+    }
+    letGo = true;
+    call.held -= 1;
+    if (call.held === 0) {
+      for (const resolve of call.released.splice(0)) {
+        resolve();
+      }
+    }
+  };
+}
+
+// How long a call that has ended stays on its tabs for input it still has
+// down.
+export const HELD_INPUT_MS = 2000;
+
 // Runs a part of the call that is running here under a signal of its own,
 // as run_tabs gives each of its tabs: a wait for a tab's turn ends when
 // that signal is aborted, and the call stays the one that is on the tab.
@@ -103,14 +134,44 @@ export class TabTurns {
 
   // Runs a tool call. The tabs it reaches are noted in its context, and
   // left when its work has ended, however it ended.
-  async runCall(work, { signal = null } = {}) {
-    const store = { kind: "call", entered: new Set(), ended: false, signal };
+  async runCall(work, { signal = null, heldMs = HELD_INPUT_MS } = {}) {
+    const store = {
+      kind: "call",
+      entered: new Set(),
+      ended: false,
+      signal,
+      // What it has down (inputHeld), and who waits for that to be let go.
+      held: 0,
+      released: [],
+    };
+    store.root = store;
     try {
       return await context.run(store, work);
     } finally {
+      // From here it begins nothing more.
       store.ended = true;
-      for (const key of store.entered) {
-        this.leave(key);
+      const leaveAll = () => {
+        for (const key of store.entered) {
+          this.leave(key);
+        }
+      };
+      if (store.held > 0) {
+        // Not waited for by whoever made the call.
+        let timer;
+        void Promise.race([
+          new Promise((resolve) => {
+            store.released.push(resolve);
+          }),
+          new Promise((resolve) => {
+            timer = setTimeout(resolve, heldMs);
+            timer.unref?.();
+          }),
+        ]).then(() => {
+          clearTimeout(timer);
+          leaveAll();
+        });
+      } else {
+        leaveAll();
       }
     }
   }
@@ -249,6 +310,9 @@ export class TabTurns {
     let released = false;
     return {
       run: (work) => context.run(store, work),
+      // Whether the time the turn may last is up, whoever noticed first.
+      expired: () =>
+        store.expiresAt !== undefined && performance.now() >= store.expiresAt,
       release: () => {
         if (released) {
           return;

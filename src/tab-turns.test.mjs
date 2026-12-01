@@ -9,6 +9,7 @@ import {
   callIsOver,
   currentCall,
   currentReaction,
+  inputHeld,
   leaveGone,
   withCallSignal,
   withTurns,
@@ -492,4 +493,60 @@ test("what a call left running is known as that once the call's work has ended",
   held.open();
   assert.equal(await rest, true);
   assert.equal(callIsOver(), false);
+});
+
+test("a call whose work ends with a button down stays on its tab until the button is let go, or a moment has passed", async () => {
+  const turns = new TabTurns();
+  let letGo;
+  await turns.runCall(async () => {
+    turns.enter("tab-1");
+    // A press whose answer the call did not wait for.
+    letGo = inputHeld();
+  });
+  // The call has answered, and a reaction still waits for the release.
+  let taken = false;
+  const taking = turns.take("tab-1").then((turn) => {
+    taken = true;
+    return turn;
+  });
+  await sleep(30);
+  assert.equal(taken, false);
+  letGo();
+  letGo();
+  (await taking).release();
+  assert.equal(turns.tabs.size, 0);
+
+  // A release that never comes holds the tab for the moment only.
+  await turns.runCall(
+    async () => {
+      turns.enter("tab-1");
+      inputHeld();
+    },
+    { heldMs: 40 },
+  );
+  const startedAt = Date.now();
+  (await turns.take("tab-1")).release();
+  assert.ok(Date.now() - startedAt >= 30, "held for the moment");
+  assert.ok(Date.now() - startedAt < 1000, "and not for longer");
+
+  // Let go before the call's work ended: nothing is held.
+  await turns.runCall(async () => {
+    turns.enter("tab-1");
+    inputHeld()();
+  });
+  assert.equal(turns.tabs.size, 0);
+  // Outside a call there is nothing to hold.
+  inputHeld()();
+});
+
+test("a turn knows when its time is up", async () => {
+  const turns = new TabTurns();
+  const timed = await turns.take("tab-1", { limitMs: 20 });
+  assert.equal(timed.expired(), false);
+  await sleep(30);
+  assert.equal(timed.expired(), true);
+  timed.release();
+  const untimed = await turns.take("tab-1");
+  assert.equal(untimed.expired(), false);
+  untimed.release();
 });
