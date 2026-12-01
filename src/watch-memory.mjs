@@ -11,6 +11,11 @@ import {
 // report for a key that is back), and at the end. Nothing is saved for a
 // watch that is still being armed: a start that fails leaves what was
 // saved as it was.
+//
+// For a watcher that starts programs, a key can be held: seen in memory,
+// so that it is not reported again in this run, and left out of what is
+// saved until its program is about to start, so that the next run finds
+// it again if this one goes first.
 
 export const WATCH_SAVE_EVERY_MS = 2000;
 
@@ -60,6 +65,13 @@ export async function openWatchMemory({
   // its account before.
   let started = false;
   let lastSaved = null;
+  // Keys left out of what is saved, by trigger: id -> how many lines of
+  // it still wait for their program.
+  const held = kept.map(() => new Map());
+  // A program is under way; and one of the run before may not have ended,
+  // which this run has not said yet.
+  let running = false;
+  let unknown = saved?.unfinished === true;
   let failure = null;
   let timer = null;
   let chain = Promise.resolve();
@@ -75,6 +87,11 @@ export async function openWatchMemory({
         source.snapshot().map(({ name, here, gone }, index) => {
           // Never more than the file may hold, whatever a reading has
           // just added: the ones seen longest ago go, gone ones first.
+          const waiting = held[index];
+          if (waiting.size > 0) {
+            here = here.filter((id) => !waiting.has(id));
+            gone = gone.filter((id) => !waiting.has(id));
+          }
           const over = Math.max(
             0,
             here.length + gone.length - WATCH_STATE_KEYS,
@@ -89,12 +106,13 @@ export async function openWatchMemory({
           ];
         }),
       );
-      const text = JSON.stringify([...state]);
+      const unfinished = running || unknown;
+      const text = JSON.stringify([[...state], unfinished]);
       if (text === lastSaved) {
         return;
       }
       try {
-        await store.save({ triggers: state });
+        await store.save({ triggers: state, unfinished });
         lastSaved = text;
       } catch (error) {
         failure = error;
@@ -186,6 +204,38 @@ export async function openWatchMemory({
       );
     },
     save,
+    // A line of this key waits for its program: the key is left out of
+    // what is saved, until release was called as often as hold.
+    hold({ trigger, id }) {
+      held[trigger].set(id, (held[trigger].get(id) ?? 0) + 1);
+    },
+    release({ trigger, id }) {
+      const count = held[trigger].get(id) ?? 0;
+      if (count > 1) {
+        held[trigger].set(id, count - 1);
+      } else {
+        held[trigger].delete(id);
+      }
+    },
+    // Around a program: what is saved while it runs says so, so that a
+    // watcher that dies meanwhile leaves word of it.
+    began() {
+      running = true;
+      return save();
+    },
+    ended() {
+      running = false;
+      return save();
+    },
+    // Whether a program of the run before may not have ended; said() once
+    // this run has told its reader.
+    get unknown() {
+      return unknown;
+    },
+    said() {
+      unknown = false;
+      return save();
+    },
     // The last save. Resolves to whether what the watch remembers is on
     // disk.
     async close({ save: last = true } = {}) {

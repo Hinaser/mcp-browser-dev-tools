@@ -8,6 +8,28 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- `"on"` in a watch file: the `watch` command starts a program for every
+  `event` line (`on.event`), for every `fault` line (`on.fault`), and once
+  after the `ended` line (`on.ended`), where `--allow-exec` carries the
+  file's hash. The program is started directly, never through a shell,
+  with the line on its stdin and nothing of the page in its arguments;
+  one runs at a time. With `"afterGap": "fire"` a program is started at
+  most once for one appearance of an item, and an event that did not get
+  its program is reported again at the next start. `watch <file>
+--dry-run` prints the programs a start would run.
+- `watch stop <name> --now` ends the program a watcher is running instead
+  of waiting for it. `watch stop` waits as long as the watcher's programs
+  may take.
+
+### Changed
+
+- `fault` lines can be about a program (`exec-failed`, `exec-changed`,
+  `exec-overflow`, `exec-unknown`), and take a `seq` of their own like
+  every other line. `ended` carries `unrun` where lines did not get their
+  program, and `armed` carries `commands`.
+
 ## [0.6.0-beta.3] - 2026-12-01
 
 The third beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
