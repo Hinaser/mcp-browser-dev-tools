@@ -1189,16 +1189,33 @@ export class HandlerSet {
                 ),
             );
           } catch (error) {
-            // Not failures of the action: the item gone before anything
-            // was sent, the check before a next try (nothing sent yet), a
-            // stop, an action given up on.
-            if (
-              !this.onFire ||
+            // Nothing was sent: the item gone before anything was, or the
+            // check before a next try.
+            const nothingSent =
               error === checkFailure ||
               error instanceof StaleItem ||
-              error instanceof ActionUnanswered ||
               isStaleRef(error.message) ||
-              sentNothing(error) ||
+              sentNothing(error);
+            if (
+              this.onFire &&
+              this.stopped &&
+              !nothingSent &&
+              !(error instanceof ActionUnanswered)
+            ) {
+              // Cut short by the watch's end while it was under way: its
+              // input may have been sent, so the item is done with, as
+              // after an action that was not answered. Whoever keeps the
+              // keys keeps this one, and it is not acted on again.
+              throw new ActionUnanswered(
+                "an action of a reaction was cut short by the end of its watch",
+              );
+            }
+            // Not failures of the action either: a stop, an action given
+            // up on.
+            if (
+              !this.onFire ||
+              nothingSent ||
+              error instanceof ActionUnanswered ||
               this.stopped
             ) {
               throw error;

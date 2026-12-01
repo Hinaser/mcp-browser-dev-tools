@@ -2629,3 +2629,29 @@ test("a key a reaction is about to act on is kept, even while an older report of
   assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
   assert.equal(armed.reactions, "act");
 });
+
+test("a key whose first action was under way when the watch ended is kept as seen", async (t) => {
+  const present = [];
+  const { adapter, watches } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  // The click is handed to the browser and never answered; the watch
+  // ends, and the browser connection going away fails the call.
+  let fail;
+  adapter.act = () =>
+    new Promise((resolve, reject) => {
+      fail = reject;
+    });
+  await armActing(watches, {}, { memory });
+  present.push(item("d1"));
+  await change(adapter);
+  assert.equal(typeof fail, "function");
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+
+  watches.unwatch("inbox");
+  fail(new Error("the browser connection closed"));
+  await sleep(20);
+  // Its input may have been sent: a watcher started from this must not
+  // click it again.
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+});
