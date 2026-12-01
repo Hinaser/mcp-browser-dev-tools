@@ -995,6 +995,97 @@ test("CdpSessionManager dismisses a tab's confirms for a watch that acts there, 
   );
 });
 
+test("CdpSession waits for the page to be drawn before an element screenshot when reaching the element scrolled it", async () => {
+  for (const scrolls of [true, false]) {
+    let scrolled = false;
+    const inspections = [];
+    const { session, sentCommands } = createInputSession({
+      inspect: ({ scrollIntoView }) => {
+        inspections.push(scrollIntoView);
+        // Reaching the element moves the page, or finds it in view. On
+        // that scroll the page folds a header away, which moves the
+        // element up by 10.
+        const moved = scrolled;
+        scrolled = scrolls;
+        return {
+          found: true,
+          node: { box: { x: 20, y: moved ? 20 : 30, width: 200, height: 100 } },
+        };
+      },
+    });
+    session.send = async (method, params) => {
+      sentCommands.push({ method, params });
+      if (method === "Page.getLayoutMetrics") {
+        return { cssLayoutViewport: { pageX: 0, pageY: scrolled ? 2000 : 0 } };
+      }
+      if (method === "Page.captureScreenshot") {
+        return { data: "aGk=" };
+      }
+      return {};
+    };
+
+    const result = await session.takeScreenshot("png", { selector: "#card" });
+
+    const drawn = sentCommands.filter(
+      ({ method, params }) =>
+        method === "Runtime.evaluate" &&
+        /requestAnimationFrame/.test(params.expression),
+    );
+    // Two frames, with a way out for a tab that draws none.
+    assert.equal(drawn.length, scrolls ? 1 : 0);
+    const capture = sentCommands.find(
+      ({ method }) => method === "Page.captureScreenshot",
+    );
+    if (scrolls) {
+      assert.equal(drawn[0].params.awaitPromise, true);
+      assert.match(drawn[0].params.expression, /setTimeout/);
+      // Before the picture is taken, not after.
+      assert.ok(sentCommands.indexOf(drawn[0]) < sentCommands.indexOf(capture));
+      // And the element is measured again, where it is by then, without
+      // scrolling a second time.
+      assert.deepEqual(inspections, [true, false]);
+      assert.equal(capture.params.clip.y, 2020);
+      assert.equal(result.clip.y, 20);
+    } else {
+      assert.deepEqual(inspections, [true]);
+      assert.equal(capture.params.clip.y, 30);
+    }
+  }
+});
+
+test("CdpSession takes the element screenshot all the same when the page cannot say it was drawn", async () => {
+  let scrolled = false;
+  let asked = 0;
+  const { session, sentCommands } = createInputSession({
+    inspect: () => {
+      scrolled = true;
+      return {
+        found: true,
+        node: { box: { x: 20, y: 30, width: 200, height: 100 } },
+      };
+    },
+  });
+  session.send = async (method, params) => {
+    sentCommands.push({ method, params });
+    if (method === "Page.getLayoutMetrics") {
+      return { cssLayoutViewport: { pageX: 0, pageY: scrolled ? 500 : 0 } };
+    }
+    if (method === "Runtime.evaluate") {
+      asked += 1;
+      throw new Error("Execution context was destroyed");
+    }
+    if (method === "Page.captureScreenshot") {
+      return { data: "aGk=" };
+    }
+    return {};
+  };
+  const result = await session.takeScreenshot("png", { selector: "#card" });
+  // The wait was tried and failed, and the picture was taken after it.
+  assert.equal(asked, 1);
+  assert.equal(result.scope, "element");
+  assert.equal(sentCommands.at(-1).method, "Page.captureScreenshot");
+});
+
 test("CdpSession click dispatches trusted mouse events at the element center", async () => {
   const { session, sentCommands } = createInputSession({
     pointer_target: pointerTarget,

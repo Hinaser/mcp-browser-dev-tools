@@ -287,6 +287,14 @@ function screenshotMimeType(format) {
   return "image/png";
 }
 
+// Resolves once the page has drawn two frames, or after a moment in a tab
+// that draws none, as one in the background.
+const PAGE_DRAWN = `new Promise((resolve) => {
+  const done = () => resolve(true);
+  setTimeout(done, 150);
+  requestAnimationFrame(() => requestAnimationFrame(done));
+})`;
+
 function formatScreenshotResult(data, format, extras = {}) {
   return {
     format,
@@ -1603,7 +1611,8 @@ export class CdpSession {
 
   async takeScreenshot(format = "png", options = {}) {
     if (options.selector) {
-      const inspected = await this.runPageAction({
+      const before = await this.pageScroll();
+      let inspected = await this.runPageAction({
         action: "inspect",
         selector: options.selector,
         scrollIntoView: true,
@@ -1619,6 +1628,31 @@ export class CdpSession {
         };
       }
 
+      // Page.captureScreenshot reads a clip in page coordinates, so on a
+      // scrolled page the viewport box would capture the area above the
+      // element by the scroll offset.
+      let scroll = await this.pageScroll();
+      if (scroll.x !== before.x || scroll.y !== before.y) {
+        // Reaching the element scrolled the page, and the browser can
+        // take the picture before it has drawn the page where it now is:
+        // the capture then shows what was at that place before. Two
+        // frames, or a moment where the tab draws none.
+        await this.send("Runtime.evaluate", {
+          expression: PAGE_DRAWN,
+          awaitPromise: true,
+        }).catch(() => {});
+        // The page may have moved things on that scroll, a header that
+        // folds away say: the element is measured where it is now.
+        const again = await this.runPageAction({
+          action: "inspect",
+          selector: options.selector,
+          scrollIntoView: false,
+        }).catch(() => null);
+        if (again?.found) {
+          inspected = again;
+        }
+        scroll = await this.pageScroll();
+      }
       // The element's box, in viewport CSS pixels: what the result reports,
       // so image pixels convert to the x, y that input tools take.
       const clip = {
@@ -1628,10 +1662,6 @@ export class CdpSession {
         height: Math.max(inspected.node.box?.height ?? 0, 1),
         scale: 1,
       };
-      // Page.captureScreenshot reads a clip in page coordinates, so on a
-      // scrolled page the viewport box would capture the area above the
-      // element by the scroll offset.
-      const scroll = await this.pageScroll();
 
       const screenshot = await this.send("Page.captureScreenshot", {
         format,
