@@ -2702,6 +2702,31 @@ export function pageScript(payload) {
     return result;
   }
 
+  function outsidePinResult() {
+    return {
+      browserFamily: payload.browserFamily,
+      selector: payload.selector,
+      found: false,
+      error:
+        "the tab is outside the pages its watch is pinned to, so nothing is sent to it there",
+    };
+  }
+
+  // On the tab of a watch that acts, a pointer is not aimed at a frame:
+  // what is under it there is another document, which the pin says
+  // nothing about.
+  function refusedFrameTarget(hit) {
+    return payload.actWithin && hostsDocument(hit)
+      ? {
+          browserFamily: payload.browserFamily,
+          selector: payload.selector,
+          found: false,
+          error:
+            "the tab belongs to a watch that acts, and nothing is sent into a frame there",
+        }
+      : null;
+  }
+
   function runAction() {
     // On the tab of a watch that acts, nothing is aimed or set outside the
     // pages the watch is pinned to: the page may have moved on since the
@@ -2719,13 +2744,7 @@ export function pageScript(payload) {
       ].indexOf(payload.action) !== -1 &&
       outsidePin(payload.actWithin)
     ) {
-      return {
-        browserFamily: payload.browserFamily,
-        selector: payload.selector,
-        found: false,
-        error:
-          "the tab is outside the pages its watch is pinned to, so nothing is sent to it there",
-      };
+      return outsidePinResult();
     }
     switch (payload.action) {
       case "read_text":
@@ -2790,6 +2809,10 @@ export function pageScript(payload) {
         maybeScrollIntoView(resolved.element);
         const point = findClickablePoint(resolved.element);
         const hit = point ? hitTest(point) : null;
+        const intoFrame = refusedFrameTarget(hit);
+        if (intoFrame) {
+          return intoFrame;
+        }
         const receivesEvents = Boolean(
           hit && receivesPointerAt(resolved.element, hit),
         );
@@ -2845,6 +2868,10 @@ export function pageScript(payload) {
           };
         }
         const hit = hitTest(point);
+        const intoFrame = refusedFrameTarget(hit);
+        if (intoFrame) {
+          return intoFrame;
+        }
         if (
           hit &&
           typeof payload.inputProbe === "string" &&
@@ -2898,6 +2925,11 @@ export function pageScript(payload) {
           VALUE_ONLY_INPUT_TYPES.includes((element.type || "").toLowerCase())
         ) {
           focusElement(element);
+          // Focusing runs the page's own listeners, which may have moved
+          // it on: asked once more before the value is set.
+          if (payload.actWithin && outsidePin(payload.actWithin)) {
+            return outsidePinResult();
+          }
           setNativeValue(element, payload.text);
           dispatchInputEvents(element);
           return {
@@ -3004,6 +3036,12 @@ export function pageScript(payload) {
         }
 
         const focused = getDeepActiveElement() ?? document.body;
+        // Keys go to what has the focus, and in a frame that is another
+        // document.
+        const intoFrame = refusedFrameTarget(focused);
+        if (intoFrame) {
+          return intoFrame;
+        }
         if (typeof payload.inputProbe === "string" && !hostsDocument(focused)) {
           armInputProbe(payload.inputProbe, "keyboard", {
             edited: isEditable(focused) ? focused : null,

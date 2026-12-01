@@ -3,6 +3,7 @@ import {
   filterConsoleMessages,
   InFlightRequests,
   summarizeNetworkRequests,
+  withoutHeadersAndCookies,
 } from "./session-events.mjs";
 import { newSessionId } from "./session-ids.mjs";
 import {
@@ -365,7 +366,7 @@ function normalizeFirefoxEvent(method, params = {}) {
 
   return {
     kind: "raw",
-    params,
+    params: withoutHeadersAndCookies(params),
   };
 }
 

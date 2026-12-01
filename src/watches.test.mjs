@@ -1849,6 +1849,59 @@ test("on a page outside the pin an action sends nothing, and the item fires agai
   );
 });
 
+test("an action refused as it is sent, the tab having left the pin, sends nothing and leaves the item new", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+  let outside = true;
+  adapter.act = () => {
+    if (outside) {
+      throw Object.assign(
+        new Error(
+          "the tab is outside the pages its watch is pinned to, so nothing is sent to it there",
+        ),
+        { code: "NOTHING_SENT" },
+      );
+    }
+    return { found: true };
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  // Not a fault and not an event: it is read again once the tab is back.
+  assert.equal(
+    (await watches.pull({ since: cursor, timeoutMs: 20 })).timedOut,
+    true,
+  );
+  outside = false;
+  await change(adapter);
+  assert.equal(sent.length, 2);
+  assert.equal(
+    (await watches.pull({ since: cursor, timeoutMs: 20 })).event.handled,
+    true,
+  );
+});
+
+test("an action refused partway, the tab having left the pin, is a failure and is not sent again", async (t) => {
+  const present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  const { cursor } = await armActing(watches);
+  // The press went out, and then its page moved on.
+  adapter.act = () => {
+    throw new Error(
+      "the tab is outside the pages its watch is pinned to, so nothing is sent to it there",
+    );
+  };
+  present.push(item("e1"));
+  await change(adapter);
+  const got = await watches.pull({ since: cursor, timeoutMs: 20 });
+  assert.equal(got.event.fault.kind, "steps-failed");
+  adapter.act = () => ({ found: true });
+  await change(adapter);
+  assert.equal(sent.length, 1);
+});
+
 test("an action the browser does not answer ends the watch", async (t) => {
   const present = [];
   const { adapter, watches } = acting(() => present, {

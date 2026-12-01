@@ -69,14 +69,15 @@ Stderr carries a few notices for a person. A watch file or a command line that i
 
 | How                                                                                                                                                  | `reason`        | Exit code |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- | --------- |
-| `SIGINT` or `SIGTERM`, or the reader closed its end                                                                                                  | `"stopped"`     | 0         |
+| `SIGINT`, `SIGTERM` or `SIGHUP`, or the reader closed its end                                                                                        | `"stopped"`     | 0         |
 | `--once`, after the first item reported                                                                                                              | `"stopped"`     | 0         |
 | `--timeout`                                                                                                                                          | `"timeout"`     | 124       |
 | The watch ended by itself: its tab or the browser went (`"tab"`), every trigger was turned off (`"faults"`), or readings kept failing (`"readings"`) | that reason     | 3         |
 | The file is wrong, no browser answers, or the watch could not be armed                                                                               | no `ended` line | 1         |
 | The command itself failed after the watch was armed                                                                                                  | `"error"`       | 1         |
 
-- Whatever ends it, the watch's tab is closed first, waiting up to 2 seconds. A second signal exits at once (130 or 143) and can leave the tab open.
+- Whatever ends it, the watch's tab is closed first, waiting up to 2 seconds. A second signal exits at once (with 128 plus the signal's number, 130 for `SIGINT`) and can leave the tab open.
+- A closed terminal (`SIGHUP`) stops it as `SIGTERM` does. On Windows, stop it with Ctrl+C or Ctrl+Break: Windows has no signal to ask a process to end, so ending it from Task Manager or with `taskkill` stops it at once, with no `ended` line and its tab left open.
 - From the moment it decides to end, the command waits up to 5 seconds for its last lines to be taken. If they were not, or the reader went away meanwhile, it exits with 1, so 124 and 3 mean the `ended` line could be read, and so does 0 unless the reader had gone.
 - `--once` counts an item that was reported or returned, not one that was only acted on (`handled` without `returned`). It ends the watch at once: a reaction to another item that had not started is not run. `--once` with `--timeout` is a wait in a script: exit 0 with one event, or 124.
 

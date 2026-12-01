@@ -405,6 +405,13 @@ function isStaleRef(message) {
 
 // What the page answers an action on the tab of a watch that acts, when
 // the tab has moved outside the watch's pages since the item was read.
+// An action refused, on the tab of a watch that acts, before it had sent
+// anything (NOTHING_SENT in cdp-client.mjs): the item is read again later.
+// Refused further on, part of it may have been sent, and it is a failure.
+function sentNothing(error) {
+  return error?.code === "NOTHING_SENT" && isOutsidePin(error.message);
+}
+
 function isOutsidePin(message) {
   return /^the tab is outside the pages its watch is pinned to/.test(
     String(message ?? ""),
@@ -1030,6 +1037,7 @@ export class HandlerSet {
               error instanceof StaleItem ||
               error instanceof ActionUnanswered ||
               isStaleRef(error.message) ||
+              sentNothing(error) ||
               this.stopped
             ) {
               throw error;
@@ -1066,7 +1074,8 @@ export class HandlerSet {
       // whatever its text.
       if (
         error instanceof StaleItem ||
-        (!(error instanceof ItemStepError) && isStaleRef(error.message))
+        (!(error instanceof ItemStepError) &&
+          (isStaleRef(error.message) || sentNothing(error)))
       ) {
         // After an action of its own, the item going away is the usual end
         // of a reaction, a closed dialog, and the key stays seen.

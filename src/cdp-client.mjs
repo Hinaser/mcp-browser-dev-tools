@@ -8,6 +8,7 @@ import {
   filterConsoleMessages,
   InFlightRequests,
   summarizeNetworkRequests,
+  withoutHeadersAndCookies,
 } from "./session-events.mjs";
 import {
   assertPageUrlAllowed,
@@ -31,6 +32,7 @@ import {
   buildPageContextExpression,
 } from "./page-context.mjs";
 import { buildCdpKeyEvents } from "./keyboard.mjs";
+import { withinUrlPrefix } from "./url-prefix.mjs";
 import { sendCheckedInput } from "./input-delivery.mjs";
 import { imageSize, SCREENSHOT_FILE_MODE } from "./screenshot-output.mjs";
 import {
@@ -102,6 +104,28 @@ const ACTING_PAGE_ACTIONS = new Set([
   "html5_drag",
   "file_input",
 ]);
+
+// What an action is refused with on the tab of a watch that acts, when the
+// tab is outside the watch's pages. The page says the same (runAction in
+// page-script.mjs), and a reaction takes either for an item to read again
+// once the tab is back (isOutsidePin in handlers.mjs).
+const OUTSIDE_PIN =
+  "the tab is outside the pages its watch is pinned to, so nothing is sent to it there";
+
+// The code of an action's refusal that came before the action sent
+// anything.
+export const NOTHING_SENT = "NOTHING_SENT";
+
+function insidePin(url, pin) {
+  if (pin.urlPrefix) {
+    return withinUrlPrefix(url, pin.urlPrefix);
+  }
+  try {
+    return new URL(url).origin === pin.origin;
+  } catch {
+    return false;
+  }
+}
 
 // How long the first input on a tab waits for the browser to say it treats
 // the tab as focused.
@@ -426,7 +450,7 @@ function normalizeEvent(method, params) {
   return {
     kind: "raw",
     method,
-    params,
+    params: withoutHeadersAndCookies(params),
   };
 }
 
@@ -555,6 +579,10 @@ export class CdpSession {
     // and nothing is sent to it on a page outside pin ({ origin,
     // urlPrefix }).
     this.background = options.background ?? null;
+    // The top frame and where it is, as the browser has told this session
+    // since it attached: null until it has navigated.
+    this.topFrameId = null;
+    this.topUrl = null;
   }
 
   markClosed() {
@@ -638,6 +666,17 @@ export class CdpSession {
       })
       .catch(() => {});
     await this.autoAttachFrames(null);
+    // Where the top frame is, in the browser's own words; kept up to date
+    // from its navigation events.
+    await this.send("Page.getFrameTree")
+      .then((tree) => {
+        const frame = tree?.frameTree?.frame;
+        if (frame?.id && this.topFrameId === null) {
+          this.topFrameId = frame.id;
+          this.topUrl = frame.url ?? null;
+        }
+      })
+      .catch(() => {});
 
     await this.installInputRecorder();
     await this.seedBufferedState();
@@ -1116,6 +1155,16 @@ export class CdpSession {
     ) {
       this.target.url = params.frame.url;
       this.lastNavigationAt = capturedAt;
+      this.topFrameId = params.frame.id;
+      this.topUrl = params.frame.url;
+    }
+
+    if (
+      method === "Page.navigatedWithinDocument" &&
+      params.url &&
+      params.frameId === this.topFrameId
+    ) {
+      this.topUrl = params.url;
     }
 
     if (method === "Page.navigatedWithinDocument" && params.url) {
@@ -1806,9 +1855,10 @@ export class CdpSession {
   }
 
   async dispatchMouse(type, point, extra = {}) {
-    // The release too: on a tab whose watch has ended, a press that was
-    // already sent must not become a click.
-    this.assertMayAct();
+    // The release too, on a tab whose watch has ended: a press that was
+    // already sent must not become a click. But a press that was sent
+    // inside the pin is let go wherever its page has moved to since.
+    this.assertMayAct({ finishing: type === "mouseReleased" });
     await this.send("Input.dispatchMouseEvent", {
       type,
       x: point.x,
@@ -1818,9 +1868,33 @@ export class CdpSession {
   }
 
   async dispatchKeyEvents(events) {
-    for (const params of events) {
-      this.assertMayAct();
-      await this.send("Input.dispatchKeyEvent", params);
+    // The keys that are down, by code.
+    const down = new Set();
+    try {
+      for (const params of events) {
+        const up = params.type === "keyUp";
+        this.assertMayAct({ finishing: up });
+        await this.send("Input.dispatchKeyEvent", params);
+        if (up) {
+          down.delete(params.code);
+        } else {
+          down.add(params.code);
+        }
+      }
+    } catch (error) {
+      // Refused or failed partway: a key that went down, a modifier say, is
+      // let go, as a button is.
+      for (const params of events) {
+        if (params.type === "keyUp" && down.has(params.code)) {
+          await Promise.resolve()
+            .then(() => {
+              this.assertMayAct({ finishing: true });
+              return this.send("Input.dispatchKeyEvent", params);
+            })
+            .catch(() => {});
+        }
+      }
+      throw error;
     }
   }
 
@@ -1862,7 +1936,7 @@ export class CdpSession {
   }
 
   async click(target, options = {}) {
-    this.assertMayAct();
+    this.assertMayAct({ entering: true });
     await this.actAsFront();
     const token = crypto.randomUUID();
     const resolved = await this.resolvePointer(target, { inputProbe: token });
@@ -1906,17 +1980,43 @@ export class CdpSession {
 
   // Before input is handed to the browser. A tab that belonged to a watch
   // gets none once the watch has ended, also from an action that was
-  // still looking for its element at that moment.
-  assertMayAct() {
+  // still looking for its element at that moment. And the tab of a watch
+  // that acts gets none on a page outside the watch's pin: the page said
+  // where it was when the action looked for its element, and may have
+  // moved on since; this is where the browser last said the tab is. What
+  // is left is a page that moves in the instant between this and the
+  // browser taking the input.
+  //
+  // finishing is for what ends an input that was begun, a button or a key
+  // let go: it is not held to the pin, so that nothing begun inside it is
+  // left half done. A tab whose address the browser has not told this
+  // session counts as outside.
+  //
+  // entering is the check an action makes before anything else: refused
+  // there, it has sent nothing, and its error says so (NOTHING_SENT), which
+  // lets a reaction try its item again later. Refused further on, part of
+  // the action may have been sent.
+  assertMayAct({ finishing = false, entering = false } = {}) {
     if (this.background?.signal?.aborted) {
       throw new Error(
         "nothing is sent to this tab any more: the watch it was opened for has ended",
       );
     }
+    const pin = this.background?.pin;
+    if (
+      pin &&
+      !finishing &&
+      (this.topUrl === null || !insidePin(this.topUrl, pin))
+    ) {
+      throw Object.assign(
+        new Error(OUTSIDE_PIN),
+        entering ? { code: NOTHING_SENT } : {},
+      );
+    }
   }
 
   async hover(target) {
-    this.assertMayAct();
+    this.assertMayAct({ entering: true });
     await this.actAsFront();
     const resolved = await this.resolvePointer(target);
     if (!resolved.found) {
@@ -1938,7 +2038,7 @@ export class CdpSession {
   // mouse input, so drags are intercepted: when the page starts one, Chrome
   // hands over its data and the drag finishes with drag events instead.
   async drag(from, to, options = {}) {
-    this.assertMayAct();
+    this.assertMayAct({ entering: true });
     await this.actAsFront();
     const token = crypto.randomUUID();
     const source = await this.resolvePointer(from, { inputProbe: token });
@@ -1969,11 +2069,17 @@ export class CdpSession {
     const held = { button: "left", buttons: 1 };
     const release = { button: "left", buttons: 0, clickCount: 1 };
     let delivery;
+    let pressed = false;
     let released = false;
     try {
       delivery = await sendCheckedInput({
         send: async () => {
           await this.dispatchMouse("mouseMoved", source.point);
+          // Asked here as the press itself asks, so that a press that is
+          // refused leaves nothing to let go; sent or not, from the next
+          // line on there may be a button down.
+          this.assertMayAct();
+          pressed = true;
           await this.dispatchMouse("mousePressed", source.point, {
             ...held,
             clickCount: 1,
@@ -2008,8 +2114,8 @@ export class CdpSession {
       released = true;
     } finally {
       // A drag that failed partway must not leave the button down for the
-      // next action.
-      if (!released) {
+      // next action. One that never pressed has nothing to let go.
+      if (pressed && !released) {
         if (dragData) {
           await this.dispatchDrag("dragCancel", target.point, dragData).catch(
             () => {},
@@ -2037,6 +2143,7 @@ export class CdpSession {
   }
 
   async dispatchDrag(type, point, data) {
+    this.assertMayAct({ finishing: type === "dragCancel" });
     await this.send("Input.dispatchDragEvent", {
       type,
       x: point.x,
@@ -2046,7 +2153,7 @@ export class CdpSession {
   }
 
   async type(selector, text, options = {}) {
-    this.assertMayAct();
+    this.assertMayAct({ entering: true });
     await this.actAsFront();
     const token = crypto.randomUUID();
     const prepared = await this.runPageAction(
@@ -2119,6 +2226,7 @@ export class CdpSession {
   // Sets files on a file input, or, for a button that opens a file chooser
   // from script, intercepts the chooser its click opens.
   async uploadFiles(selector, files) {
+    this.assertMayAct({ entering: true });
     const token = crypto.randomUUID();
     const target = await this.runPageAction({
       action: "file_input",
@@ -2151,6 +2259,7 @@ export class CdpSession {
       const objectId = handle.result?.objectId;
       try {
         assertFileInput(target, files);
+        this.assertMayAct();
         await this.send(
           "DOM.setFileInputFiles",
           { files, objectId },
@@ -2215,6 +2324,7 @@ export class CdpSession {
           `The file chooser "${selector}" opened takes one file, not ${files.length}`,
         );
       }
+      this.assertMayAct();
       await this.send(
         "DOM.setFileInputFiles",
         { files, backendNodeId: opened.backendNodeId },
@@ -2529,7 +2639,7 @@ export class CdpSession {
   }
 
   async select(selector, options = {}) {
-    this.assertMayAct();
+    this.assertMayAct({ entering: true });
     return this.runPageAction(
       {
         action: "select",
@@ -2542,7 +2652,7 @@ export class CdpSession {
   }
 
   async pressKey(key, selector = null) {
-    this.assertMayAct();
+    this.assertMayAct({ entering: true });
     await this.actAsFront();
     const events = buildCdpKeyEvents(key);
     const token = crypto.randomUUID();
@@ -2579,8 +2689,8 @@ export class CdpSession {
   // wheel there, which scrolls whatever is under the pointer, such as a list
   // inside the page.
   async scroll(options = {}) {
+    this.assertMayAct({ entering: true });
     if (wheelScroll(options)) {
-      this.assertMayAct();
       await this.actAsFront();
       const target = options.selector ?? { x: options.x, y: options.y };
       const resolved = await this.resolvePointer(target);
