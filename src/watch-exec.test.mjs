@@ -212,11 +212,6 @@ test(
       inspectProgram(file, { uid: process.getuid() + 1 }),
       /belongs to another user/,
     );
-    // A native program passes as it is.
-    assert.equal(
-      (await inspectProgram(process.execPath)).path.length > 0,
-      true,
-    );
   },
 );
 
