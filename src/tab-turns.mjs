@@ -48,6 +48,14 @@ export function callIsOver() {
   return store?.kind === "call" && store.ended === true;
 }
 
+// Whether such a rest may no longer even let go of what it has down: the
+// moment its call stayed on its tabs for that has passed, and a reaction
+// may have the tab.
+export function callHoldGone() {
+  const store = context.getStore();
+  return store?.kind === "call" && store.root.holdGone === true;
+}
+
 // Notes that the call running here has a button or keys down, on a tab it
 // is on. What it returns says they were let go. A call whose work ends
 // with something still down stays on its tabs until that is let go, or a
@@ -163,7 +171,11 @@ export class TabTurns {
             store.released.push(resolve);
           }),
           new Promise((resolve) => {
-            timer = setTimeout(resolve, heldMs);
+            timer = setTimeout(() => {
+              // Not let go in time: it is not let go later either.
+              store.holdGone = true;
+              resolve();
+            }, heldMs);
             timer.unref?.();
           }),
         ]).then(() => {

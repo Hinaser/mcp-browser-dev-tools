@@ -35,6 +35,7 @@ import { buildCdpKeyEvents } from "./keyboard.mjs";
 import { withinUrlPrefix } from "./url-prefix.mjs";
 import { sendCheckedInput } from "./input-delivery.mjs";
 import {
+  callHoldGone,
   callIsOver,
   currentReaction,
   inputHeld,
@@ -2070,7 +2071,7 @@ export class CdpSession {
     // What a call left running once its work had ended begins nothing
     // more: the tab may be a reaction's by now. A button or a key it has
     // down is still let go.
-    if (!finishing && callIsOver()) {
+    if (callIsOver() && (!finishing || callHoldGone())) {
       throw new Error(CALL_OVER);
     }
     if (fence?.signal?.aborted) {
@@ -2131,6 +2132,14 @@ export class CdpSession {
       return target;
     }
 
+    // Asked again: finding where to drop took a moment, and nothing is
+    // set up on the tab for what may no longer act there.
+    try {
+      this.assertMayAct();
+    } catch (error) {
+      await this.readInputProbe(token, true, from);
+      throw error;
+    }
     await this.send("Input.setInterceptDrags", { enabled: true });
     let dragData = null;
     const intercepted = this.createEventWaiter(
@@ -2151,7 +2160,7 @@ export class CdpSession {
     let released = false;
     // The drag's own hold: its call stays on the tab from the press to
     // the last try at letting the button go.
-    const letGo = inputHeld();
+    let letGo = null;
     try {
       delivery = await sendCheckedInput({
         send: async () => {
@@ -2161,6 +2170,7 @@ export class CdpSession {
           // line on there may be a button down.
           this.assertMayAct();
           pressed = true;
+          letGo ??= inputHeld();
           await this.dispatchMouse("mousePressed", source.point, {
             ...held,
             clickCount: 1,
@@ -2206,7 +2216,7 @@ export class CdpSession {
           () => {},
         );
       }
-      letGo();
+      letGo?.();
       intercepted.cancel();
       await this.send("Input.setInterceptDrags", { enabled: false }).catch(
         () => {},

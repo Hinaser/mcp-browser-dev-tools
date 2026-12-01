@@ -6,6 +6,7 @@ import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { callTool, createFakeManager } from "./mcp-test-support.mjs";
 import {
   TabTurns,
+  callHoldGone,
   callIsOver,
   currentCall,
   currentReaction,
@@ -516,11 +517,16 @@ test("a call whose work ends with a button down stays on its tab until the butto
   (await taking).release();
   assert.equal(turns.tabs.size, 0);
 
-  // A release that never comes holds the tab for the moment only.
+  // A release that never comes holds the tab for the moment only, and
+  // what is left of the call may not let go after that either.
+  let rest;
+  const answered = gate();
   await turns.runCall(
     async () => {
       turns.enter("tab-1");
       inputHeld();
+      assert.equal(callHoldGone(), false);
+      rest = answered.promise.then(() => callHoldGone());
     },
     { heldMs: 40 },
   );
@@ -528,6 +534,9 @@ test("a call whose work ends with a button down stays on its tab until the butto
   (await turns.take("tab-1")).release();
   assert.ok(Date.now() - startedAt >= 30, "held for the moment");
   assert.ok(Date.now() - startedAt < 1000, "and not for longer");
+  answered.open();
+  assert.equal(await rest, true);
+  assert.equal(callHoldGone(), false);
 
   // Let go before the call's work ended: nothing is held.
   await turns.runCall(async () => {
