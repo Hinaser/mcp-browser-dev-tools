@@ -869,6 +869,8 @@ test('with "afterGap": "fire", a watcher started again reports what came while i
     {},
     { stateDir, adapter: tab(() => [item("e1"), item("e2")]) },
   );
+  // Armed first, however long that takes on a slow machine.
+  await settled(second);
   await sleep(60);
   second.signal();
   assert.equal(await second.done, 0);
@@ -884,6 +886,8 @@ test('with "afterGap": "fire", a watcher started again reports what came while i
     {},
     { stateDir, adapter: tab(() => [item("e1"), item("e2")]) },
   );
+  // Armed first, however long that takes on a slow machine.
+  await settled(third);
   await sleep(60);
   third.signal();
   assert.equal(await third.done, 0);
@@ -909,7 +913,9 @@ test("a line that was not taken is reported again at the next start", async (t) 
     {},
     { stateDir, adapter: tab(() => [item("e1")]) },
   );
-  await sleep(60);
+  // Waited for, not for a fixed moment: a slow machine has taken longer
+  // than that to arm the watch.
+  await until(() => second.out.types().includes("event"), "the late event");
   second.signal();
   assert.equal(await second.done, 0);
   assert.deepEqual(second.out.types(), ["armed", "event", "ended"]);
@@ -992,6 +998,8 @@ test("a trigger the file changed starts fresh, and the others go on", async (t) 
       adapter: tab((name) => [item(name === "rows" ? "e1" : "n1")]),
     },
   );
+  // Armed first, however long that takes on a slow machine.
+  await settled(second);
   await sleep(60);
   second.signal();
   assert.equal(await second.done, 0);
@@ -1103,6 +1111,8 @@ test("a reaction's key is on disk before its first action is sent", async (t) =>
       ),
     },
   );
+  // Armed first, however long that takes on a slow machine.
+  await settled(second);
   await sleep(60);
   second.signal();
   assert.equal(await second.done, 0);
