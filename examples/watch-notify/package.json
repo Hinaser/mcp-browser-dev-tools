@@ -1,7 +1,7 @@
 {
   "name": "watch-notify-example",
   "private": true,
-  "description": "A program for \"on\" in a watch file that turns the watcher's lines into notifications worth reading.",
+  "description": "A program for \"on\" in a watch file that turns the watcher's lines into notifications worth reading. The dependency is needed only with \"decide\": \"api\".",
   "type": "module",
   "engines": {
     "node": ">=24"

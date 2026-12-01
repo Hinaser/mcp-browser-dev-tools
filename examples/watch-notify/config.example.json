@@ -1,6 +1,9 @@
 {
   "notes": "/Users/me/watch-notify/notes.md",
-  "model": "claude-opus-5-5",
-  "send": { "type": "ntfy", "topic": "a-long-random-topic-name-only-you-know" },
+  "decide": "claude-code",
+  "send": {
+    "type": "ntfy",
+    "topic": "a-long-random-topic-name-only-you-know"
+  },
   "log": "/Users/me/watch-notify/decisions.log"
 }
