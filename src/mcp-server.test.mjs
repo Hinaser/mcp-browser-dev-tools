@@ -1899,7 +1899,7 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // tab, and 150 for reactions), and from 30,400 for reactions on an
     // attached tab (220). Those three are not in the default list, so
     // only a server set to list everything pays for them.
-    JSON.stringify(tools).length <= 30_625,
+    JSON.stringify(tools).length <= 30_850,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

@@ -101,6 +101,7 @@ Arming arguments:
 | `ready`, `readyTimeoutMs` | What to wait for before the first look (default 10000 ms, at most 60000).                                                                                  |
 | `triggers`                | At least one, at most 5.                                                                                                                                   |
 | `reactions`               | `"act"`, where the owner allowed it.                                                                                                                       |
+| `once`                    | Default `true`: the watch ends with the reading that reports its first item (`ended: "once"`). `false`: it reports every new item until `unwatch`.         |
 
 Pulling: `{ "since": "<cursor>", "timeoutMs": 30000 }` (at most 600000). `unwatch { "name" }` ends a watch; `list_watches {}` lists them.
 
@@ -109,7 +110,7 @@ Pulling: `{ "since": "<cursor>", "timeoutMs": 30000 }` (at most 600000). `unwatc
 | A trigger fired | `trigger`, `fields`; `returned` after a `return` step; `handled: true` when its steps acted         |
 | A fault         | `fault`: `{ "trigger", "kind", ... }`                                                               |
 | Dropped         | `dropped`: a count. The queue was full: 100 unacknowledged events, 256 KB, or one event over 32 KB. |
-| Ended           | `ended`: `"idle"`, `"tab"`, `"faults"` or `"readings"`. The last event.                             |
+| Ended           | `ended`: `"once"`, `"idle"`, `"tab"`, `"faults"` or `"readings"`. The last event.                   |
 
 Every event has `seq` and `at`.
 
@@ -119,5 +120,5 @@ A watch reads its tab only while the tab is on the origin it was armed on (and i
 
 - 5 handlers or triggers per list; 20 steps each; 500 items read per look.
 - 20 live watches per server, 5 of them with a tab of their own.
-- A watch ends after 10 minutes without a pull, and when its tab, its browser or the server goes.
+- A watch ends with its first item unless `"once": false`, after 10 minutes without a pull, and when its tab, its browser or the server goes.
 - Chrome and Edge get a signal when the page changes. Firefox is read every two seconds (`wakeups: false`), cannot run a watch that acts, and is not supported by the command.

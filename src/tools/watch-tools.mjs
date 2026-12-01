@@ -10,7 +10,8 @@ import {
 const READY_SCHEMA = conditionSchema({ expression: false });
 
 // Watches that outlive a call (see watches.mjs). They read a tab and queue
-// what fires, and run no command. One armed with reactions: "act" on a tab
+// what fires, and run no command. One is used up by its first item unless
+// it is armed with once: false. One armed with reactions: "act" on a tab
 // of its own also acts inside the items that fire.
 export function watchTools(server) {
   const watches = server.watches;
@@ -21,7 +22,7 @@ export function watchTools(server) {
         definition: {
           name: "watch",
           description:
-            'Watch a tab across calls for items to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read (unless reactions), when it changes; fields are page text. Ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet.',
+            'Watch a tab across calls for an item to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read (unless reactions), when it changes; fields are page text. Its first item uses the watch up (ended "once"); once: false keeps it reporting every new item, which arming again does not: that misses what came in between. Also ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet.',
           inputSchema: {
             type: "object",
             properties: {
@@ -52,6 +53,10 @@ export function watchTools(server) {
                 description:
                   'On tab "own", if the server allows it: steps may also click, hover, type, select in the item. The page then reads as visible and focused. On tab "attached" only where the server allows that too: reactions run between calls on the tab (to react during one, give it handlers), its confirms are dismissed, and focus can move, so name the element in every call there.',
               },
+              once: {
+                type: "boolean",
+                description: "Default true.",
+              },
               since: { type: "string" },
               timeoutMs: {
                 type: "integer",
@@ -76,6 +81,9 @@ export function watchTools(server) {
           if (watchCallMode(args) === "pull") {
             return watches.pull(args, options);
           }
+          // A watch armed through the tool is a wait for one thing unless
+          // it says otherwise: its first item uses it up.
+          const once = args.once ?? true;
           if (args.tab === "own") {
             // The browser to open the tab in, as new_tab chooses it: named
             // only on a server that runs both.
@@ -110,6 +118,7 @@ export function watchTools(server) {
             return watches.arm(
               {
                 ...args,
+                once,
                 browserFamily: requestedBrowserFamily(
                   configured,
                   args.browserFamily,
@@ -123,6 +132,7 @@ export function watchTools(server) {
           return watches.arm(
             {
               ...args,
+              once,
               sessionId: args.sessionId ?? server.defaultSessionId(),
             },
             options,

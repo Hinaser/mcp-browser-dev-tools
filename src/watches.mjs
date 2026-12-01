@@ -113,6 +113,7 @@ const ARM_FIELDS = [
   "urlPrefix",
   "browserFamily",
   "reactions",
+  "once",
 ];
 
 const MAX_URL_PREFIX = 2000;
@@ -456,6 +457,9 @@ export class WatchRegistry {
         `readyTimeoutMs must be a whole number from 1 to ${MAX_READY_TIMEOUT_MS}`,
       );
     }
+    if (args.once !== undefined && typeof args.once !== "boolean") {
+      throw new Error("once must be true or false");
+    }
     const readyTimeoutMs = args.readyTimeoutMs ?? DEFAULT_READY_TIMEOUT_MS;
     if (args.ready !== undefined) {
       validateValue("arguments.ready", args.ready, READY_SCHEMA);
@@ -474,11 +478,16 @@ export class WatchRegistry {
       own,
       urlPrefix,
       acting,
+      // Used up by the reading that reports its first item. The registry
+      // keeps a watch unless it is told this; the watch tool tells it by
+      // default.
+      once: args.once === true,
       // The arguments after defaults: two calls that mean the same watch
       // compare equal however they were written.
       definition: JSON.stringify({
         ...(own ? { own, readyTimeoutMs } : { sessionId }),
         ...(acting ? { reactions: "act" } : {}),
+        ...(args.once === true ? { once: true } : {}),
         urlPrefix,
         triggers,
         ready: readyAfterDefaults,
@@ -495,6 +504,7 @@ export class WatchRegistry {
       ...(watch.own ? { tab: "own", targetId: watch.own.targetId } : {}),
       ...(watch.urlPrefix ? { urlPrefix: watch.urlPrefix } : {}),
       ...(watch.acting ? { reactions: "act" } : {}),
+      ...(watch.once ? { once: true } : {}),
       ...(watch.wakeups ? {} : { wakeups: false }),
     };
   }
@@ -523,7 +533,7 @@ export class WatchRegistry {
   async arm(args, { signal, dry = false, memory = null } = {}) {
     let sessionId = args.sessionId;
     const prepared = this.prepare(args, sessionId);
-    const { triggers, ready, loadTimeoutMs, own, acting, definition } =
+    const { triggers, ready, loadTimeoutMs, own, acting, once, definition } =
       prepared;
     // On an attached tab a watch that acts with no urlPrefix is pinned to
     // where the tab is, which is known only once the browser was asked.
@@ -950,6 +960,10 @@ export class WatchRegistry {
         origin,
         urlPrefix,
         acting,
+        once,
+        // Whether a trigger has reported an item: for a watch that is
+        // used up by that, the reading it happened in is its last.
+        fired: false,
         own: ownTab,
         actingTab,
         armedAt: new Date().toISOString(),
@@ -994,7 +1008,10 @@ export class WatchRegistry {
             { trigger, ...detail },
             // A report is kept as seen once it was taken; what a reaction
             // acted on was written down before it acted.
-            { memo: memory && detail.handled !== true ? memo : null },
+            {
+              memo: memory && detail.handled !== true ? memo : null,
+              item: true,
+            },
           ),
         // A fault that turns a trigger off is never dropped for a full
         // queue: there is at most one per trigger.
@@ -1117,6 +1134,9 @@ export class WatchRegistry {
         }
       });
       this.plan(watch);
+      // What was there at the first reading and was asked to be reported
+      // (existing: "fire") is its event: it is used up by arming.
+      this.endIfUsedUp(watch);
       return { armed: true, ...this.describe(watch) };
     } catch (error) {
       // Nothing is left of a watch that was not armed: no reading, no page
@@ -1287,6 +1307,10 @@ export class WatchRegistry {
     if (watch.state !== "watching") {
       return;
     }
+    // Also when the reading failed after it had reported an item.
+    if (this.endIfUsedUp(watch)) {
+      return;
+    }
     if (failure) {
       watch.failed += 1;
       if (!this.sessionAlive(watch)) {
@@ -1305,9 +1329,22 @@ export class WatchRegistry {
     }
   }
 
+  // A watch that is used up by its first item ends with the reading that
+  // reported one: every item that reading found is in the queue, nothing
+  // is read after it, and a watch that acts has acted for the last time.
+  endIfUsedUp(watch) {
+    if (!watch.once || !watch.fired || watch.state !== "watching") {
+      return false;
+    }
+    this.end(watch, "once");
+    return true;
+  }
+
   // Adds an event, or counts it as dropped when the queue is full. always
-  // is for the events that are outside the caps.
-  enqueue(watch, body, { always = false, memo = null } = {}) {
+  // is for the events that are outside the caps. item says the event is a
+  // trigger's report of an item: one that is taken into the queue is what
+  // uses a once watch up, and one that is dropped is not.
+  enqueue(watch, body, { always = false, memo = null, item = false } = {}) {
     if (watch.state === "ended") {
       // Nobody will be told of it: where keys are kept, it is new again.
       memo?.entry.seen.delete(memo.id);
@@ -1339,6 +1376,11 @@ export class WatchRegistry {
     if (!always) {
       watch.cappedEvents += 1;
       watch.cappedBytes += size;
+    }
+    // Before a waiting pull is answered with it: the reply says whether
+    // anything more will be read.
+    if (item) {
+      watch.fired = true;
     }
     this.deliver(watch);
   }
@@ -1388,6 +1430,7 @@ export class WatchRegistry {
       event: entry.event,
       cursor: this.cursor(watch, entry.event.seq),
       queued: watch.queue.length - 1,
+      ...this.over(watch),
       // For a caller that gave the watch a memory: which key of which
       // trigger the event is the report of.
       ...(entry.memo
@@ -1399,6 +1442,16 @@ export class WatchRegistry {
           }
         : {}),
     };
+  }
+
+  // What a pull's reply says when nothing more will be read: the watch
+  // has ended, or is one that its first item uses up and has reported one.
+  over(watch) {
+    return watch.state === "ended" ||
+      watch.ending ||
+      (watch.once && watch.fired)
+      ? { watching: false }
+      : {};
   }
 
   // Hands the next event to a pull that waits for one.
@@ -1504,6 +1557,7 @@ export class WatchRegistry {
             timedOut: true,
             cursor: this.cursor(watch, watch.acked),
             queued: 0,
+            ...this.over(watch),
           });
         }, timeoutMs),
       };
@@ -1545,6 +1599,9 @@ export class WatchRegistry {
     if (watch.state !== "watching") {
       return;
     }
+    // Known before its ended event is handed to a pull that waits: that
+    // reply says nothing more will be read, as a later one does.
+    watch.ending = true;
     this.enqueue(
       watch,
       {
@@ -1638,6 +1695,7 @@ export class WatchRegistry {
           watch.state === "ended" ? "ended" : watch.away ? "away" : "watching",
         ...(watch.own ? { tab: "own", targetId: watch.own.targetId } : {}),
         ...(watch.urlPrefix ? { urlPrefix: watch.urlPrefix } : {}),
+        ...(watch.once ? { once: true } : {}),
         ...(watch.acting
           ? {
               reactions: "act",

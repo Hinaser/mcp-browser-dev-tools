@@ -11,12 +11,12 @@ Picking the right one is most of the work, so start here.
 
 ## Which one
 
-| The situation                                                                                                     | Use                                       | Lives for                                     |
-| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | --------------------------------------------- |
-| Something may pop up and get in the way while a batch of steps runs (a cookie banner, a survey, a session dialog) | `handlers` on `run_steps`                 | one call                                      |
-| A batch ends with a wait for a result (deployed, paid, replied), a minute or so                                   | the `watch` step inside `run_steps`       | one call, repeatable                          |
-| You want to hear about new items (a mail, a row, a failed build) while you go on with other work                  | the `watch` tool, pulled with a cursor    | until `unwatch`, or 10 minutes without a pull |
-| It should keep going with no agent at all: overnight, as a service, or to run a program on each event             | the `mcp-browser-dev-tools watch` command | until stopped                                 |
+| The situation                                                                                                     | Use                                       | Lives for                                                                            |
+| ----------------------------------------------------------------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------ |
+| Something may pop up and get in the way while a batch of steps runs (a cookie banner, a survey, a session dialog) | `handlers` on `run_steps`                 | one call                                                                             |
+| A batch ends with a wait for a result (deployed, paid, replied), a minute or so                                   | the `watch` step inside `run_steps`       | one call, repeatable                                                                 |
+| You want to hear about new items (a mail, a row, a failed build) while you go on with other work                  | the `watch` tool, pulled with a cursor    | its first item (with `"once": false`: until `unwatch`), or 10 minutes without a pull |
+| It should keep going with no agent at all: overnight, as a service, or to run a program on each event             | the `mcp-browser-dev-tools watch` command | until stopped                                                                        |
 
 Two rules of thumb:
 
@@ -146,7 +146,9 @@ Arm it, keep the `cursor`, and pull when you like:
 - **Give `ready`** whenever the list may not have rendered yet. A list that is read while empty becomes the baseline, and then everything in it is "new".
 - Each pull returns one event, or `timedOut`. Pass the returned `cursor` as the next `since`: that is what acknowledges the event. Pulling again with the old cursor returns the same event, so a lost reply costs nothing.
 - Events are a trigger firing (`trigger`, `fields`), a `fault`, `dropped`, or `ended`. Tell the user about faults and endings: a trigger that was turned off is a watch that has gone quiet for a reason.
-- **End it with `unwatch`** when the task is done. It also ends by itself after 10 minutes without a pull, and when the server exits (which it does when its client closes), so it is no way to watch overnight: that is the command's job.
+- **A watch is used up by its first item** (from the version after 0.6.0-beta.4; before that it reported every item). The pull that returns the item says `"watching": false`; what else that reading found follows (two mails that arrived together are two events), then `ended: "once"`, and nothing needs an `unwatch`. That is right for "tell me when X happens".
+- **Arm it with `"once": false` when every item matters** (each request mail, each failed build). Do not get there by arming a used-up watch again after each event: what arrived in between is part of the new baseline and is never reported.
+- **End a kept watch with `unwatch`** when the task is done. Any watch also ends by itself after 10 minutes without a pull, and when the server exits (which it does when its client closes), so it is no way to watch overnight: that is the command's job.
 - `list_watches` shows what is armed, which triggers are off, and whether a watch is `away`.
 
 ### Letting a watch act

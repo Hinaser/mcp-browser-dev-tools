@@ -8,6 +8,15 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- A watch armed with the `watch` tool is used up by its first item: the
+  reading that reports one is its last, its tab of its own is closed,
+  and its last event is `ended: "once"`. Until now it reported every new
+  item until `unwatch`; arm it with `"once": false` for that. From the
+  first item on, a pull's reply says `"watching": false`. The `watch`
+  step and the `watch` command are as before.
+
 ## [0.6.0-beta.4] - 2026-12-02
 
 The fourth beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
