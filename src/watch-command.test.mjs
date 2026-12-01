@@ -3010,3 +3010,46 @@ test("a fault line that stdout had not taken when the watcher ended is counted a
   // on.fault was not started for it.
   assert.equal(started.length, 1);
 });
+
+test("--reconnect without kept keys carries a key that left, where its trigger never reports a key twice", async (t) => {
+  const file = await programFile(t);
+  const never = {
+    ...rows,
+    triggers: [{ ...rows.triggers[0], refire: "never" }],
+    on: { event: { exec: [file] } },
+  };
+  const returning = { ...rows, on: { event: { exec: [file] } } };
+  // e1 gets its program, is seen to leave, the tab is lost, and e1 shows
+  // up after the new tab's baseline: how many events for it in all.
+  const eventsFor = async (definition) => {
+    const present = [];
+    const adapter = tab(() => present);
+    const { spawn, started } = programRuns();
+    const run = await start(
+      t,
+      definition,
+      { ...allowed(definition), reconnect: true },
+      { spawnProgram: spawn, adapter, limits: SOON },
+    );
+    await settled(run);
+    present.push(item("e1"));
+    await run.change();
+    started[0].exit(0);
+    present.length = 0;
+    await run.change();
+    lose(adapter, "own-1");
+    await until(() => run.out.types().includes("recovered"), "recovered");
+    present.push(item("e1"));
+    await run.change();
+    await sleep(40);
+    for (const program of started.slice(1)) {
+      program.exit(0);
+    }
+    run.signal();
+    assert.equal(await run.done, 0);
+    return run.out.types().filter((type) => type === "event").length;
+  };
+  assert.equal(await eventsFor(never), 1);
+  // Under onReturn a key that left and came back is a new appearance.
+  assert.equal(await eventsFor(returning), 2);
+});

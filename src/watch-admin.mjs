@@ -111,9 +111,11 @@ export async function runWatchAdmin({
         }
         if (holder.instance && holder.instance === said) {
           instance = said;
-          if (holder.stopWithin !== null) {
-            runsPrograms = true;
-            waitMs = now ? stopNowWaitMs : holder.stopWithin * 1000;
+          runsPrograms = holder.stopWithin !== null;
+          if (now) {
+            waitMs = stopNowWaitMs;
+          } else if (runsPrograms) {
+            waitMs = holder.stopWithin * 1000;
           }
           break;
         }

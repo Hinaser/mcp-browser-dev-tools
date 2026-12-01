@@ -327,19 +327,22 @@ process.stdin.on("end", () => {
   assert.deepEqual(got.args, ["--inbox", "a b", "$HOME", ";", "%PATH%"]);
   assert.equal(await realpath(got.cwd), await realpath(directory));
   // The environment it was given, as it was, and nothing of the
-  // watcher's beside it. (The system adds variables of its own: one on
-  // macOS, and on Windows the few a program cannot do without.)
+  // watcher's beside it. The system adds variables of its own: one on
+  // macOS, on Windows the few a program cannot do without, and none on
+  // Linux.
+  const added =
+    {
+      darwin: /^__CF/,
+      win32:
+        /^(HOMEDRIVE|HOMEPATH|LOGONSERVER|PATH|SYSTEMDRIVE|SYSTEMROOT|TEMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i,
+    }[process.platform] ?? /^$/;
   for (const [name, value] of Object.entries(given)) {
     assert.equal(got.env[name], value, name);
   }
   assert.equal(got.env.WATCH_EXEC_NOT_GIVEN, undefined);
   assert.deepEqual(
     Object.keys(got.env).filter(
-      (name) =>
-        !(name in given) &&
-        !/^(__CF.*|HOMEDRIVE|HOMEPATH|LOGONSERVER|PATH|SYSTEMDRIVE|SYSTEMROOT|TEMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i.test(
-          name,
-        ),
+      (name) => !(name in given) && !added.test(name),
     ),
     [],
   );
@@ -388,7 +391,9 @@ if (process.argv[3] !== "child") {
   const child = spawn(process.execPath, [process.argv[1], process.argv[2], "child"], { stdio: "ignore" });
   writeFileSync(process.argv[2], JSON.stringify([process.pid, child.pid]));
 }
-setInterval(() => {}, 1000);
+// Longer than the test looks, and not for ever: nothing is left behind
+// where the test fails, or where a system does not end the child.
+setTimeout(() => {}, 20_000);
 `,
   );
   const started = Date.now();
@@ -396,13 +401,6 @@ setInterval(() => {}, 1000);
   assert.deepEqual(await program.done, { ok: false, reason: "timeout" });
   assert.equal(Date.now() - started < 5000, true);
   const [parent, child] = JSON.parse(await readFile(pids, "utf8"));
-  t.after(() => {
-    try {
-      process.kill(child, "SIGKILL");
-    } catch {
-      // Gone, as it should be.
-    }
-  });
   for (
     let waited = 0;
     waited < 3000 && (alive(parent) || (!windows && alive(child)));
@@ -411,8 +409,11 @@ setInterval(() => {}, 1000);
     await sleep(20);
   }
   assert.equal(alive(parent), false);
-  // On Windows only the program itself is ended.
-  assert.equal(alive(child), windows);
+  // On Windows only the program itself is ended: whether what it started
+  // goes with it is the program's own affair (Node's children do).
+  if (!windows) {
+    assert.equal(alive(child), false);
+  }
 });
 
 test("a program that exits 0 after its time was up still timed out, and end() says stopped", async (t) => {

@@ -739,14 +739,22 @@ export async function runWatchCommand({
   // showed it a moment after the new tab's baseline was taken. Nothing
   // else: what is on the new page is the baseline.
   // Where the file has on.event, the keys whose event line was taken go
-  // on the same way while they are still on the page: their program ran
-  // or waits, and is not to run again for the same appearance.
+  // on the same way while their item has not been seen to leave: their
+  // program ran or waits, and is not to run again for the same
+  // appearance.
   const lineKeys = prepared.triggers.map(() => new Set());
   const guardsOnly = (left) => ({
     entries: prepared.triggers.map((trigger, index) => {
-      const here = new Set(left?.[index]?.here ?? []);
+      // A key that was seen to leave is new when it comes back, unless
+      // its trigger never reports a key twice.
+      const known = new Set([
+        ...(left?.[index]?.here ?? []),
+        ...((trigger.refire ?? "onReturn") === "never"
+          ? (left?.[index]?.gone ?? [])
+          : []),
+      ]);
       for (const id of lineKeys[index]) {
-        if (!here.has(id)) {
+        if (!known.has(id)) {
           lineKeys[index].delete(id);
         }
       }
@@ -956,6 +964,8 @@ export async function runWatchCommand({
         unrun += 1;
         return;
       }
+      // A request that came while that was written is heard now.
+      heardStop(await stopAsked());
       if (ending) {
         // The command began to end while that was written: no program
         // is started now, and the key is taken off the disk again.
@@ -1486,6 +1496,7 @@ export async function runWatchCommand({
         );
         return;
       }
+      heardStop(await stopAsked());
       if (stopNow) {
         // Told to stop now while that was written.
         await remembered.ended().catch(() => {});
