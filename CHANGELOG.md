@@ -27,7 +27,9 @@ release history retroactively.
   background tab that the watch reads while the agent works elsewhere, and
   closes when the watch ends. It must end up on the origin it was sent to,
   so a redirect to a sign-in page fails arming and says where it went. No
-  tool called without a `sessionId` lands on such a tab.
+  tool called without a `sessionId` lands on such a tab, and a `confirm`
+  dialog raised there is dismissed, not accepted as in an attached tab (the
+  release audit found that a watch that only reads was saying yes to them).
 - `urlPrefix` on a watch, for either kind of tab: readings are taken only
   on pages at or under that URL's path, checked by the page before it
   reads.

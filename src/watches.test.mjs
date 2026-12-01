@@ -923,6 +923,12 @@ test("a watch with a tab of its own opens it in the background and closes it", a
   assert.equal(armed.targetId, "own-1");
   assert.equal(armed.sessionId, "session-of-own-1");
   assert.equal(armed.origin, "https://example.com");
+  // A confirm in a tab nobody is looking at is dismissed, from before the
+  // page loads: nobody asked the watch to say yes.
+  assert.deepEqual(adapter.dialogs, [
+    { sessionId: "session-of-own-1", confirm: "dismiss" },
+    "navigate",
+  ]);
   // With no ready, the tab's load is all that is waited for.
   assert.deepEqual(waits, []);
   assert.equal(watches.ownsSession("session-of-own-1"), true);
