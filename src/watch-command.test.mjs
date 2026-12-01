@@ -1300,3 +1300,262 @@ test("no alive line comes before armed, however long the first save takes", asyn
   assert.equal(await run.done, 0);
   assert.equal(run.out.types()[0], "armed");
 });
+
+// --reconnect. A tab is lost when the fake browser no longer lists its
+// session; the waits are short.
+const SOON = {
+  reconnectMs: 10,
+  reconnectMaxMs: 40,
+  rearmMs: 20,
+  rearmMaxMs: 80,
+};
+// (The watch then closes the tab it lost, which the fake notes again.)
+const lose = (adapter, targetId) => adapter.closed.push(targetId);
+const closedTabs = (adapter) => [...new Set(adapter.closed)].sort();
+const until = async (condition, what) => {
+  for (let waited = 0; waited < 2000; waited += 5) {
+    if (condition()) {
+      return;
+    }
+    await sleep(5);
+  }
+  throw new Error(`never: ${what}`);
+};
+
+test("--reconnect opens a fresh tab when its tab goes, and the numbers go on", async (t) => {
+  const present = [item("e1")];
+  const adapter = tab(() => present);
+  const run = await start(
+    t,
+    // A trigger that reports what is there at a start does not report
+    // the list again for a lost tab.
+    { ...rows, triggers: [{ ...rows.triggers[0], existing: "fire" }] },
+    { reconnect: true },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  present.push(item("e2"));
+  await run.change();
+  lose(adapter, "own-1");
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  // What is on the new page is its baseline; what comes then is reported.
+  present.push(item("e3"));
+  await run.change();
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.deepEqual(bare(run.out.state.lines, ["fields", "origin"]), [
+    { type: "armed" },
+    { type: "event", seq: 1, trigger: "rows" },
+    { type: "event", seq: 2, trigger: "rows" },
+    { type: "fault", seq: 3, fault: { kind: "tab-lost" } },
+    { type: "recovered", seq: 4 },
+    { type: "event", seq: 5, trigger: "rows" },
+    { type: "ended", reason: "stopped" },
+  ]);
+  assert.deepEqual(run.out.state.lines[5].fields, { text: "text of e3" });
+  assert.equal(run.out.state.lines[4].origin, "https://example.com");
+  assert.deepEqual(
+    adapter.opened.map(({ background }) => background),
+    [true, true],
+  );
+  assert.deepEqual(closedTabs(adapter), ["own-1", "own-2"]);
+  assert.match(
+    run.notices.join(""),
+    /its tab or the browser went; reconnecting/,
+  );
+  assert.match(run.notices.join(""), /watching again/);
+  assert.doesNotMatch(run.notices.join(""), /example\.com|text of/);
+});
+
+test("--reconnect with saved keys reports what came while the tab was gone", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const present = [item("e1")];
+  const adapter = tab(() => present);
+  const run = await start(
+    t,
+    kept,
+    { reconnect: true },
+    { stateDir, adapter, limits: SOON },
+  );
+  await settled();
+  lose(adapter, "own-1");
+  present.push(item("e2"));
+  await until(() => run.out.types().includes("event"), "the late event");
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.deepEqual(bare(run.out.state.lines, ["origin", "afterGap"]), [
+    { type: "armed" },
+    { type: "fault", seq: 1, fault: { kind: "tab-lost" } },
+    { type: "recovered", seq: 2 },
+    {
+      type: "event",
+      seq: 3,
+      trigger: "rows",
+      fields: { text: "text of e2" },
+      late: true,
+    },
+    { type: "ended", reason: "stopped" },
+  ]);
+  // Both are seen now: a start after this reports neither.
+  const saved = JSON.parse(
+    await readFile(path.join(nameDirectory(stateDir), "state.json"), "utf8"),
+  );
+  assert.equal(saved.triggers.rows.here.length, 2);
+});
+
+test("--reconnect waits for a browser that is gone, and says that it is not watching", async (t) => {
+  const adapter = tab(() => []);
+  let away = false;
+  let asked = 0;
+  const status = adapter.getBrowserStatus.bind(adapter);
+  adapter.getBrowserStatus = async () => {
+    asked += 1;
+    return away ? { available: false } : status();
+  };
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true, heartbeat: "1" },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  away = true;
+  lose(adapter, "own-1");
+  await until(() => run.out.types().includes("fault"), "the fault");
+  const before = asked;
+  await sleep(1600);
+  // Asked again and again, no tab opened meanwhile, and the heartbeat
+  // says that nothing is being watched.
+  assert.ok(asked > before + 3);
+  assert.equal(adapter.opened.length, 1);
+  const alive = run.out.state.lines.filter(({ type }) => type === "alive");
+  assert.ok(alive.length > 0);
+  assert.ok(alive.every((line) => line.watching === false));
+
+  away = false;
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  assert.equal(adapter.opened.length, 2);
+  await sleep(1600);
+  assert.equal(run.out.state.lines.at(-1).type, "alive");
+  assert.equal(run.out.state.lines.at(-1).watching, undefined);
+  run.signal();
+  assert.equal(await run.done, 0);
+});
+
+test("--reconnect tries again when the new tab cannot be armed, and closes each tab it tried", async (t) => {
+  const adapter = tab(() => []);
+  let elsewhere = false;
+  adapter.getPageState = async () => ({
+    url: elsewhere
+      ? "https://login.example/sign-in?next=inbox"
+      : "https://example.com/inbox",
+  });
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  elsewhere = true;
+  lose(adapter, "own-1");
+  await until(() => adapter.opened.length >= 4, "three tries");
+  assert.deepEqual(run.out.types(), ["armed", "fault"]);
+  elsewhere = false;
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  run.signal();
+  assert.equal(await run.done, 0);
+  // Every tab that was tried was closed, and the last one at the end.
+  assert.deepEqual(
+    closedTabs(adapter),
+    adapter.opened.map((unused, index) => `own-${index + 1}`).sort(),
+  );
+  // Said once, with where it ended up and nothing more of the page.
+  const said = run.notices.filter((line) => /reconnecting: /.test(line));
+  assert.equal(said.length, 1);
+  assert.match(
+    said[0],
+    /the tab ended up on https:\/\/login\.example, outside/,
+  );
+  assert.doesNotMatch(run.notices.join(""), /sign-in\?|next=inbox/);
+});
+
+test("--reconnect gives up when tabs keep going, and is stopped by a signal while it waits", async (t) => {
+  const adapter = tab(() => []);
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true },
+    { adapter, limits: { ...SOON, lostTabs: 2 } },
+  );
+  await settled();
+  lose(adapter, "own-1");
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  lose(adapter, "own-2");
+  assert.equal(await run.done, 3);
+  assert.deepEqual(run.out.types(), ["armed", "fault", "recovered", "ended"]);
+  assert.equal(run.out.state.lines.at(-1).reason, "tab");
+
+  // A signal while the browser is waited for ends it as stopped.
+  const gone = tab(() => []);
+  const status = gone.getBrowserStatus.bind(gone);
+  let away = false;
+  gone.getBrowserStatus = async () => (away ? { available: false } : status());
+  const waiting = await start(
+    t,
+    rows,
+    { reconnect: true },
+    { adapter: gone, limits: SOON },
+  );
+  await settled();
+  away = true;
+  lose(gone, "own-1");
+  await until(() => waiting.out.types().includes("fault"), "the fault");
+  await sleep(60);
+  waiting.signal();
+  assert.equal(await waiting.done, 0);
+  assert.deepEqual(waiting.out.types(), ["armed", "fault", "ended"]);
+  assert.equal(waiting.out.state.lines.at(-1).reason, "stopped");
+  assert.equal(gone.opened.length, 1);
+
+  // It does not go with a dry run.
+  const refused = await start(t, rows, { reconnect: true, "dry-run": true });
+  assert.equal(await refused.done, 1);
+  assert.match(refused.notices.join(""), /--reconnect/);
+});
+
+test("a trigger that was turned off stays off in the tab after a lost one", async (t) => {
+  const present = { rows: [], notes: [] };
+  const adapter = tab((name) => present[name]);
+  const run = await start(
+    t,
+    {
+      ...rows,
+      triggers: [...rows.triggers, { name: "notes", items: ".note" }],
+    },
+    { reconnect: true },
+    { adapter, limits: SOON },
+  );
+  await settled();
+  // Six at once: a burst turns rows off.
+  present.rows = Array.from({ length: 6 }, (unused, n) => item(`e${n}`));
+  await run.change();
+  assert.equal(run.out.state.lines.at(-1).fault.kind, "burst");
+  lose(adapter, "own-1");
+  await until(() => run.out.types().includes("recovered"), "recovered");
+  present.notes = [item("n1")];
+  await run.change();
+  run.signal();
+  assert.equal(await run.done, 0);
+  // In the new tab only notes is read, and it goes on working.
+  assert.deepEqual(adapter.readNames.at(-1), ["notes"]);
+  assert.deepEqual(
+    run.out.state.lines
+      .slice(-2)
+      .map(({ type, trigger }) => ({ type, trigger })),
+    [
+      { type: "event", trigger: "notes" },
+      { type: "ended", trigger: undefined },
+    ],
+  );
+});

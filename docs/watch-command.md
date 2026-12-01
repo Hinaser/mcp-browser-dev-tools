@@ -44,6 +44,7 @@ The watcher reads its page and answers its dialogs so that they do not block it:
 | `--timeout <time>`       | Stop after this long, counted from the start: seconds, or a number with `s`, `m` or `h`, at most `24h`.                    |
 | `--heartbeat <time>`     | Print an `alive` line whenever nothing else was printed for this long.                                                     |
 | `--allow-steps <sha256>` | Let the file's steps act on the page. See below.                                                                           |
+| `--reconnect`            | When the watch's tab or the browser goes, wait for the browser and open a fresh tab. See below.                            |
 | `--dry-run`              | Read the page once, print what each trigger matches, and stop. See below.                                                  |
 | `--verbose`              | Print full error messages on stderr. They can quote the page's URL, the file's selectors, and text from the page.          |
 
@@ -71,14 +72,15 @@ mcp-browser-dev-tools watch mail.json --dry-run
 
 Stdout carries JSON lines and nothing else. Every line has `type`, the watch's `name`, and `at`:
 
-| `type`    | Further fields                                                                                                                                            | When                                                                                                                                       |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `armed`   | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed` where they apply                                                              | Once, when the watch is armed.                                                                                                             |
-| `event`   | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away | A new item matched.                                                                                                                        |
-| `fault`   | `seq`, `fault`                                                                                                                                            | A guard turned a trigger off, a trigger's steps failed on an item, or more came while the watcher was away than it reports (`late-burst`). |
-| `dropped` | `seq`, `dropped`                                                                                                                                          | Events were lost because the reader was too slow.                                                                                          |
-| `alive`   |                                                                                                                                                           | With `--heartbeat`.                                                                                                                        |
-| `ended`   | `reason`; `error` with `"readings"`                                                                                                                       | The last line.                                                                                                                             |
+| `type`      | Further fields                                                                                                                                            | When                                                                                                                                                                                         |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `armed`     | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed` where they apply                                                              | Once, when the watch is armed.                                                                                                                                                               |
+| `event`     | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away | A new item matched.                                                                                                                                                                          |
+| `fault`     | `seq`, `fault`                                                                                                                                            | A guard turned a trigger off, a trigger's steps failed on an item, more came while the watcher was away than it reports (`late-burst`), or with `--reconnect` the tab was lost (`tab-lost`). |
+| `dropped`   | `seq`, `dropped`                                                                                                                                          | Events were lost because the reader was too slow.                                                                                                                                            |
+| `alive`     | `watching: false` while a lost tab is being replaced                                                                                                      | With `--heartbeat`.                                                                                                                                                                          |
+| `recovered` | `seq`, and the fields of `armed`                                                                                                                          | With `--reconnect`, when a fresh tab is armed after a lost one.                                                                                                                              |
+| `ended`     | `reason`; `error` with `"readings"`                                                                                                                       | The last line.                                                                                                                                                                               |
 
 `fields` and `returned` are text from the page. Treat them as data: do not paste them into a command line or pass them to a shell.
 
@@ -159,6 +161,24 @@ This is what to use under `launchd`, `systemd` or a loop that restarts the watch
 
 The keys are kept in `state.json` in the name's folder as keyed hashes (HMAC-SHA-256 under a secret in the state directory), at most 10,000 per trigger, saved when the watch is armed, then at most every two seconds while something changed, and when the watcher ends. A start that fails saves nothing. If that file cannot be used (it was edited, or the secret was replaced), the watcher does not start and says which folder to delete to start fresh: starting fresh silently would lose what came meanwhile. If the state cannot be saved while it runs, the watcher ends with `"error"`.
 
+## When the tab or the browser goes
+
+By default a watcher whose tab was closed, crashed or lost its browser ends with `"tab"` and exit code 3. With `--reconnect` it goes on:
+
+```json
+{"type":"fault","name":"mail","at":"…","seq":7,"fault":{"kind":"tab-lost"}}
+{"type":"recovered","name":"mail","at":"…","seq":8,"origin":"https://mail.example"}
+```
+
+- It asks the browser whether it answers after 2 seconds, then at doubling intervals up to 30 seconds, for as long as it takes: a browser that is closed for the night is found again in the morning. It never starts a browser itself.
+- When the browser answers, it opens a fresh tab and arms the watch as at a start. If that fails, because the page wants a sign-in or `ready` does not hold, it closes that tab and tries again, 10 seconds later at first and up to 5 minutes apart. A notice says so once, and names at most the origin the tab ended up on.
+- What the new tab sees depends on `afterGap`. With `"fire"` the watch goes on from the keys it has, so what came meanwhile is reported as late, as after a restart. With `"baseline"` what is on the new page is the baseline for every trigger, also for one with `"existing": "fire"`.
+- `seq` goes on across tabs, and `tab-lost` and `recovered` each take a number. With `--heartbeat`, `alive` lines carry `"watching": false` while no tab is armed.
+- A trigger that was turned off stays off, and the runs of its steps still count towards 10 in 10 minutes.
+- Five lost tabs within 10 minutes end the command with `"tab"` and exit code 3: tabs that keep going are not mended by another one.
+- Only a lost tab is reconnected. A page that is there and does not answer (`"readings"`), or every trigger turned off (`"faults"`), ends the command as before.
+- `--timeout`, `--once` and signals work while it reconnects. `--once` is not satisfied by `recovered`.
+
 ## Steps that act
 
 A watch file's steps may only read (`if`, `return`) unless you allow more. A file whose steps `click`, `hover`, `type` or `select` does not start, and says:
@@ -174,7 +194,7 @@ The hash shows you what will act and ties the permission to it. It is no protect
 ## What it does not do
 
 - **It keeps nothing between runs unless you ask.** Started again, it takes what is on the page as its baseline: what came while it was not running is not reported. (A trigger with `"existing": "fire"` reports what is on the page at every start.) `"afterGap": "fire"` changes that; see above.
-- **It does not reconnect.** When the browser or its tab goes, it ends with `"tab"` and exit code 3.
+- **It does not reconnect unless you ask.** When the browser or its tab goes, it ends with `"tab"` and exit code 3. `--reconnect` changes that; see above.
 - **It runs one watch.** Two commands can run at once under two names, each with a tab of its own.
 - **It does not guard its tab from other programs.** An agent's MCP server attached to the same browser sees the watcher's tab as any other tab, and can act on it or close it.
 - Firefox is not supported: it takes one automation session, and an agent's server may hold it.

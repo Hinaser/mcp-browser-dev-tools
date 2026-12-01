@@ -53,8 +53,11 @@ export async function openWatchMemory({
       ...parts[index],
     }));
   let memory = null;
-  // Set by the first save that is asked for, which is when the watch is
-  // armed.
+  // The memory of the watch that was armed last: what is saved is what it
+  // remembers, also while a tab that was lost is being replaced.
+  let source = null;
+  // Whether the watch memory was made for is armed: nothing is saved on
+  // its account before.
   let started = false;
   let lastSaved = null;
   let failure = null;
@@ -64,13 +67,12 @@ export async function openWatchMemory({
   // Saves what the watch remembers now, unless that is what was saved
   // last. Saves follow one another; one that fails is the last.
   const save = () => {
-    started = true;
     chain = chain.then(async () => {
-      if (failure || !memory?.snapshot) {
+      if (failure || !source?.snapshot) {
         return;
       }
       const state = new Map(
-        memory.snapshot().map(({ name, here, gone }, index) => {
+        source.snapshot().map(({ name, here, gone }, index) => {
           // Never more than the file may hold, whatever a reading has
           // just added: the ones seen longest ago go, gone ones first.
           const over = Math.max(
@@ -144,14 +146,21 @@ export async function openWatchMemory({
     get memory() {
       return memory;
     },
+    // The watch that memory was given to is armed: what it starts from is
+    // saved now, and from here on as it changes.
+    armed() {
+      source = memory;
+      started = true;
+      return save();
+    },
     // Memory for a new tab of the same watch: every trigger goes on from
-    // what the tab before knew, its guards included. Nothing is saved
-    // until that tab is armed and save is called.
+    // what the tab armed last knew, its guards included. Nothing is saved
+    // on the new tab's account until it is armed.
     carryOver() {
       started = false;
       clearTimeout(timer);
       timer = null;
-      const left = memory.snapshot?.();
+      const left = source?.snapshot?.();
       return adopt(
         entriesFrom(
           kept.map(({ seen }, index) => {

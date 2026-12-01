@@ -64,18 +64,20 @@ test("the watch command watches a page in a real browser", async (t) => {
   }
   const workDir = await mkdtemp(path.join(tmpdir(), "watch-command-test-"));
   const port = await freePort();
-  const chrome = spawn(
-    executable,
-    [
-      "--headless=new",
-      `--remote-debugging-port=${port}`,
-      `--user-data-dir=${path.join(workDir, "profile")}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "about:blank",
-    ],
-    { stdio: "ignore" },
-  );
+  const startChrome = () =>
+    spawn(
+      executable,
+      [
+        "--headless=new",
+        `--remote-debugging-port=${port}`,
+        `--user-data-dir=${path.join(workDir, "profile")}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "about:blank",
+      ],
+      { stdio: "ignore" },
+    );
+  let chrome = startChrome();
   // How many rows the inbox has when it is loaded.
   let serverRows = 0;
   const site = http.createServer((request, response) => {
@@ -86,16 +88,19 @@ test("the watch command watches a page in a real browser", async (t) => {
   const origin = `http://127.0.0.1:${site.address().port}`;
   const endpoint = `http://127.0.0.1:${port}`;
   // A loaded CI runner has taken more than 10 s to start Chrome.
-  for (let attempt = 0; attempt < 300; attempt += 1) {
-    const answers = await fetch(`${endpoint}/json/version`).then(
-      (response) => response.ok,
-      () => false,
-    );
-    if (answers) {
-      break;
+  const chromeAnswers = async () => {
+    for (let attempt = 0; attempt < 300; attempt += 1) {
+      const answers = await fetch(`${endpoint}/json/version`).then(
+        (response) => response.ok,
+        () => false,
+      );
+      if (answers) {
+        return;
+      }
+      await sleep(100);
     }
-    await sleep(100);
-  }
+  };
+  await chromeAnswers();
   // The test's own look into the browser, as another program would have.
   const manager = new CdpSessionManager(
     loadConfig({ MCP_BROWSER_FAMILY: "chromium", CDP_BASE_URL: endpoint }),
@@ -143,16 +148,17 @@ test("the watch command watches a page in a real browser", async (t) => {
     const exited = new Promise((resolve) => {
       child.once("close", (code, signal) => resolve(signal ?? code));
     });
-    const line = async (type) => {
-      for (let attempt = 0; attempt < 200; attempt += 1) {
-        const found = lines.find((candidate) => candidate.type === type);
-        if (found) {
-          return found;
+    // The nth line of a type, waited for.
+    const line = async (type, nth = 1) => {
+      for (let attempt = 0; attempt < 600; attempt += 1) {
+        const found = lines.filter((candidate) => candidate.type === type);
+        if (found.length >= nth) {
+          return found[nth - 1];
         }
         await sleep(50);
       }
       throw new Error(
-        `no ${type} line; printed ${JSON.stringify(lines)}; said ${notices}`,
+        `no ${type} line ${nth}; printed ${JSON.stringify(lines)}; said ${notices}`,
       );
     };
     return { child, lines, exited, line, notices: () => notices };
@@ -313,6 +319,61 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.equal(JSON.parse(saved).triggers.mail.here.length, 3);
       assert.doesNotMatch(saved, /invoice|127\.0\.0\.1|inbox|\.row/);
       assert.equal((await watchTabs()).length, 0);
+    },
+  );
+
+  await t.test(
+    "--reconnect opens a fresh tab when its tab is closed, and when the browser is started again",
+    async () => {
+      const file = path.join(workDir, "again.json");
+      await writeFile(
+        file,
+        JSON.stringify({
+          url: `${origin}/inbox?again`,
+          ready: { selector: "#rows", state: "present" },
+          afterGap: "fire",
+          triggers: [{ name: "mail", items: ".row", fields: { text: {} } }],
+        }),
+      );
+      serverRows = 1;
+      const watcher = run(file, ["--reconnect", "--once", "--timeout", "90"]);
+      await watcher.line("armed");
+
+      // Its tab is closed by someone else: a fault, then a fresh tab.
+      const [first] = await watchTabs();
+      await manager.closeTarget(first.targetId);
+      const lost = await watcher.line("fault");
+      assert.deepEqual(lost.fault, { kind: "tab-lost" });
+      assert.equal(lost.seq, 1);
+      const recovered = await watcher.line("recovered");
+      assert.equal(recovered.seq, 2);
+      assert.equal(recovered.origin, origin);
+      const [second] = await watchTabs();
+      assert.notEqual(second.targetId, first.targetId);
+
+      // The browser goes, a row comes, and the browser is started again:
+      // the watcher finds it, and reports the row as late.
+      await manager.closeAll();
+      const exited = new Promise((resolve) => chrome.once("exit", resolve));
+      chrome.kill();
+      await exited;
+      assert.deepEqual((await watcher.line("fault", 2)).fault, {
+        kind: "tab-lost",
+      });
+      serverRows = 2;
+      chrome = startChrome();
+      await chromeAnswers();
+      assert.equal((await watcher.line("recovered", 2)).seq, 4);
+      assert.equal(await watcher.exited, 0);
+      assert.deepEqual(
+        watcher.lines.map(({ type }) => type),
+        ["armed", "fault", "recovered", "fault", "recovered", "event", "ended"],
+      );
+      assert.deepEqual(watcher.lines[5].fields, { text: "invoice 2" });
+      assert.equal(watcher.lines[5].late, true);
+      assert.equal(watcher.lines[5].seq, 5);
+      assert.equal((await watchTabs()).length, 0);
+      assert.doesNotMatch(watcher.notices(), /invoice|127\.0\.0\.1|\.row/);
     },
   );
 

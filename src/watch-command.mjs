@@ -38,7 +38,7 @@ const FILE_FIELDS = [
   "afterGap",
 ];
 const VALUE_OPTIONS = ["name", "timeout", "heartbeat", "allow-steps"];
-const FLAG_OPTIONS = ["once", "verbose", "dry-run"];
+const FLAG_OPTIONS = ["once", "verbose", "dry-run", "reconnect"];
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const WATCH_COMMAND_LIMITS = {
   // How long one wait for an event lasts before the next one starts.
@@ -49,6 +49,16 @@ const WATCH_COMMAND_LIMITS = {
   // With "afterGap": "fire", how often what the watch has seen is saved
   // at most.
   saveEveryMs: 2000,
+  // With --reconnect: how soon after a lost tab the browser is asked
+  // whether it answers, and how far apart at most; how soon after an
+  // arming that failed the next one is tried, and how far apart at most;
+  // and how many lost tabs within how long end the command.
+  reconnectMs: 2000,
+  reconnectMaxMs: 30_000,
+  rearmMs: 10_000,
+  rearmMaxMs: 300_000,
+  lostTabs: 5,
+  lostTabsMs: 600_000,
 };
 
 // Seconds, or a number with s, m or h, as milliseconds.
@@ -89,12 +99,12 @@ export async function readWatchPlan(positional, options) {
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--dry-run] [--verbose]",
+      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--reconnect] [--dry-run] [--verbose]",
     );
   }
   const [file] = files;
   const dryRun = flags["dry-run"] === true;
-  for (const option of ["once", "heartbeat"]) {
+  for (const option of ["once", "heartbeat", "reconnect"]) {
     if (dryRun && flags[option] !== undefined) {
       throw new Error(
         `--dry-run takes one reading and ends; it does not go with --${option}`,
@@ -192,6 +202,7 @@ export async function readWatchPlan(positional, options) {
     acting,
     once: flags.once === true,
     dryRun,
+    reconnect: flags.reconnect === true,
     afterGap,
     verbose: flags.verbose === true,
     timeoutMs:
@@ -387,7 +398,18 @@ export async function runWatchCommand({
   openStore = openWatchStore,
 } = {}) {
   const startedAt = Date.now();
-  const { pullMs, flushMs, saveEveryMs, ...registryLimits } = {
+  const {
+    pullMs,
+    flushMs,
+    saveEveryMs,
+    reconnectMs,
+    reconnectMaxMs,
+    rearmMs,
+    rearmMaxMs,
+    lostTabs,
+    lostTabsMs,
+    ...registryLimits
+  } = {
     ...WATCH_COMMAND_LIMITS,
     ...limits,
   };
@@ -546,6 +568,54 @@ export async function runWatchCommand({
   let armedOnce = false;
   // Set once the armed line is on its way: no other line comes before it.
   let announced = false;
+  // False while a lost tab is being replaced.
+  let watching = false;
+  // Memory for a watch that keeps no keys: what its triggers' guards
+  // count goes on from one tab to the next, and nothing else.
+  const guardsOnly = (left) => ({
+    entries: prepared.triggers.map((trigger, index) => ({
+      seen: new Map(),
+      resumed: false,
+      runs: left?.[index]?.runs ?? [],
+      off: left?.[index]?.off ?? false,
+    })),
+  });
+  // Resolves after ms, or at once when the command is ending.
+  const pause = (ms) =>
+    new Promise((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        stop.signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      stop.signal.addEventListener("abort", done, { once: true });
+      if (stop.signal.aborted) {
+        done();
+      }
+    });
+  // Waits until the browser answers again, asking at growing intervals
+  // for as long as it takes: a browser closed for the night is the case
+  // this is for. False when the command is ending instead.
+  const browserBack = async () => {
+    for (let wait = reconnectMs; ; wait = Math.min(wait * 2, reconnectMaxMs)) {
+      await pause(wait);
+      if (ending) {
+        return false;
+      }
+      const status = await unlessStopped(
+        Promise.resolve()
+          .then(() => adapter.getBrowserStatus())
+          .catch(() => null),
+      );
+      if (ending) {
+        return false;
+      }
+      if (status?.available) {
+        return true;
+      }
+    }
+  };
   // The event line that was being written when the command began to end.
   let lastWrite = null;
   let signalled = false;
@@ -576,7 +646,12 @@ export async function runWatchCommand({
         () => {
           // Only of a watch that is armed: no line comes before armed.
           if (!ending && announced && writer.idleMs >= every) {
-            void writer.write({ type: "alive", name, at: stamp() });
+            void writer.write({
+              type: "alive",
+              name,
+              at: stamp(),
+              ...(watching ? {} : { watching: false }),
+            });
           }
         },
         // Looked at often enough to be about on time.
@@ -624,66 +699,188 @@ export async function runWatchCommand({
       }
     } else if (!ending) {
       notice(`watch ${name}: opening its tab`);
-      const armed = await registry.arm(plan.arm, {
-        signal: stop.signal,
-        memory: remembered?.memory ?? null,
-      });
-      armedOnce = true;
-      // What the watch starts from is on disk before it says it is armed,
-      // so that a watcher that dies right after finds it at the next
-      // start. From here on its state is saved as it changes.
-      await remembered?.save();
-      announced = true;
-      await unlessStopped(
-        writer.write({
-          type: "armed",
-          name,
-          at: stamp(),
-          origin: armed.origin,
-          ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
-          ...(armed.reactions ? { reactions: armed.reactions } : {}),
-          ...(armed.wakeups === false ? { wakeups: false } : {}),
-          ...(remembered
-            ? {
-                afterGap: "fire",
-                ...(remembered.resumed.length > 0
-                  ? { resumed: remembered.resumed }
-                  : {}),
-              }
-            : {}),
-        }),
-      );
-      let { cursor } = armed;
+      // With --reconnect a watch without saved keys still carries what
+      // its guards count from one tab to the next.
+      let memory =
+        remembered?.memory ?? (plan.reconnect ? guardsOnly(null) : null);
+      let armArgs = plan.arm;
+      // Lines are numbered by the command, so that the numbers go on from
+      // one tab to the next: what the lines of the tabs before took.
+      let seqBase = 0;
+      // When tabs were lost, for the loop guard.
+      const lost = [];
+      let recovering = false;
+      // What the guards of the last armed tab counted.
+      let guards = null;
       while (!ending) {
-        const got = await registry.pull(
-          { since: cursor, timeoutMs: pullMs },
-          { signal: stop.signal },
+        // The first arming fails the command when it fails. One for a
+        // lost tab is tried again, further and further apart: the page
+        // may want a sign-in, or not be ready.
+        let armed = null;
+        for (let wait = rearmMs, told = false; !ending;) {
+          try {
+            armed = await registry.arm(armArgs, {
+              signal: stop.signal,
+              memory,
+            });
+            break;
+          } catch (error) {
+            if (!recovering || ending) {
+              throw error;
+            }
+            if (!told || plan.verbose) {
+              told = true;
+              notice(
+                plan.verbose
+                  ? `watch ${name}: reconnecting: ${error.message}`
+                  : error.code === WATCH_LANDED_ELSEWHERE
+                    ? `watch ${name}: reconnecting: the tab ended up on ${error.landedOrigin ?? "a page without an origin"}, outside what the watch is pinned to. If it wants a sign-in, sign in there in the browser; it is tried again`
+                    : `watch ${name}: reconnecting: the watch could not be armed yet; it is tried again`,
+              );
+            }
+            // Each try starts from what the last armed tab knew.
+            memory = remembered ? remembered.carryOver() : guardsOnly(guards);
+            await pause(wait);
+            wait = Math.min(wait * 2, rearmMaxMs);
+            if (!ending) {
+              const status = await unlessStopped(
+                Promise.resolve()
+                  .then(() => adapter.getBrowserStatus())
+                  .catch(() => null),
+              );
+              if (!ending && !status?.available) {
+                await browserBack();
+              }
+            }
+          }
+        }
+        if (!armed) {
+          break;
+        }
+        armedOnce = true;
+        // What the watch starts from is on disk before it says it is
+        // armed, so that a watcher that dies right after finds it at the
+        // next start. From here on its state is saved as it changes.
+        await remembered?.armed();
+        announced = true;
+        watching = true;
+        if (recovering) {
+          seqBase += 1;
+          notice(`watch ${name}: watching again`);
+        }
+        await unlessStopped(
+          writer.write({
+            type: recovering ? "recovered" : "armed",
+            name,
+            at: stamp(),
+            ...(recovering ? { seq: seqBase } : {}),
+            origin: armed.origin,
+            ...(armed.urlPrefix ? { urlPrefix: armed.urlPrefix } : {}),
+            ...(armed.reactions ? { reactions: armed.reactions } : {}),
+            ...(armed.wakeups === false ? { wakeups: false } : {}),
+            ...(remembered
+              ? {
+                  afterGap: "fire",
+                  ...(remembered.resumed.length > 0
+                    ? { resumed: remembered.resumed }
+                    : {}),
+                }
+              : {}),
+          }),
         );
-        if (got.timedOut) {
-          continue;
-        }
-        const { event } = got;
-        if (event.ended !== undefined) {
-          finish(
-            event.ended,
-            WATCH_EXIT.ended,
-            event.error ? { error: event.error } : {},
+        let { cursor } = armed;
+        // The end of this tab's watch, where the command goes on from it.
+        let lostTab = null;
+        while (!ending) {
+          const got = await registry.pull(
+            { since: cursor, timeoutMs: pullMs },
+            { signal: stop.signal },
           );
+          if (got.timedOut) {
+            continue;
+          }
+          const { event } = got;
+          if (event.ended !== undefined) {
+            if (plan.reconnect && event.ended === "tab") {
+              lostTab = event;
+            } else {
+              finish(
+                event.ended,
+                WATCH_EXIT.ended,
+                event.error ? { error: event.error } : {},
+              );
+            }
+            break;
+          }
+          const writing = writer.write(
+            eventLine(name, { ...event, seq: seqBase + event.seq }),
+          );
+          const taken = await unlessStopped(writing);
+          // Acknowledged, by the next pull, only once its line was taken.
+          if (ending || !taken) {
+            // It may still be taken while the command ends.
+            lastWrite = { writing, seq: event.seq };
+            break;
+          }
+          cursor = got.cursor;
+          // Taken: where keys are kept, this one is seen from now on.
+          registry.acknowledged(cursor);
+          if (plan.once && countsForOnce(event)) {
+            finish("stopped", WATCH_EXIT.ok);
+          }
+        }
+        if (ending || !lostTab) {
           break;
         }
-        const writing = writer.write(eventLine(name, event));
-        const taken = await unlessStopped(writing);
-        // Acknowledged, by the next pull, only once its line was taken.
-        if (ending || !taken) {
-          // It may still be taken while the command ends.
-          lastWrite = { writing, seq: event.seq };
+
+        // The tab or the browser went. With --reconnect that is a fault,
+        // not the end: a fresh tab is opened once the browser answers.
+        watching = false;
+        seqBase += lostTab.seq;
+        const now = Date.now();
+        lost.push(now);
+        while (now - lost[0] >= lostTabsMs) {
+          lost.shift();
+        }
+        if (lost.length >= lostTabs) {
+          // Tabs that keep going are not something a new tab mends.
+          notice(
+            `watch ${name}: its tab was lost ${lost.length} times; giving up`,
+          );
+          finish("tab", WATCH_EXIT.ended);
           break;
         }
-        cursor = got.cursor;
-        // Taken: where keys are kept, this one is seen from now on.
-        registry.acknowledged(cursor);
-        if (plan.once && countsForOnce(event)) {
-          finish("stopped", WATCH_EXIT.ok);
+        notice(`watch ${name}: its tab or the browser went; reconnecting`);
+        await unlessStopped(
+          writer.write({
+            type: "fault",
+            name,
+            at: stamp(),
+            seq: seqBase,
+            fault: { kind: "tab-lost" },
+          }),
+        );
+        // What the last tab knew goes on: with saved keys, the keys, so
+        // that what came meanwhile is late; without, only what the guards
+        // count, and what is on the new page is the baseline whatever
+        // existing says.
+        if (remembered) {
+          await remembered.save().catch(() => {});
+          memory = remembered.carryOver();
+        } else {
+          guards = memory.snapshot?.() ?? null;
+          memory = guardsOnly(guards);
+          armArgs = {
+            ...plan.arm,
+            triggers: plan.arm.triggers.map((trigger) => ({
+              ...trigger,
+              existing: "baseline",
+            })),
+          };
+        }
+        recovering = true;
+        if (!(await browserBack())) {
+          break;
         }
       }
     }

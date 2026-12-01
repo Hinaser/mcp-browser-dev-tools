@@ -19,6 +19,10 @@ release history retroactively.
   `"late": true`. A report is given at least once and an action is sent at
   most once; more than 20 late items of a trigger (5 with steps) are one
   `late-burst` fault. `MCP_BROWSER_STATE_DIR` names the state directory.
+- `mcp-browser-dev-tools watch <file> --reconnect`: when the watch's tab is
+  closed or the browser goes, the command writes a `tab-lost` fault, waits
+  for the browser, opens a fresh tab and writes `recovered`, instead of
+  ending. It never starts a browser. Five lost tabs in ten minutes end it.
 
 ### Changed
 

@@ -99,7 +99,7 @@ test("nothing is saved before the watch is armed, and then only what changed", a
   // Armed: saved at once, then when something changed.
   const armed = await open(store);
   armed.memory.snapshot = () => [{ name: "rows", here, gone: [] }];
-  await armed.save();
+  await armed.armed();
   assert.equal(store.saves, 1);
   assert.deepEqual(store.saved.triggers.get("rows"), {
     def: definition,
@@ -127,7 +127,7 @@ test("a save holds no more keys than the file may, letting the oldest go", async
   const kept = await open(store);
   const here = Array.from({ length: WATCH_STATE_KEYS }, (unused, n) => `h${n}`);
   kept.memory.snapshot = () => [{ name: "rows", here, gone: ["g0", "g1"] }];
-  await kept.save();
+  await kept.armed();
   assert.deepEqual(store.saved.triggers.get("rows").gone, []);
   assert.equal(store.saved.triggers.get("rows").here.length, WATCH_STATE_KEYS);
 
@@ -145,7 +145,7 @@ test("a save that fails is told once, and nothing is saved after it", async () =
   const kept = await open(store, { onFailed: () => (told += 1) });
   let here = ["one"];
   kept.memory.snapshot = () => [{ name: "rows", here, gone: [] }];
-  await kept.save();
+  await kept.armed();
   store.fail = true;
   here = ["one", "two"];
   await assert.rejects(kept.memory.checkpoint(), /ENOSPC/);
@@ -165,7 +165,7 @@ test("a new tab goes on from what the tab before knew, its guards included", asy
   first.snapshot = () => [
     { name: "rows", here: ["a"], gone: ["b"], runs: [1, 2], off: true },
   ];
-  await kept.save();
+  await kept.armed();
   const next = kept.carryOver();
   assert.notEqual(next, first);
   assert.equal(kept.memory, next);
@@ -180,8 +180,26 @@ test("a new tab goes on from what the tab before knew, its guards included", asy
   );
   assert.deepEqual(entry.runs, [1, 2]);
   assert.equal(entry.off, true);
-  // Nothing is saved for the new tab until it is armed.
+  // Nothing is saved on the new tab's account until it is armed: a try
+  // that fails leaves what the last armed tab knew, also for the try
+  // after it.
+  next.snapshot = () => [
+    { name: "rows", here: ["a", "x"], gone: [], runs: [], off: false },
+  ];
   next.onChange();
   await sleep(30);
+  await kept.save();
   assert.equal(store.saves, 1);
+  const third = kept.carryOver();
+  assert.deepEqual(
+    [...third.entries[0].seen],
+    [
+      ["b", false],
+      ["a", true],
+    ],
+  );
+  third.snapshot = next.snapshot;
+  await kept.armed();
+  assert.equal(store.saves, 2);
+  assert.deepEqual(store.saved.triggers.get("rows").here, ["a", "x"]);
 });
