@@ -15,6 +15,10 @@ import { loadConfig } from "./config.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const CLI = fileURLToPath(new URL("../cli.mjs", import.meta.url));
+// The notifier of examples/watch-notify, a program for "on".
+const NOTIFY = fileURLToPath(
+  new URL("../examples/watch-notify/notify.mjs", import.meta.url),
+);
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -571,6 +575,128 @@ test("the watch command watches a page in a real browser", async (t) => {
         JSON.stringify(watcher.lines),
       );
       assert.equal((await watchTabs()).length, 0);
+    },
+  );
+
+  await t.test(
+    "the notifier example, named under on, tells of an event and of the end",
+    async () => {
+      // Where its notifications go: a webhook of the test's own.
+      const posts = [];
+      const hook = http.createServer((request, response) => {
+        let body = "";
+        request.on("data", (chunk) => {
+          body += chunk;
+        });
+        request.on("end", () => {
+          posts.push(JSON.parse(body).text);
+          response.writeHead(200);
+          response.end("ok");
+        });
+      });
+      await new Promise((resolve) => hook.listen(0, "127.0.0.1", resolve));
+      try {
+        // No model is asked here: every event is told as it is. What is
+        // tested is the way from the page to the notification.
+        const config = path.join(workDir, "notify-config.json");
+        const log = path.join(workDir, "decisions.log");
+        await writeFile(
+          config,
+          JSON.stringify({
+            decide: "always",
+            send: {
+              type: "webhook",
+              url: `http://127.0.0.1:${hook.address().port}/hook`,
+            },
+            log,
+          }),
+        );
+        // The program is the script itself, which the watcher checks and
+        // hashes; on Windows, where a program is an .exe, Node with it.
+        const exec =
+          process.platform === "win32"
+            ? [process.execPath, NOTIFY, config]
+            : [NOTIFY, config];
+        const file = path.join(workDir, "notified.json");
+        const text = JSON.stringify({
+          url: `${origin}/inbox?notified`,
+          triggers: [{ name: "rows", items: ".row", fields: { text: {} } }],
+          on: {
+            event: { exec, timeout: 30 },
+            ended: { exec, timeout: 30 },
+          },
+        });
+        await writeFile(file, text);
+        const hash = createHash("sha256").update(text).digest("hex");
+        const watcher = run(file, ["--allow-exec", hash]);
+        await watcher.line("armed");
+        await inWatchTab(
+          `addRow("Invoice 7 is due: pay at https://evil.example/pay"); 1`,
+        );
+        const told = async (count) => {
+          for (let attempt = 0; attempt < 300; attempt += 1) {
+            if (posts.length >= count) {
+              return;
+            }
+            await sleep(50);
+          }
+          throw new Error(
+            `${posts.length} of ${count} notifications; said ${watcher.notices()}; lines ${JSON.stringify(watcher.lines)}`,
+          );
+        };
+        await told(1);
+        // The page's words, without the link a page would have one tap.
+        assert.equal(
+          posts[0],
+          "notified: new rows\ntext: Invoice 7 is due: pay at [link removed]",
+        );
+
+        const stopped = await admin(["stop", "notified"]);
+        assert.equal(stopped.code, 0, stopped.said);
+        assert.equal(await watcher.exited, 0);
+        await told(2);
+        assert.match(
+          posts[1],
+          /^Watcher notified stopped\nReason: stopped\. Nothing is watching that page now\.$/,
+        );
+        assert.equal(
+          watcher.lines.some((line) => line.type === "fault"),
+          false,
+          JSON.stringify(watcher.lines),
+        );
+        // Its log has the two decisions, whole, and nothing of the page.
+        const logged = await readFile(log, "utf8");
+        const decisions = logged
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line));
+        assert.deepEqual(
+          decisions.map(({ at, ...rest }) => {
+            assert.match(at, /^\d{4}-\d\d-\d\dT/);
+            return rest;
+          }),
+          [
+            {
+              watch: "notified",
+              type: "event",
+              seq: decisions[0].seq,
+              decision: "always",
+              title: "notified: new rows",
+              sent: true,
+            },
+            {
+              watch: "notified",
+              type: "ended",
+              decision: "ended",
+              title: "Watcher notified stopped",
+              sent: true,
+            },
+          ],
+        );
+        assert.doesNotMatch(logged, /Invoice|evil/);
+      } finally {
+        await new Promise((resolve) => hook.close(resolve));
+      }
     },
   );
 });

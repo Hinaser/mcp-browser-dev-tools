@@ -1,0 +1,9 @@
+{
+  "notes": "/Users/me/watch-notify/notes.md",
+  "decide": "claude-code",
+  "send": {
+    "type": "ntfy",
+    "topic": "a-long-random-topic-name-only-you-know"
+  },
+  "log": "/Users/me/watch-notify/decisions.log"
+}

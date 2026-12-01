@@ -9,7 +9,7 @@ export default [
       ".npm-pack-cache/**",
       // Benchmark servers installed on first use, such as a Python venv.
       "bench/.servers/**",
-      "node_modules/**",
+      "**/node_modules/**",
     ],
   },
   js.configs.recommended,
