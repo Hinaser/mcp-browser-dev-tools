@@ -971,6 +971,32 @@ test("FirefoxBidiSessionManager intercepts the tab's requests and answers each b
   assert.equal(sentCommands.at(-1).method, "network.removeIntercept");
 });
 
+test("FirefoxBidiSessionManager fails a request whose mock could not be given, and never lets it through", async () => {
+  const { manager, sentCommands } = createBidiInputManager({});
+  const send = manager.send;
+  manager.send = async (method, params) => {
+    if (method === "network.provideResponse") {
+      throw new Error("invalid argument");
+    }
+    await send(method, params);
+    return method === "network.addIntercept" ? { intercept: "i-1" } : {};
+  };
+  await manager.setNetwork("session-1", {
+    rules: [{ url: "*/api/*", action: "mock", body: "{}" }],
+  });
+  const session = manager.sessions.get("session-1");
+  sentCommands.length = 0;
+
+  await manager.handleBlockedRequest(session, {
+    isBlocked: true,
+    intercepts: ["i-1"],
+    request: { request: "r1", url: "https://a/api/d", headers: [] },
+  });
+  assert.deepEqual(sentCommands, [
+    { method: "network.failRequest", params: { request: "r1" } },
+  ]);
+});
+
 test("FirefoxBidiSessionManager routes paused requests by intercept, waits for one being added, and releases strays", async () => {
   const { manager, sentCommands } = createBidiInputManager({});
   manager.sessions.get("session-1").bufferEvent = () => {};

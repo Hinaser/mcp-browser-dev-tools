@@ -604,7 +604,7 @@ It answers, without `evaluate_js`, questions about a set of elements: the text o
 }
 ```
 
-- `rules` match the full URL with a glob, `*` for any run of characters and `?` for one, as CDP's Fetch patterns do; the first match wins. `block` fails the request as blocked by the client; `mock` answers it without the network, with `status` (default 200), `contentType`, `body`, and `headers`, and allows CORS unless the rule sets `Access-Control-Allow-Origin`. The result lists each rule with `hits`, how many requests it has matched.
+- `rules` match the full URL with a glob, `*` for any run of characters and `?` for one, as CDP's Fetch patterns do; the first match wins. `block` fails the request as blocked by the client; `mock` answers it without the network, with `status` (default 200), `contentType`, `body`, and `headers`, and allows CORS unless the rule sets `Access-Control-Allow-Origin`. A request that matches a rule never goes out as it was: where the browser refuses the block or the mock (a header it does not accept, say), the request is failed. The result lists each rule with `hits`, how many requests it has matched.
 - `headers` adds request headers to every request of the tab.
 - `offline` takes the tab offline. `latencyMs`, `downloadKbps`, and `uploadKbps` throttle it, on Chromium only: WebDriver BiDi has no throttling.
 - A call replaces the fields it gives and keeps the others; `rules: []` and `headers: {}` clear those, and `reset: true` clears everything. The settings last until the session detaches.

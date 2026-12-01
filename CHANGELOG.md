@@ -49,6 +49,15 @@ while it was away. The tools are as in 0.6.0-beta.2.
   Node's built-in SQLite) and freed when the process ends, however it ends.
   `--dry-run` takes no name.
 
+### Fixed
+
+- `set_network`: a request that matches a `block` or `mock` rule is failed
+  when the browser refuses the block or the mock, such as a mock with a
+  header the browser does not accept. It was let through to the network
+  before.
+- `--bootstrap-wsl-relay`: the PowerShell command that starts the relay
+  doubles typographic quotes in the install path as it does the plain one.
+
 ## [0.6.0-beta.2] - 2026-12-01
 
 The second beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.

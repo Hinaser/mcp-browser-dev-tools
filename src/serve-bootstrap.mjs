@@ -101,8 +101,11 @@ function powershellRelayCommand({
   targetPort,
   nodeCommand = "node",
 }) {
-  const quotedNodeCommand = nodeCommand.replace(/'/g, "''");
-  const quotedScriptPath = cliScriptPath.replace(/'/g, "''");
+  // PowerShell ends a single-quoted string at a typographic quote as it
+  // does at the plain one, so each of them is doubled.
+  const quoted = (text) => text.replace(/['\u2018\u2019\u201a\u201b]/g, "$&$&");
+  const quotedNodeCommand = quoted(nodeCommand);
+  const quotedScriptPath = quoted(cliScriptPath);
   return [
     "$ErrorActionPreference = 'Stop'",
     `& '${quotedNodeCommand}' '${quotedScriptPath}' relay --wsl --listen-port ${listenPort} --target-port ${targetPort}`,

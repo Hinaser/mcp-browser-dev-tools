@@ -1655,8 +1655,13 @@ export class FirefoxBidiSessionManager {
       }
     } catch {
       // Release the request if it is still paused; it may also have gone
-      // away, for example because the page navigated.
-      await this.send("network.continueRequest", { request }).catch(() => {});
+      // away, for example because the page navigated. One that a rule
+      // blocks or mocks is failed, never let through: a mock that could
+      // not be given must not become the real request.
+      await this.send(
+        rule ? "network.failRequest" : "network.continueRequest",
+        { request },
+      ).catch(() => {});
     }
   }
 

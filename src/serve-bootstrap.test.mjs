@@ -129,3 +129,16 @@ test("bootstrapWslRelay rejects Firefox-only broker configurations", async () =>
     /requires a CDP-backed browser family/,
   );
 });
+
+test("the relay command doubles every quote PowerShell ends a string at", () => {
+  const command = _internal.powershellRelayCommand({
+    cliScriptPath: "C:\\it's\\a \u2019b\u2018 \u201ac\u201b\\cli.mjs",
+    listenPort: 9333,
+    targetPort: 9222,
+    nodeCommand: "no\u2019de",
+  });
+  assert.equal(
+    command,
+    "$ErrorActionPreference = 'Stop'; & 'no\u2019\u2019de' 'C:\\it''s\\a \u2019\u2019b\u2018\u2018 \u201a\u201ac\u201b\u201b\\cli.mjs' relay --wsl --listen-port 9333 --target-port 9222",
+  );
+});
