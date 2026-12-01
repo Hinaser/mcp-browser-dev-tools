@@ -23,7 +23,7 @@ Two rules of thumb:
 - **If you are about to write a loop** (snapshot, sleep, look again), one of these does it better: the server looks when the page says it changed, and you spend no turns in between.
 - **Prefer the shortest-lived one that does the job.** A handler ends with its call and leaves nothing behind. A watcher from a terminal outlives the conversation, so the user should know it is running.
 
-Availability: `handlers` and the `watch` step need version 0.6.0-beta.1 or later, the `watch` tool and the command 0.6.0-beta.2, and the command's `--dry-run`, `--reconnect`, `"afterGap"` and `watch ls | stop | rm` 0.6.0-beta.3. `"on"` (running a program) and reactions on an attached tab come after 0.6.0-beta.3. If a field is refused as unknown, the installed server is older: say so instead of guessing another spelling.
+Availability: `handlers` and the `watch` step need version 0.6.0-beta.1 or later, the `watch` tool and the command 0.6.0-beta.2, and the command's `--dry-run`, `--reconnect`, `"afterGap"` and `watch ls | stop | rm` 0.6.0-beta.3. `"on"` (running a program), `watch stop --now` and reactions on an attached tab need 0.6.0-beta.4. If a field is refused as unknown, the installed server is older: say so instead of guessing another spelling.
 
 The `watch`, `unwatch` and `list_watches` tools are often not in the listed tools. Call them through `more_tools`: `{ "name": "watch", "arguments": { ... } }`.
 

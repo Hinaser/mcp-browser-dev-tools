@@ -237,7 +237,9 @@
         <code>get_events</code> passed on raw request headers; the third
         candidate came back clean. The eighth, on the 0.6.0-beta.3 candidate,
         found that a <code>set_network</code> mock the browser refused was let
-        through to the network; the second candidate came back clean.
+        through to the network; the second candidate came back clean. The ninth,
+        on the 0.6.0-beta.4 candidate, found nothing in the code; the README
+        gained one sentence it had left out.
       </p>
 
       <div class="prompt">
@@ -503,6 +505,29 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.4</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This beta lets a watch file start a program for each line (<code
+                  >"on"</code
+                >
+                with <code>--allow-exec</code>) and lets a watch act on a tab
+                you attached. Both agents read how a program is started
+                (directly, never through a shell, with nothing of the page in
+                its arguments) and what gates each, and found no way round them.
+              </li>
+              <li>
+                The README said that a capture path on a network share is
+                refused on Windows, without the exception the code has: the WSL
+                file system (<code>\\wsl.localhost\…</code>), which is the same
+                machine. <span class="fixed">README says so</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -514,8 +539,8 @@
         <li>
           The npm package is byte for byte the source at its signed git tag:
           every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
-          0.6.0-beta.2, 57 in 0.6.0-beta.3). For a candidate, the comparison is
-          with the release commit.
+          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4). For a
+          candidate, the comparison is with the release commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -714,7 +739,10 @@
         three times the same way (in Claude Code 2.1.333 by then), with Codex at
         low effort the first time. Its fixes were run in a real headless Chrome,
         and on a Windows PC in Chrome and Firefox. The round on 0.6.0-beta.3 was
-        run twice, with Codex at medium effort. The fixes are in the
+        run twice, with Codex at medium effort. The round on 0.6.0-beta.4 was
+        run once the same way; the candidate that followed differs from the one
+        read in that README sentence alone, which was checked by comparing the
+        two packages file by file. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a

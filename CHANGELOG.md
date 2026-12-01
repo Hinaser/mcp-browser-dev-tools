@@ -8,6 +8,19 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.4] - 2026-12-02
+
+The fourth beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.4`. What it adds may still
+change before 0.6.0.
+
+It lets a watch do something about what it sees. A watch file can name a
+program to start for each line, and a watch can be let act on a tab you
+attached. Beside the package, the repository gains an agent skill for
+the watcher and an example program that tells you only what matters. A
+run of the whole test suite on Windows led to several fixes there.
+
 ### Added
 
 - `"on"` in a watch file: the `watch` command starts a program for every
