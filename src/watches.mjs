@@ -926,6 +926,9 @@ export class WatchRegistry {
           return watch.set.entries.map((entry) => ({
             name: entry.handler.name,
             ...watch.set.kept(entry, waiting.get(entry)),
+            // The keys reactions acted on, for a caller that carries
+            // nothing else to the watch's next tab.
+            acted: [...entry.acted].filter((id) => entry.seen.has(id)),
             runs: [...entry.runs],
             off: entry.off,
           }));
@@ -1224,6 +1227,18 @@ export class WatchRegistry {
       // A report that was taken is one to keep as seen.
       watch.memory?.onChange?.();
     }
+  }
+
+  // Resolves once no tab a watch opened is still being closed, or after
+  // the time a close is waited for: for a caller about to open another
+  // tab for the same watch.
+  tabsClosed() {
+    const drained = (async () => {
+      while (this.closingTabs.size > 0) {
+        await Promise.allSettled([...this.closingTabs]);
+      }
+    })();
+    return this.within(drained, this.limits.closeTabsMs, undefined);
   }
 
   // Acknowledges the events up to a cursor without waiting for the next

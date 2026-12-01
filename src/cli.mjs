@@ -88,6 +88,7 @@ function printUsage() {
       "  --timeout <time>     stop after this long: seconds, or 30m, 2h",
       "  --heartbeat <time>   print an alive line when nothing else was printed for this long",
       "  --allow-steps <sha>  allow the file's steps to act on the page, by the file's SHA-256",
+      "  --reconnect          when the tab or the browser goes, wait for the browser and open a fresh tab",
       "  --dry-run            read the page once, print what each trigger matches, and stop",
       "  --verbose            print full error messages, which can quote the page",
       "",
