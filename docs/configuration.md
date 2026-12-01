@@ -202,7 +202,7 @@ MCP clients often save a server's `stderr` to their own log files, so the server
 
 `MCP_BROWSER_DEBUG_STDIO=1` is the one exception: it logs the first 160 bytes of every chunk the server reads from `stdin`, which includes tool arguments such as the text passed to `type`. Turn it on only to debug the transport, and delete the log afterwards.
 
-`MCP_BROWSER_TIMING_LOG` records tool names, durations, and response sizes, never arguments or results.
+`MCP_BROWSER_TIMING_LOG` records tool names, durations, and response sizes, never arguments or results. Both log files are created readable and writable by you alone; a file that is already there keeps the permissions it has.
 
 ## Browser Notes
 

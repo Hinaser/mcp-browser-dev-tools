@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The files of `MCP_BROWSER_LOG_FILE` and `MCP_BROWSER_TIMING_LOG` are
+  created readable and writable by the owner alone. A file that is already
+  there keeps its permissions.
+
 ### Fixed
 
 - A `run_steps` batch could read the page a moment too early after a step
