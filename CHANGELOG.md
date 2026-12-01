@@ -8,6 +8,18 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.3] - 2026-12-01
+
+The third beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.3`. What it adds may still
+change before 0.6.0.
+
+It completes the `watch` command: a watch file can be tried without
+running anything, a watcher can be left running across a closed tab or a
+restarted browser, and one that is started again can report what came
+while it was away. The tools are as in 0.6.0-beta.2.
+
 ### Added
 
 - `mcp-browser-dev-tools watch <file> --dry-run` reads the page once, prints
@@ -36,6 +48,15 @@ release history retroactively.
   name that is running is refused. The lock is held by the system (through
   Node's built-in SQLite) and freed when the process ends, however it ends.
   `--dry-run` takes no name.
+
+### Fixed
+
+- `set_network`: a request that matches a `block` or `mock` rule is failed
+  when the browser refuses the block or the mock, such as a mock with a
+  header the browser does not accept. It was let through to the network
+  before.
+- `--bootstrap-wsl-relay`: the PowerShell command that starts the relay
+  doubles typographic quotes in the install path as it does the plain one.
 
 ## [0.6.0-beta.2] - 2026-12-01
 

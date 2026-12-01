@@ -1859,12 +1859,18 @@ test("CdpSession pauses only matching requests and blocks or mocks them", async 
   );
 });
 
-test("CdpSession releases a paused request it could not answer", async () => {
+test("CdpSession fails a request whose mock or block could not be given, and never lets it through", async () => {
   const { session, sentCommands } = createInputSession({});
-  await session.setNetwork({ rules: [{ url: "*", action: "mock" }] });
+  await session.setNetwork({
+    rules: [
+      { url: "*/ads/*", action: "block" },
+      { url: "*/api/*", action: "mock" },
+    ],
+  });
   const send = session.send;
+  const refused = new Set(["Fetch.fulfillRequest"]);
   session.send = async (method, params) => {
-    if (method === "Fetch.fulfillRequest") {
+    if (refused.has(method) && params.errorReason !== "Failed") {
       throw new Error("Invalid header");
     }
     return send(method, params);
@@ -1873,7 +1879,47 @@ test("CdpSession releases a paused request it could not answer", async () => {
 
   await session.handleRequestPaused({
     requestId: "r1",
-    request: { url: "https://a" },
+    request: { url: "https://a/api/x" },
+  });
+  assert.deepEqual(sentCommands, [
+    {
+      method: "Fetch.failRequest",
+      params: { requestId: "r1", errorReason: "Failed" },
+    },
+  ]);
+
+  // A block the browser refused is tried once more, as a failure.
+  refused.add("Fetch.failRequest");
+  sentCommands.length = 0;
+  await session.handleRequestPaused({
+    requestId: "r2",
+    request: { url: "https://a/ads/x" },
+  });
+  assert.deepEqual(sentCommands, [
+    {
+      method: "Fetch.failRequest",
+      params: { requestId: "r2", errorReason: "Failed" },
+    },
+  ]);
+});
+
+test("CdpSession releases a paused request no rule is for when the browser refused once", async () => {
+  const { session, sentCommands } = createInputSession({});
+  await session.setNetwork({ rules: [{ url: "*/api/*", action: "mock" }] });
+  const send = session.send;
+  let refuse = true;
+  session.send = async (method, params) => {
+    if (method === "Fetch.continueRequest" && refuse) {
+      refuse = false;
+      throw new Error("not now");
+    }
+    return send(method, params);
+  };
+  sentCommands.length = 0;
+
+  await session.handleRequestPaused({
+    requestId: "r1",
+    request: { url: "https://a/other" },
   });
   assert.deepEqual(sentCommands, [
     { method: "Fetch.continueRequest", params: { requestId: "r1" } },

@@ -256,7 +256,7 @@ Text conditions compare the element's full visible text with whitespace collapse
 
 ### Handlers: what may appear meanwhile
 
-_In the beta: `mcp-browser-dev-tools@0.6.0-beta.2` (and in 0.6.0-beta.1). Not in 0.5.9._
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.3` (from 0.6.0-beta.1). Not in 0.5.9._
 
 A cookie banner, a survey, or a "your session is about to expire" dialog can appear in the middle of a batch and cover the next button. `handlers` tells `run_steps` what to do about them without ending the batch or spending a model turn:
 
@@ -323,7 +323,7 @@ Guards that report a fault in `handlerFaults`: more than 5 new elements in one c
 
 ### Waiting for a handler: the `watch` step
 
-_In the beta: `mcp-browser-dev-tools@0.6.0-beta.2` (and in 0.6.0-beta.1). Not in 0.5.9._
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.3` (from 0.6.0-beta.1). Not in 0.5.9._
 
 A batch often ends with a wait for a result: a deploy to finish, a payment to go through, a reply to appear. The `watch` step waits for one of the batch's handlers to return, while the other handlers go on dealing with what gets in the way:
 
@@ -402,7 +402,7 @@ Either way the step samples the page; it does not record it. A state that comes 
 
 ## Watching A Tab Across Calls
 
-_In the beta: `mcp-browser-dev-tools@0.6.0-beta.2`. Not in 0.6.0-beta.1 or 0.5.9. The tools are in the `watch` group: list them with `MCP_BROWSER_TOOLS=watch`, or call them through `more_tools`._
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.3` (from 0.6.0-beta.2). Not in 0.6.0-beta.1 or 0.5.9. The tools are in the `watch` group: list them with `MCP_BROWSER_TOOLS=watch`, or call them through `more_tools`._
 
 The `watch` step above waits inside one call. The `watch` tool arms a watch that outlives the call: the server reads the tab when the page changes, queues what is new as events, and the agent pulls them when it likes, between other work or in a loop. It suits "tell me when a mail from this sender arrives" or "when a new row appears in this table".
 
@@ -604,7 +604,7 @@ It answers, without `evaluate_js`, questions about a set of elements: the text o
 }
 ```
 
-- `rules` match the full URL with a glob, `*` for any run of characters and `?` for one, as CDP's Fetch patterns do; the first match wins. `block` fails the request as blocked by the client; `mock` answers it without the network, with `status` (default 200), `contentType`, `body`, and `headers`, and allows CORS unless the rule sets `Access-Control-Allow-Origin`. The result lists each rule with `hits`, how many requests it has matched.
+- `rules` match the full URL with a glob, `*` for any run of characters and `?` for one, as CDP's Fetch patterns do; the first match wins. `block` fails the request as blocked by the client; `mock` answers it without the network, with `status` (default 200), `contentType`, `body`, and `headers`, and allows CORS unless the rule sets `Access-Control-Allow-Origin`. A request that matches a rule never goes out as it was: where the browser refuses the block or the mock (a header it does not accept, say), the request is failed. The result lists each rule with `hits`, how many requests it has matched.
 - `headers` adds request headers to every request of the tab.
 - `offline` takes the tab offline. `latencyMs`, `downloadKbps`, and `uploadKbps` throttle it, on Chromium only: WebDriver BiDi has no throttling.
 - A call replaces the fields it gives and keeps the others; `rules: []` and `headers: {}` clear those, and `reset: true` clears everything. The settings last until the session detaches.
