@@ -487,7 +487,15 @@ export class WatchRegistry {
     return `${watch.instance}.${seq}`;
   }
 
-  async arm(args, { signal } = {}) {
+  // One reading of the page a watch would be armed on, in a tab of its
+  // own that is closed again: what each trigger matches, as the page gives
+  // it. Nothing is remembered, no guard applies, and no step runs, so
+  // nothing is acted on whatever the triggers' steps are.
+  readOnce(args, options = {}) {
+    return this.arm(args, { ...options, dry: true });
+  }
+
+  async arm(args, { signal, dry = false } = {}) {
     let sessionId = args.sessionId;
     const {
       triggers,
@@ -506,6 +514,13 @@ export class WatchRegistry {
       throw new Error(`a watch named ${name} is being armed`);
     }
     const existing = this.byName.get(name);
+    if (dry && (!own || existing)) {
+      throw new Error(
+        own
+          ? `a watch named ${name} exists; a single reading takes a name of its own`
+          : 'a single reading opens a tab of its own: tab must be "own"',
+      );
+    }
     if (existing && existing.state !== "ended") {
       if (existing.definition !== definition) {
         throw new Error(
@@ -680,7 +695,8 @@ export class WatchRegistry {
           this.limits.openTabMs,
           "the tab's dialogs could not be set to be dismissed",
         );
-        if (acting) {
+        // A single reading acts on nothing, so its tab stays hidden.
+        if (acting && !dry) {
           // Before the page loads, so that it is the same page from the
           // first reading to the last: the browser treats the tab as
           // focused, which lets input arrive there in the background.
@@ -764,6 +780,57 @@ export class WatchRegistry {
         await waitFor(ready, "ready did not hold");
         stopIfCancelled();
         await stillInside();
+      }
+
+      if (dry) {
+        const reading = await bounded(
+          Promise.resolve().then(() =>
+            this.browserAdapter.readTriggers(
+              sessionId,
+              triggers.map(({ name: trigger, items, fields, where, key }) => ({
+                name: trigger,
+                items,
+                fields,
+                where,
+                key,
+              })),
+              { origin, ...(urlPrefix ? { urlPrefix } : {}) },
+            ),
+          ),
+          this.limits.readTimeoutMs,
+          "the page did not answer the reading",
+        );
+        stopIfCancelled();
+        if (reading.origin !== origin || reading.outside) {
+          throw new Error(
+            `the tab left ${urlPrefix ?? origin} before it was read`,
+          );
+        }
+        // As after the first reading of a watch: an answer the page gave
+        // just before it left is not a reading of the pinned page.
+        await stillInside();
+        // The tab is closed, and not waited for here: whoever ends the
+        // registry waits for it, once.
+        void this.closeOwnTab(ownTab, sessionId);
+        return {
+          origin,
+          ...(urlPrefix ? { urlPrefix } : {}),
+          // What the reading kept of each trigger: the items that pass
+          // where, one per key, without the refs they were read through.
+          triggers: triggers.map(({ name: trigger }, index) => {
+            const read = reading.triggers[index] ?? {};
+            return {
+              name: trigger,
+              items: (read.items ?? []).map(({ key, fields }) => ({
+                key,
+                fields,
+              })),
+              ...(read.invalid ? { invalid: read.invalid } : {}),
+              ...(read.truncated ? { truncated: true } : {}),
+              ...(read.error ? { error: read.error } : {}),
+            };
+          }),
+        };
       }
 
       watch = {

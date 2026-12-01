@@ -2081,3 +2081,81 @@ test("an item that is gone when its action looks for it is stale, and fires agai
   await change(adapter);
   assert.equal(sent.length, 2);
 });
+
+test("a single reading opens a tab of its own, keeps nothing, and leaves no watch", async (t) => {
+  const adapter = tab((name) =>
+    name === "rows" ? [item("e1"), item("e2")] : [],
+  );
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const own = {
+    name: "inbox",
+    tab: "own",
+    url: "https://example.com/inbox",
+    triggers: [rows, { name: "none", items: ".none" }],
+  };
+
+  const read = await watches.readOnce(own);
+  await sleep(5);
+  assert.deepEqual(read, {
+    origin: "https://example.com",
+    triggers: [
+      {
+        name: "rows",
+        items: [
+          { key: '["e1"]', fields: { text: "text of e1" } },
+          { key: '["e2"]', fields: { text: "text of e2" } },
+        ],
+      },
+      { name: "none", items: [] },
+    ],
+  });
+  assert.deepEqual(adapter.closed, ["own-1"]);
+  // No watch is left, no signal was installed, and the places are free.
+  assert.deepEqual(watches.list(), { watches: [] });
+  assert.equal(adapter.installed, 0);
+  assert.equal(watches.liveCount(), 0);
+  assert.equal(watches.ownTabCount(), 0);
+
+  // It reads a tab of its own, and a name no watch has.
+  await assert.rejects(
+    watches.readOnce({
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    }),
+    /tab must be "own"/,
+  );
+  await watches.arm(own);
+  await assert.rejects(watches.readOnce(own), /a watch named inbox exists/);
+
+  // A tab that is elsewhere by the time it is read is not read.
+  adapter.readTriggers = async () => ({
+    origin: "https://example.com",
+    outside: true,
+    triggers: [],
+  });
+  await assert.rejects(
+    watches.readOnce({ ...own, name: "other" }),
+    /left https:\/\/example\.com before it was read/,
+  );
+  // One that left right after it answered is not taken either.
+  adapter.readTriggers = async (sessionId, triggers) => {
+    adapter.getPageState = async () => ({ url: "https://example.com/other" });
+    return {
+      origin: "https://example.com",
+      triggers: triggers.map(({ name }) => ({ name, items: [item("e9")] })),
+    };
+  };
+  await assert.rejects(
+    watches.readOnce({
+      ...own,
+      name: "third",
+      urlPrefix: "https://example.com/inbox",
+    }),
+    /left https:\/\/example\.com\/inbox while/,
+  );
+  await sleep(5);
+  assert.deepEqual(adapter.closed, ["own-1", "own-3", "own-4"]);
+});

@@ -21,7 +21,10 @@ export function tab(items) {
     removed: 0,
     signal: () => {},
   });
-  adapter.readTriggers = async (sessionId, triggers) => {
+  // What each reading was pinned to.
+  adapter.pins = [];
+  adapter.readTriggers = async (sessionId, triggers, pin) => {
+    adapter.pins.push(pin);
     adapter.readings += 1;
     const reading = adapter.readings;
     return {

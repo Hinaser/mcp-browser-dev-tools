@@ -44,7 +44,28 @@ The watcher reads its page and answers its dialogs so that they do not block it:
 | `--timeout <time>`       | Stop after this long, counted from the start: seconds, or a number with `s`, `m` or `h`, at most `24h`.                    |
 | `--heartbeat <time>`     | Print an `alive` line whenever nothing else was printed for this long.                                                     |
 | `--allow-steps <sha256>` | Let the file's steps act on the page. See below.                                                                           |
+| `--dry-run`              | Read the page once, print what each trigger matches, and stop. See below.                                                  |
 | `--verbose`              | Print full error messages on stderr. They can quote the page's URL, the file's selectors, and text from the page.          |
+
+## Trying a watch file
+
+`--dry-run` opens the tab, waits for `ready`, reads the page once, prints what each trigger matches, and closes the tab:
+
+```sh
+mcp-browser-dev-tools watch mail.json --dry-run
+```
+
+```json
+{"type":"match","name":"mail","at":"…","trigger":"mail","key":"[\"billing@shop.example\"]","fields":{"from":"billing@shop.example"}}
+{"type":"trigger","name":"mail","at":"…","trigger":"mail","matched":1}
+{"type":"ended","name":"mail","at":"…","reason":"read"}
+```
+
+- A `match` line is an item as a watch would see it now: its `fields`, and the `key` it is told apart by. Items that pass `where` and have the same key are one item, and print one line: if two rows that should be told apart share a line, the trigger needs another `key`.
+- A `trigger` line follows each trigger's items, with `matched`, and where they apply `invalid` (items with no value for a key field), `truncated` (more than 500 matched), `tooLarge` (lines over 32 KB that were left out) and `error` (the selector cannot be used).
+- Nothing is remembered and no step runs, so a file whose steps act needs no `--allow-steps` here, and nothing is clicked.
+- It exits with 0 when the page was read and every trigger could be used, also with no matches; with 1 when a trigger has an `error`, or all its matches lack a key field, which is what would stop a real start too.
+- `--timeout` and a signal end it as they end a watch. `--once` and `--heartbeat` do not go with it.
 
 ## Output
 
