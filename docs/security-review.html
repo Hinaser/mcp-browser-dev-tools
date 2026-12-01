@@ -231,7 +231,11 @@
         before it was tagged. The sixth, on the 0.6.0-beta.1 candidate, found
         ways past the <code>file://</code> guard that the earlier rounds had
         not; they were fixed, and the round was repeated on each new candidate
-        until one found nothing.
+        until one found nothing. The seventh, on the 0.6.0-beta.2 candidate,
+        found that the new watches trusted the page for where it was and said
+        yes to its <code>confirm</code> dialogs, and that
+        <code>get_events</code> passed on raw request headers; the third
+        candidate came back clean.
       </p>
 
       <div class="prompt">
@@ -251,7 +255,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Six rounds</h2>
+      <h2>Seven rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -429,6 +433,45 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.2</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                A watch that acts is held to the pages it was pinned to, and
+                that was checked only inside the page, with the page's own
+                functions: a hostile page its tab had landed on could have
+                claimed to be inside the pin and received the watch's clicks and
+                typed text. Input is now also held to the address the browser
+                itself reports for the tab, and refused where that is not known.
+                The feature is new in this beta and off by default.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                <code>get_events</code> returned the protocol events the server
+                does not cut down as the browser sent them, and with them the
+                raw headers of requests and WebSocket handshakes: cookies that
+                page script cannot read, which <code>get_cookies</code> does not
+                return. This was in earlier releases too. Such events are now
+                kept without anything named for headers, cookies, or a request's
+                body.
+                <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                A watch that only reads still answered yes to a page's
+                <code>confirm</code> in the tab it had opened, as the server
+                does for a tab you attach. A tab a watch opens now dismisses
+                them. <span class="fixed">fixed before the tag</span>
+              </li>
+              <li>
+                The README did not say that dialogs in attached tabs are
+                answered automatically, nor that unsafe launch flags can run
+                programs. <span class="fixed">README corrected</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -439,8 +482,9 @@
       <ul class="checks">
         <li>
           The npm package is byte for byte the source at its signed git tag:
-          every file, every round (49 files, and 50 from 0.6.0-beta.1). For a
-          candidate, the comparison is with the release commit.
+          every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
+          0.6.0-beta.2). For a candidate, the comparison is with the release
+          commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -635,7 +679,10 @@
         reproduced in a real headless Chrome, and the check that replaced it was
         run against 2,106 spellings there: none of the 211 that reach the
         command line opens a local file. The Windows findings were fixed and
-        unit-tested, but not run on Windows. The fixes are in the
+        unit-tested, but not run on Windows. The round on 0.6.0-beta.2 was run
+        three times the same way (in Claude Code 2.1.333 by then), with Codex at
+        low effort the first time. Its fixes were run in a real headless Chrome,
+        and on a Windows PC in Chrome and Firefox. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a

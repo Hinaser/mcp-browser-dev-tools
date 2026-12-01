@@ -8,6 +8,24 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.2] - 2026-12-01
+
+The second beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.2`. What it adds may still
+change before 0.6.0.
+
+It adds the parts of the page watcher that outlive a call: the `watch`
+tool, watches with a tab of their own, watches that act, and the `watch`
+command. They are for Chrome and Edge. In Firefox the `watch` tool works
+too, reading on a timer (checked against Firefox on Windows); watches that
+act and the `watch` command are not available there.
+
+Audited before tagging, as the releases since 0.5.9 were. The first two
+rounds each found something in the new watches, and one of them something
+older in `get_events`, noted below as found by the release audit; the
+third candidate came back clean from both agents.
+
 ### Added
 
 - The `watch` tool, with `unwatch` and `list_watches`, in a new tool group

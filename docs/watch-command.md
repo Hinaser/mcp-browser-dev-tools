@@ -8,7 +8,7 @@ mcp-browser-dev-tools watch mail.json | while IFS= read -r line; do
 done
 ```
 
-It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is not in `0.6.0-beta.1`.
+It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is in the beta, `mcp-browser-dev-tools@0.6.0-beta.2`, and not in 0.5.9.
 
 ## The watch file
 
