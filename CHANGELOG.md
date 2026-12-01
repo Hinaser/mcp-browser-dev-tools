@@ -75,6 +75,11 @@ release history retroactively.
   `name.cmd`: the capture went into the stream and an empty `name.cmd` was
   left behind, a file whose extension was never checked. Such a path is
   refused.
+- A connection to the browser's debugging port that fails before
+  anything was sent is made again, up to twice. On Windows about one
+  `new_tab` or `attach_tab` in 150 in a tight loop failed with "fetch
+  failed" or "Failed to connect to ws://…" although the browser was
+  running.
 - A `watch` step whose look was under way just as the page navigated
   failed with the browser's "Inspected target navigated or closed". Such
   a look is now made again a moment later, up to three times in a row,

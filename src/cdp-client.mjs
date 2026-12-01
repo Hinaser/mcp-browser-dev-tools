@@ -570,11 +570,40 @@ export function assertDebuggerSocketUrl(websocketUrl, config) {
   }
 }
 
+// A connection to the browser's debugging port that fails before
+// anything was sent is made again after these pauses. On Windows a
+// connection to a browser that is running now and then fails after about
+// 300 ms (ETIMEDOUT) while the next one goes through; nothing has reached
+// the browser by then, so asking again repeats nothing.
+export const CONNECT_RETRY_MS = [100, 300];
+
+// Whether a fetch failed while connecting, or lost its connection: not an
+// answer the browser gave, and not this server's own time limit.
+const CONNECT_FAILURE_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ETIMEDOUT",
+  "EADDRNOTAVAIL",
+  "UND_ERR_CONNECT_TIMEOUT",
+  "UND_ERR_SOCKET",
+]);
+export function connectFailed(error) {
+  return CONNECT_FAILURE_CODES.has(error?.cause?.code);
+}
+
+// An error for a websocket that never opened: nothing was sent on it.
+function neverOpened(message) {
+  const error = new Error(message);
+  error.neverOpened = true;
+  return error;
+}
+
 export class CdpSession {
   constructor(target, options = {}) {
     this.id = newSessionId();
     this.config = options.config ?? { browserFamily: "chromium" };
     this.target = target;
+    this.connectRetryMs = options.connectRetryMs ?? CONNECT_RETRY_MS;
     this.eventBufferSize = options.eventBufferSize ?? 200;
     this.onClosed = options.onClosed ?? null;
     this.bufferedEvents = [];
@@ -622,6 +651,50 @@ export class CdpSession {
     this.onClosed?.(this);
   }
 
+  // Opens the debugger websocket, or throws when it does not open. Its
+  // messages, and its closing, are the session's only once it is open.
+  openSocket() {
+    const websocket = new WebSocket(this.target.webSocketDebuggerUrl);
+    this.websocket = websocket;
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      let open = false;
+      const fail = (message) => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        reject(neverOpened(message));
+      };
+      websocket.addEventListener(
+        "open",
+        () => {
+          if (settled) {
+            return;
+          }
+          settled = true;
+          open = true;
+          resolve();
+        },
+        { once: true },
+      );
+      websocket.addEventListener(
+        "error",
+        () => fail(`Failed to connect to ${this.target.webSocketDebuggerUrl}`),
+        { once: true },
+      );
+      websocket.addEventListener("close", () => {
+        if (open) {
+          this.markClosed();
+        }
+        fail("Debugger websocket closed before it connected");
+      });
+      websocket.addEventListener("message", (event) => {
+        void this.handleMessage(event.data);
+      });
+    });
+  }
+
   async connect() {
     if (!this.target.webSocketDebuggerUrl) {
       throw new Error(
@@ -630,51 +703,21 @@ export class CdpSession {
     }
 
     assertDebuggerSocketUrl(this.target.webSocketDebuggerUrl, this.config);
-    this.websocket = new WebSocket(this.target.webSocketDebuggerUrl);
-
-    await new Promise((resolve, reject) => {
-      let settled = false;
-
-      this.websocket.addEventListener(
-        "open",
-        () => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          resolve();
-        },
-        { once: true },
-      );
-
-      this.websocket.addEventListener(
-        "error",
-        () => {
-          if (settled) {
-            return;
-          }
-          settled = true;
-          reject(
-            new Error(
-              `Failed to connect to ${this.target.webSocketDebuggerUrl}`,
-            ),
-          );
-        },
-        { once: true },
-      );
-
-      this.websocket.addEventListener("close", () => {
-        this.markClosed();
-        if (!settled) {
-          settled = true;
-          reject(new Error(`Debugger websocket closed before it connected`));
+    // A socket that does not open is opened again: nothing was sent on
+    // it, and the session is closed for it only when the last one fails.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.openSocket();
+        break;
+      } catch (error) {
+        const pause = this.connectRetryMs[attempt];
+        if (pause === undefined) {
+          this.markClosed();
+          throw error;
         }
-      });
-
-      this.websocket.addEventListener("message", (event) => {
-        void this.handleMessage(event.data);
-      });
-    });
+        await sleep(pause);
+      }
+    }
 
     await Promise.all([
       this.send("Page.enable"),
@@ -3039,6 +3082,7 @@ export class CdpSessionManager {
     this.failedBaseUrlCooldownMs = 5_000;
     this.failedBaseUrlDeadlines = new Map();
     this.fetchTimeoutMs = 1_000;
+    this.connectRetryMs = CONNECT_RETRY_MS;
   }
 
   shouldAutoDiscoverBaseUrl() {
@@ -3123,11 +3167,31 @@ export class CdpSessionManager {
     throw lastError ?? new Error("Unable to resolve a CDP browser endpoint");
   }
 
+  // At an endpoint that answered before, a connection that fails is made
+  // again: these are requests that only read, so asking twice changes
+  // nothing. An answer the browser gave, or this server's own time limit
+  // passing, is not asked again.
+  async fetchJsonRetrying(baseUrl, pathname) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.fetchJsonAt(baseUrl, pathname);
+      } catch (error) {
+        const pause = this.connectRetryMs[attempt];
+        if (pause === undefined || !connectFailed(error)) {
+          throw error;
+        }
+        await sleep(pause);
+      }
+    }
+  }
+
   async fetchJson(pathname) {
+    // An endpoint already found has answered; one found by this call has
+    // answered just now.
     const baseUrl = await this.resolveBaseUrl();
 
     try {
-      return await this.fetchJsonAt(baseUrl, pathname);
+      return await this.fetchJsonRetrying(baseUrl, pathname);
     } catch (error) {
       if (!this.shouldAutoDiscoverBaseUrl() || !this.resolvedBaseUrl) {
         throw error;
@@ -3144,7 +3208,26 @@ export class CdpSessionManager {
     }
   }
 
+  // A command on a websocket of its own. When that websocket does not
+  // open, the command was not sent, and it is sent on a new one.
   async sendBrowserCommand(method, params = {}) {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.sendBrowserCommandOnce(method, params);
+      } catch (error) {
+        const pause = this.connectRetryMs[attempt];
+        if (pause === undefined || !error?.neverOpened) {
+          if (this.shouldAutoDiscoverBaseUrl() && this.resolvedBaseUrl) {
+            this.invalidateBaseUrl(this.resolvedBaseUrl);
+          }
+          throw error;
+        }
+        await sleep(pause);
+      }
+    }
+  }
+
+  async sendBrowserCommandOnce(method, params) {
     const info = await this.fetchJson("/json/version");
     if (!info.webSocketDebuggerUrl) {
       throw new Error("Browser endpoint does not expose a debugger websocket");
@@ -3155,6 +3238,7 @@ export class CdpSessionManager {
 
     return new Promise((resolve, reject) => {
       let settled = false;
+      let opened = false;
 
       const cleanup = () => {
         websocket.removeEventListener("open", handleOpen);
@@ -3178,6 +3262,7 @@ export class CdpSessionManager {
       };
 
       const handleOpen = () => {
+        opened = true;
         try {
           websocket.send(
             JSON.stringify({
@@ -3212,28 +3297,18 @@ export class CdpSessionManager {
         finish(() => resolve(message.result ?? {}));
       };
 
-      const handleError = () => {
+      const failed = (message) =>
         finish(() =>
-          reject(
-            new Error(`Failed to connect to ${info.webSocketDebuggerUrl}`),
-          ),
+          reject(opened ? new Error(message) : neverOpened(message)),
         );
-      };
-
-      const handleClose = () => {
-        finish(() => reject(new Error("Browser debugger websocket closed")));
-      };
+      const handleError = () =>
+        failed(`Failed to connect to ${info.webSocketDebuggerUrl}`);
+      const handleClose = () => failed("Browser debugger websocket closed");
 
       websocket.addEventListener("open", handleOpen, { once: true });
       websocket.addEventListener("message", handleMessage);
       websocket.addEventListener("error", handleError, { once: true });
       websocket.addEventListener("close", handleClose, { once: true });
-    }).catch((error) => {
-      if (this.shouldAutoDiscoverBaseUrl() && this.resolvedBaseUrl) {
-        this.invalidateBaseUrl(this.resolvedBaseUrl);
-      }
-
-      throw error;
     });
   }
 
@@ -3340,6 +3415,7 @@ export class CdpSessionManager {
     try {
       const session = new CdpSession(target, {
         config: this.config,
+        connectRetryMs: this.connectRetryMs,
         eventBufferSize: this.config.eventBufferSize,
         dialogAnswers: reservation.answers,
         background: this.backgroundTabs.get(targetId) ?? null,
