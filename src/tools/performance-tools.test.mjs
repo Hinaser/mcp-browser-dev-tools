@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import {
-  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -17,7 +16,11 @@ import test from "node:test";
 import { loadConfig } from "../config.mjs";
 import { FirefoxBidiSessionManager } from "../firefox-bidi-client.mjs";
 import { McpBrowserDevToolsServer } from "../mcp-server.mjs";
-import { callTool, createFakeManager } from "../mcp-test-support.mjs";
+import {
+  callTool,
+  createFakeManager,
+  fakeFfmpeg,
+} from "../mcp-test-support.mjs";
 
 function traceServer() {
   const manager = createFakeManager();
@@ -94,18 +97,6 @@ test("record_trace checks the path before stopping, so a bad path keeps the trac
   assert.equal(stops, 0);
 });
 
-// A fake ffmpeg that writes its last argument, so the tool's file handling
-// is tested without encoding.
-async function fakeFfmpeg(dir) {
-  const file = path.join(dir, "ffmpeg");
-  await writeFile(
-    file,
-    '#!/bin/sh\nfor last; do :; done\necho mp4 > "$last"\n',
-  );
-  await chmod(file, 0o755);
-  return file;
-}
-
 async function videoFrames(dir) {
   const framesDir = path.join(dir, `frames-${Math.random()}`);
   await mkdir(framesDir);
@@ -122,7 +113,9 @@ async function videoFrames(dir) {
   };
 }
 
-function videoServer(env, framesDir) {
+// With `ffmpeg`, a stand-in that writes its last argument, so the tool's
+// file handling is tested without encoding.
+function videoServer(env, framesDir, ffmpeg) {
   const manager = createFakeManager();
   const calls = { starts: [], stops: 0 };
   manager.startVideo = async (sessionId, options) => {
@@ -134,8 +127,13 @@ function videoServer(env, framesDir) {
     return videoFrames(framesDir);
   };
   const server = new McpBrowserDevToolsServer({
-    config: loadConfig({ MCP_BROWSER_TOOLS: "performance", ...env }),
+    config: loadConfig({
+      MCP_BROWSER_TOOLS: "performance",
+      ...(ffmpeg ? { MCP_BROWSER_FFMPEG: ffmpeg.ffmpegPath } : {}),
+      ...env,
+    }),
     browserAdapter: manager,
+    spawnFfmpeg: ffmpeg?.spawnFn,
   });
   const call = async (args) => {
     const response = await callTool(server, "record_video", {
@@ -152,10 +150,7 @@ function videoServer(env, framesDir) {
 test("record_video starts with its options and encodes to a private file on stop", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "video-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { call, calls } = videoServer(
-    { MCP_BROWSER_FFMPEG: await fakeFfmpeg(dir) },
-    dir,
-  );
+  const { call, calls } = videoServer({}, dir, fakeFfmpeg());
 
   assert.deepEqual(
     await call({ action: "start", fps: 24, quality: 50, maxWidth: 1280 }),
@@ -181,7 +176,10 @@ test("record_video starts with its options and encodes to a private file on stop
     height: 1080,
   });
   assert.equal(await readFile(file, "utf8"), "mp4\n");
-  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  // Windows has no such modes: a file there is as private as its folder.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+  }
   assert.equal(
     await stat(path.join(dir, "frames")).then(
       () => true,
@@ -215,10 +213,7 @@ test("record_video stop without ffmpeg keeps the frames and says where", async (
 test("record_video checks the path before stopping and never writes through a symlink", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "video-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const { call, calls } = videoServer(
-    { MCP_BROWSER_FFMPEG: await fakeFfmpeg(dir) },
-    dir,
-  );
+  const { call, calls } = videoServer({}, dir, fakeFfmpeg());
   for (const filePath of ["demo.mp4", "/tmp/demo.mov"]) {
     const { error } = await call({ action: "stop", path: filePath });
     assert.match(error, /absolute and end in \.mp4/);

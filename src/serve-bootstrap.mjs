@@ -25,7 +25,8 @@ function toWslUncPath(filePath, distroName) {
     throw new Error("WSL_DISTRO_NAME is required to launch the Windows relay");
   }
 
-  const resolvedPath = path.resolve(filePath);
+  // A path of the Linux side, also where this is read on another system.
+  const resolvedPath = path.posix.resolve(filePath);
   const windowsPath = resolvedPath.replace(/\//g, "\\");
   return `${WSL_LOCALHOST_PREFIX}${distroName}${windowsPath}`;
 }

@@ -130,8 +130,22 @@ function shellQuote(value) {
     : `'${value.replaceAll("'", `'\\''`)}'`;
 }
 
-export function formatCommand(command, args) {
-  return [command, ...args].map(shellQuote).join(" ");
+// On Windows a path's backslashes need no quoting, and neither cmd nor
+// PowerShell runs a program named in single quotes: double quotes there
+// (PowerShell wants an & before a program in quotes), and only around
+// what holds a space or a character a shell reads. A % in a path stays
+// as it is: cmd has no spelling that keeps it both at the prompt and in
+// a script.
+function windowsQuote(value) {
+  return /^[\w./:=+@%,\\-]+$/.test(value)
+    ? value
+    : `"${value.replaceAll('"', '\\"')}"`;
+}
+
+export function formatCommand(command, args, platform = process.platform) {
+  return [command, ...args]
+    .map(platform === "win32" ? windowsQuote : shellQuote)
+    .join(" ");
 }
 
 async function isExecutable(file) {

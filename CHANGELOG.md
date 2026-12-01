@@ -43,6 +43,12 @@ release history retroactively.
   `exec-overflow`, `exec-unknown`), and take a `seq` of their own like
   every other line. `ended` carries `unrun` where lines did not get their
   program, and `armed` carries `commands`.
+- On Windows, `upload_file` refuses a path spelt as a network share
+  (`\\host\share\…`) or as a device by that spelling, before the system
+  contacts any host, unless the working directory, the temp directory or
+  one of `MCP_BROWSER_UPLOAD_DIRS` is on that share. It was refused
+  before too, but only after Windows had signed in to the host to look
+  at the path. A drive letter mapped to a share is still looked at.
 
 ### Fixed
 
@@ -64,6 +70,14 @@ release history retroactively.
   `name.cmd`: the capture went into the stream and an empty `name.cmd` was
   left behind, a file whose extension was never checked. Such a path is
   refused.
+- A `watch` step whose look was under way just as the page navigated
+  failed with the browser's "Inspected target navigated or closed". Such
+  a look is now made again a moment later, up to three times in a row,
+  and finds the new page, or that the tab left its site.
+- On Windows, the `ffmpegCommand` that `record_video` returns when it
+  could not encode put every path in single quotes, which `cmd` does not
+  read. Paths are now written as they are, and in double quotes where
+  they hold a space.
 
 ## [0.6.0-beta.3] - 2026-12-01
 

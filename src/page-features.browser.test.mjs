@@ -1648,8 +1648,10 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       handlers: [done("baseline"), dialogs],
     });
     assert.equal(result.ok, false);
+    // Said with the whole result: a step that failed another way has no
+    // result to read, and what it failed with is what is wanted then.
     assert.equal(
-      result.steps[1].result.leftOrigin,
+      result.steps[1].result?.leftOrigin,
       true,
       JSON.stringify({ ...result, changes: 0 }),
     );

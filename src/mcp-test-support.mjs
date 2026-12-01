@@ -1,3 +1,5 @@
+import { spawn } from "node:child_process";
+
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { ELEMENT_NOT_ACTIONABLE } from "./page-context.mjs";
@@ -340,3 +342,20 @@ export function createFlakyClickManager(outcomes) {
   };
   return { manager, calls };
 }
+
+// A stand-in for ffmpeg that runs on every system: Node with a script,
+// given the arguments ffmpeg would get. `ffmpegPath` is a file findFfmpeg
+// takes for a program, and `spawnFn` is what starts the stand-in.
+export function fakeFfmpeg(script = FFMPEG_WRITES_OUTPUT) {
+  return {
+    ffmpegPath: process.execPath,
+    spawnFn: (command, args, options) =>
+      spawn(process.execPath, ["-e", script, "--", ...args], options),
+  };
+}
+// Writes its last argument, as an encoder writes its output.
+export const FFMPEG_WRITES_OUTPUT =
+  'require("node:fs").writeFileSync(process.argv.at(-1), "mp4\\n")';
+// Fails as ffmpeg does on a frame it cannot read.
+export const FFMPEG_FAILS =
+  'process.stderr.write("bad frame\\n"); process.exit(3)';

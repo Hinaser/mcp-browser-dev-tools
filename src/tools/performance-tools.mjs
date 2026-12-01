@@ -181,7 +181,9 @@ export function performanceTools(server) {
           }
           await checkVideoPath(args);
           const capture = await server.browserAdapter.stopVideo(args.sessionId);
-          return encodeVideo(capture, args, server.config);
+          return encodeVideo(capture, args, server.config, {
+            spawnFn: server.spawnFfmpeg,
+          });
         },
       },
     ],

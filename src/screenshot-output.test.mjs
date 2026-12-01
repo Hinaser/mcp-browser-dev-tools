@@ -89,7 +89,10 @@ test("take_screenshot with path writes the decoded image and returns its path", 
     overwrite: true,
   });
   assert.equal(replaced.result.structuredContent.path, filePath);
-  assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  // Windows has no such modes: a file there is as private as its folder.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  }
 });
 
 test("take_screenshot replaces a symlink instead of writing through it", async (t) => {
@@ -161,8 +164,11 @@ test("take_screenshot output file defaults to a temp file", async (t) => {
   const filePath = response.result.structuredContent.path;
   t.after(() => rm(path.dirname(filePath), { recursive: true, force: true }));
   assert.ok(filePath.startsWith(tmpdir()));
-  assert.equal((await stat(path.dirname(filePath))).mode & 0o777, 0o700);
-  assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  // Windows has no such modes: a file there is as private as its folder.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(path.dirname(filePath))).mode & 0o777, 0o700);
+    assert.equal((await stat(filePath)).mode & 0o777, 0o600);
+  }
   assert.match(filePath, /\.webp$/);
   assert.equal(await readFile(filePath, "utf8"), "fake");
 });
