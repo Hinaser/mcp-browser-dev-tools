@@ -2079,12 +2079,7 @@ function programRuns() {
       input: null,
       exit: (code = 0, signal = null) => listeners.exit?.(code, signal),
     };
-    if (/taskkill\.exe$/i.test(file)) {
-      // The helper that ends a program on Windows: done at once.
-      setImmediate(() => run.exit(0));
-    } else {
-      started.push(run);
-    }
+    started.push(run);
     return child;
   };
   return { spawn, started };
@@ -2106,7 +2101,7 @@ const savedKeys = async (stateDir) => {
   return here.length + gone.length;
 };
 // Programs that are ended are given up on at once.
-const EXEC_QUICK = { killGraceMs: 10, killHelperMs: 10, giveUpMs: 10 };
+const EXEC_QUICK = { killGraceMs: 10, giveUpMs: 10 };
 
 test("a watch file with on is refused without --allow-exec, with --once, and where a program cannot be used", async (t) => {
   const file = await programFile(t);

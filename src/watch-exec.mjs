@@ -2,7 +2,6 @@ import { spawn as nodeSpawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { access, open, realpath, stat } from "node:fs/promises";
-import path from "node:path";
 
 // The programs a watch file names under "on", for the watch command: how
 // the field is read, how a program's file is looked at before it may run,
@@ -26,11 +25,9 @@ export const WATCH_EXEC_LIMITS = {
   hashEveryBytes: 4 * 1024 * 1024,
   // How many lines wait for their program at most.
   waiting: 100,
-  // After a program was told to end: how long until it is killed, how
-  // long the system's helper for that may take on Windows, and how long
-  // after the kill it is given up on.
+  // After a program was told to end: how long until it is killed, and
+  // how long after the kill it is given up on.
   killGraceMs: 2000,
-  killHelperMs: 5000,
   giveUpMs: 5000,
 };
 
@@ -365,48 +362,12 @@ export function startProgram({
       return;
     }
     cause = why;
-    let helperMs = 0;
     let graceMs = 0;
     if (platform === "win32") {
-      // The system's own helper ends the tree; named by its path, so
-      // that nothing of the same name elsewhere is run in its place.
-      helperMs = limits.killHelperMs;
-      let helped = false;
-      const afterHelper = () => {
-        if (!helped) {
-          helped = true;
-          killItself();
-        }
-      };
-      try {
-        const helper = spawn(
-          path.win32.join(
-            env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows",
-            "System32",
-            "taskkill.exe",
-          ),
-          ["/PID", String(child.pid), "/T", "/F"],
-          { stdio: "ignore", shell: false, windowsHide: true },
-        );
-        // The helper has a time of its own, which the program's exit
-        // does not take away: a helper that hangs is ended all the same.
-        const helperTimer = setTimeout(() => {
-          try {
-            helper.kill();
-          } catch {
-            // Gone already.
-          }
-          afterHelper();
-        }, helperMs);
-        const helperDone = () => {
-          clearTimeout(helperTimer);
-          afterHelper();
-        };
-        helper.once("error", helperDone);
-        helper.once("exit", helperDone);
-      } catch {
-        afterHelper();
-      }
+      // The program itself, through the handle it was started with: a
+      // number given to another program to end the tree by could be
+      // another's by the time that program looks it up.
+      killItself();
     } else {
       signalGroup("SIGTERM");
       // Only while the program itself is still there: once it has
@@ -415,7 +376,7 @@ export function startProgram({
       later(graceMs, () => signalGroup("SIGKILL"));
     }
     // A process that cannot be ended is not waited for for ever.
-    later(helperMs + graceMs + limits.giveUpMs, () => {
+    later(graceMs + limits.giveUpMs, () => {
       child.unref?.();
       settle({ ok: false, reason: cause });
     });

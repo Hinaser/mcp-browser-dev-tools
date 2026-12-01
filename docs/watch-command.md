@@ -107,7 +107,7 @@ Stderr carries a few notices for a person. A watch file or a command line that i
 
 - Whatever ends it, the watch's tab is closed first, waiting up to 2 seconds. A second signal exits at once (with 128 plus the signal's number, 130 for `SIGINT`) and can leave the tab open.
 - A closed terminal (`SIGHUP`) stops it as `SIGTERM` does. On Windows, stop it with Ctrl+C, Ctrl+Break or `mcp-browser-dev-tools watch stop <name>`: Windows has no signal to ask a process to end, so ending it from Task Manager or with `taskkill` stops it at once, with no `ended` line and its tab left open.
-- From the moment it decides to end, the command waits up to 5 seconds for its last lines to be taken. If they were not, or the reader went away meanwhile, it exits with 1, so 124 and 3 mean the `ended` line could be read, and so does 0 unless the reader had gone.
+- From the moment it decides to end, the command waits up to 5 seconds for its last lines to be taken (a watcher that runs programs: from the moment `ended` is printed, since it first waits for the program that is running). If they were not, or the reader went away meanwhile, it exits with 1, so 124 and 3 mean the `ended` line could be read, and so does 0 unless the reader had gone.
 - `--once` counts an item that was reported or returned, not one that was only acted on (`handled` without `returned`). It ends the watch at once: a reaction to another item that had not started is not run. `--once` with `--timeout` is a wait in a script: exit 0 with one event, or 124.
 
 ```sh
@@ -285,7 +285,7 @@ A program that fails is a `fault` line:
 
 `of` is the `seq` of the line the program was for. `reason` is `"exit"` (with `code`), `"signal"`, `"timeout"`, `"spawn"` (it could not be started) or `"stopped"` (`watch stop --now`). `on.fault` runs for these lines too, but not for a failure of its own program.
 
-A program that takes longer than its `timeout` is ended: it and what it started get `SIGTERM`, and `SIGKILL` two seconds later; on Windows the system's `taskkill` ends its process tree. A process that detached itself can survive that, and so can one that ignores `SIGTERM` after the program itself has exited: nothing is sent to a program's group once the program is gone.
+A program that takes longer than its `timeout` is ended: it and what it started get `SIGTERM`, and `SIGKILL` two seconds later. On Windows the program itself is ended, and what it started is not. A process that detached itself can survive that, and so can one that ignores `SIGTERM` after the program itself has exited: nothing is sent to a program's group once the program is gone.
 
 ### Once for each item
 

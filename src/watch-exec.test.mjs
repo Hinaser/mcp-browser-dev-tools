@@ -44,7 +44,7 @@ async function script(t, source) {
   await writeFile(file, source);
   return file;
 }
-const QUICK = { killGraceMs: 100, killHelperMs: 2000, giveUpMs: 2000 };
+const QUICK = { killGraceMs: 100, giveUpMs: 2000 };
 const run = (file, args = [], options = {}) =>
   startProgram({
     file: process.execPath,
@@ -327,14 +327,19 @@ process.stdin.on("end", () => {
   assert.deepEqual(got.args, ["--inbox", "a b", "$HOME", ";", "%PATH%"]);
   assert.equal(await realpath(got.cwd), await realpath(directory));
   // The environment it was given, as it was, and nothing of the
-  // watcher's beside it. (The system may add a variable of its own.)
+  // watcher's beside it. (The system adds variables of its own: one on
+  // macOS, and on Windows the few a program cannot do without.)
   for (const [name, value] of Object.entries(given)) {
     assert.equal(got.env[name], value, name);
   }
   assert.equal(got.env.WATCH_EXEC_NOT_GIVEN, undefined);
   assert.deepEqual(
     Object.keys(got.env).filter(
-      (name) => !(name in given) && !/^__CF/.test(name),
+      (name) =>
+        !(name in given) &&
+        !/^(__CF.*|HOMEDRIVE|HOMEPATH|LOGONSERVER|PATH|SYSTEMDRIVE|SYSTEMROOT|TEMP|USERDOMAIN|USERNAME|USERPROFILE|WINDIR)$/i.test(
+          name,
+        ),
     ),
     [],
   );
@@ -370,7 +375,7 @@ test(
   },
 );
 
-test("a program that takes too long is ended, and so is what it started", async (t) => {
+test("a program that takes too long is ended, and on macOS and Linux so is what it started", async (t) => {
   const directory = await folder(t);
   const pids = path.join(directory, "pids");
   // It ignores the polite signal, and starts a child that does too.
@@ -391,15 +396,23 @@ setInterval(() => {}, 1000);
   assert.deepEqual(await program.done, { ok: false, reason: "timeout" });
   assert.equal(Date.now() - started < 5000, true);
   const [parent, child] = JSON.parse(await readFile(pids, "utf8"));
+  t.after(() => {
+    try {
+      process.kill(child, "SIGKILL");
+    } catch {
+      // Gone, as it should be.
+    }
+  });
   for (
     let waited = 0;
-    waited < 3000 && (alive(parent) || alive(child));
+    waited < 3000 && (alive(parent) || (!windows && alive(child)));
     waited += 20
   ) {
     await sleep(20);
   }
   assert.equal(alive(parent), false);
-  assert.equal(alive(child), false);
+  // On Windows only the program itself is ended.
+  assert.equal(alive(child), windows);
 });
 
 test("a program that exits 0 after its time was up still timed out, and end() says stopped", async (t) => {
@@ -459,7 +472,7 @@ test("a process that cannot be ended is given up on", async () => {
     file: "/bin/never",
     timeoutMs: 30,
     spawn: () => child,
-    limits: { killGraceMs: 20, killHelperMs: 20, giveUpMs: 30 },
+    limits: { killGraceMs: 20, giveUpMs: 30 },
   });
   assert.deepEqual(await program.done, { ok: false, reason: "timeout" });
   assert.equal(child.unrefed, true);
@@ -601,35 +614,26 @@ test("nothing is sent to a program that has exited", async () => {
   assert.equal(child.kills, 0);
 });
 
-test("on Windows the system's own helper ends the program's tree, within a time of its own", async () => {
+test("on Windows the program itself is ended, through the handle it was started with, and nothing else is started for that", async () => {
   const child = fakeChild();
-  const helper = fakeChild();
-  const started = [];
+  let starts = 0;
   const program = startProgram({
     file: "C:\\tools\\x.exe",
     timeoutMs: 20,
     platform: "win32",
-    env: { SystemRoot: "D:\\Win" },
-    spawn: (file, args, options) => {
-      started.push({ file, args, options });
-      return started.length === 1 ? child : helper;
+    spawn: () => {
+      starts += 1;
+      return child;
     },
-    limits: { killGraceMs: 500, killHelperMs: 60, giveUpMs: 10_000 },
+    limits: { killGraceMs: 500, giveUpMs: 10_000 },
   });
-  for (let waited = 0; waited < 2000 && started.length < 2; waited += 5) {
+  for (let waited = 0; waited < 2000 && child.kills === 0; waited += 5) {
     await sleep(5);
   }
-  // By its full path, never by its name alone.
-  assert.equal(started[1].file, "D:\\Win\\System32\\taskkill.exe");
-  assert.deepEqual(started[1].args, ["/PID", "undefined", "/T", "/F"]);
-  assert.equal(started[1].options.shell, false);
-  // The program goes while the helper still runs: the helper is ended
-  // when its own time is up all the same.
+  assert.equal(child.kills, 1);
   child.exit(1);
   assert.deepEqual(await program.done, { ok: false, reason: "timeout" });
-  assert.equal(helper.kills, 0);
-  await sleep(120);
-  assert.equal(helper.kills, 1);
-  // And then the program itself is ended, which here it already has.
-  assert.equal(child.kills, 1);
+  // No helper that is given a process number: the number could be
+  // another's by the time a helper looks it up.
+  assert.equal(starts, 1);
 });

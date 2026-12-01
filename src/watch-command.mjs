@@ -817,6 +817,10 @@ export async function runWatchCommand({
   let current = null;
   // watch stop --now: the program is ended and no other is started.
   let stopNow = false;
+  // The save that takes the word of an unknown program off the disk, and
+  // whether the command is past the point where one may still start.
+  let saidSave = null;
+  let closing = false;
   // The kinds whose program was found changed: not run again.
   const off = {};
   // Looks for a request of watch stop, one look at a time.
@@ -1228,9 +1232,11 @@ export async function runWatchCommand({
           // A program of the run before was under way when that run
           // went, and nothing says how it ended. Said once: the word of
           // it is taken off the disk when this line was taken.
-          void laneFault({ kind: "exec-unknown" }).then((taken) =>
-            taken === true ? remembered.said().catch(() => {}) : null,
-          );
+          void laneFault({ kind: "exec-unknown" }).then((taken) => {
+            if (taken === true && !closing) {
+              saidSave = remembered.said().catch(() => {});
+            }
+          });
         }
         let { cursor } = armed;
         // The end of this tab's watch, where the command goes on from it.
@@ -1273,7 +1279,7 @@ export async function runWatchCommand({
             if (remembered) {
               // Seen from now on, and kept only once its program is
               // about to start.
-              remembered.hold(got.memo);
+              got.memo.hold = remembered.hold(got.memo);
             } else {
               lineKeys[got.memo.trigger].add(got.memo.id);
             }
@@ -1480,6 +1486,11 @@ export async function runWatchCommand({
         );
         return;
       }
+      if (stopNow) {
+        // Told to stop now while that was written.
+        await remembered.ended().catch(() => {});
+        return;
+      }
     }
     current = startProgram({
       file: program.path,
@@ -1517,6 +1528,9 @@ export async function runWatchCommand({
   // listeners stay: see lineWriter.)
   forgetSignals?.();
   writer.release();
+  // No save is under way when the name is given up, and none starts.
+  closing = true;
+  await saidSave;
   // The name is given up last: until here this watcher was still running.
   await store?.close().catch(() => {});
   if (!ending.reason || ending.byReader) {

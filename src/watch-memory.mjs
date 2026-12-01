@@ -69,6 +69,7 @@ export async function openWatchMemory({
   // it still wait for their program (waiting), and whether its latest
   // line is one that will not get its program (missed).
   const held = kept.map(() => new Map());
+  let holds = 0;
   // A program is under way; and one of the run before may not have ended,
   // which this run has not said yet.
   let running = false;
@@ -201,6 +202,9 @@ export async function openWatchMemory({
             return {
               seen: known,
               resumed: true,
+              // What reactions acted on stays kept whatever waits, in
+              // the new tab as in the old.
+              acted: from.acted ?? [],
               runs: from.runs,
               off: from.off,
             };
@@ -213,10 +217,18 @@ export async function openWatchMemory({
     // what is saved, until release was called as often as hold. A line
     // that will not get its program is a miss: the key stays out, so that
     // the next run finds its item again, until a later line of it is
-    // held.
+    // held. hold answers with a number for its line, and a miss counts
+    // only for the key's latest line: an older line's miss says nothing
+    // about a later one that waits.
     hold({ trigger, id }) {
-      const entry = held[trigger].get(id) ?? { waiting: 0, missed: false };
-      held[trigger].set(id, { waiting: entry.waiting + 1, missed: false });
+      const entry = held[trigger].get(id) ?? { waiting: 0 };
+      holds += 1;
+      held[trigger].set(id, {
+        waiting: entry.waiting + 1,
+        missed: false,
+        latest: holds,
+      });
+      return holds;
     },
     release({ trigger, id }) {
       const entry = held[trigger].get(id);
@@ -230,9 +242,16 @@ export async function openWatchMemory({
         held[trigger].set(id, { ...entry, waiting });
       }
     },
-    miss({ trigger, id }) {
-      const entry = held[trigger].get(id) ?? { waiting: 0, missed: false };
-      held[trigger].set(id, { ...entry, missed: true });
+    miss({ trigger, id, hold }) {
+      const entry = held[trigger].get(id);
+      if (entry && entry.latest !== hold) {
+        return;
+      }
+      held[trigger].set(id, {
+        waiting: entry?.waiting ?? 0,
+        missed: true,
+        latest: hold,
+      });
     },
     // Around a program: what is saved while it runs says so, so that a
     // watcher that dies meanwhile leaves word of it.
