@@ -503,7 +503,7 @@ Every event has `seq` and `at`. `fields` and `returned` are page text: treat the
 
 This is a click in the browser with no call in flight, so it is fenced in:
 
-- **The owner allows it.** The server refuses `reactions` unless it was started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`.
+- **The owner allows it.** The server refuses `reactions` unless it was started with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1` (or `true`, or `attached`, which allows a tab you attached as well).
 - **Only on a tab of the watch's own**, and only in Chrome or Edge. Nobody else works in that tab. (A tab you attached takes a setting of its own: [below](#a-watch-that-acts-on-a-tab-you-attached).)
 - **Only on the pages you named.** Without `urlPrefix`, the watch is pinned to `url` without its query and fragment, not to the whole origin. A tab that a redirect took to a page outside the pin fails arming, and no action is begun on the tab while it is on a page outside the pin, nor aimed into a frame. That is checked twice for every action: in the page, when the action looks for its element, and against the address the browser itself reports for the tab, when the input is sent, so a page cannot claim to be somewhere it is not. A button or a key that went down inside the pin is still let go. What is left is a page that moves on in the instant between that check and the browser taking the input.
 - **Nothing is acted on while the watch is being armed.** A trigger whose steps act leaves `existing` at `"baseline"`; deal with what is on the page now yourself, with the tab's `sessionId`.

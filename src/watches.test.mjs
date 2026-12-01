@@ -2773,6 +2773,17 @@ test("a watch acts on an attached tab only where the owner allows that too, one 
     armAttached(own.watches),
     /needs tab: "own" here.*a tab you attached, which may be one that is in use.*MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached/,
   );
+  // With nothing allowed at all, the value to set is still that one.
+  const none = new WatchRegistry({
+    browserAdapter: own.adapter,
+    getTools: () => new Map(),
+    limits: QUICK,
+  });
+  t.after(() => none.closeAll());
+  await assert.rejects(
+    armAttached(none),
+    /MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached/,
+  );
   assert.equal(own.adapter.focused, 0);
   assert.equal(own.adapter.confirm, "accept");
 
@@ -3037,4 +3048,78 @@ test("an item that changed while its reaction waited for the tab is not acted on
   await sleep(40);
   assert.deepEqual(sent, []);
   assert.equal(turns.tabs.size, 0);
+});
+
+test("a reaction has its time for all of it, its readings included, and gives the tab back at once when its watch ends", async (t) => {
+  const present = [];
+  const read = {
+    ...dismiss,
+    steps: [
+      ...dismiss.steps,
+      { tool: "return", arguments: { read: { text: {} } } },
+    ],
+  };
+  const slow = actingAttached(() => present, { limits: { turnMs: 80 } });
+  t.after(() => slow.watches.closeAll());
+  const { cursor } = await armAttached(slow.watches, { triggers: [read] });
+  // The click is answered at once; the reading after it never is.
+  let clicked = false;
+  slow.adapter.act = async () => {
+    clicked = true;
+    return { found: true };
+  };
+  const readTriggerItem = slow.adapter.readTriggerItem;
+  slow.adapter.readTriggerItem = async (...args) =>
+    clicked ? new Promise(() => {}) : readTriggerItem(...args);
+  present.push(item("e1"));
+  await change(slow.adapter);
+  const startedAt = Date.now();
+  await slow.turns.runCall(() => slow.turns.enter("tab-1"));
+  assert.ok(Date.now() - startedAt < 1000, "the call waited the turn's time");
+  // It acted, and was then not over in time: told as handled, and the
+  // watch ends.
+  const first = await slow.watches.pull({ since: cursor, timeoutMs: 200 });
+  assert.equal(first.event.handled, true);
+  const last = await slow.watches.pull({
+    since: first.cursor,
+    timeoutMs: 200,
+  });
+  assert.equal(last.event.ended, "readings");
+
+  // A watch that is ended while its reaction's action is not answered.
+  const hung = actingAttached(() => present);
+  t.after(() => hung.watches.closeAll());
+  await armAttached(hung.watches);
+  let as = null;
+  hung.adapter.act = async () => {
+    as = currentReaction();
+    await new Promise(() => {});
+  };
+  present.push(item("e2"));
+  await change(hung.adapter);
+  assert.notEqual(as, null);
+  await hung.watches.unwatch("inbox");
+  const waitedFrom = Date.now();
+  await hung.turns.runCall(() => hung.turns.enter("tab-1"));
+  assert.ok(Date.now() - waitedFrom < 500, "the tab was given back at once");
+  assert.equal(as.revoked, true);
+});
+
+test("arming a watch on an attached tab is a call on the tab, whether the watch acts or only reads", async (t) => {
+  const { adapter, watches, turns } = actingAttached(() => []);
+  t.after(() => watches.closeAll());
+  // A reaction of some watch has the tab.
+  const turn = await turns.take("tab-1");
+  let armed = false;
+  const arming = turns
+    .runCall(() => arm(watches, { name: "reader" }))
+    .then(() => {
+      armed = true;
+    });
+  await sleep(40);
+  assert.equal(armed, false);
+  assert.equal(adapter.readings, 0);
+  turn.release();
+  await arming;
+  assert.equal(armed, true);
 });

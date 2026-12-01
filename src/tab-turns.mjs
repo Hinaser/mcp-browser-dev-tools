@@ -40,16 +40,17 @@ function stopped(signal) {
 
 export class TabTurns {
   constructor() {
-    // tab -> { calls, waiting, reacting: Promise or null, idle: [resolve] }
+    // tab -> { calls, waiting, taking, reacting: Promise or null, idle }
     // calls are the calls on the tab, waiting those that wait for a
-    // reaction to be over before they come to it.
+    // reaction to be over before they come to it, taking the reactions
+    // that wait for their turn, and idle what wakes those.
     this.tabs = new Map();
   }
 
   tab(key) {
     let tab = this.tabs.get(key);
     if (!tab) {
-      tab = { calls: 0, waiting: 0, reacting: null, idle: [] };
+      tab = { calls: 0, waiting: 0, taking: 0, reacting: null, idle: [] };
       this.tabs.set(key, tab);
     }
     return tab;
@@ -61,6 +62,7 @@ export class TabTurns {
       tab &&
       tab.calls === 0 &&
       tab.waiting === 0 &&
+      tab.taking === 0 &&
       !tab.reacting &&
       tab.idle.length === 0
     ) {
@@ -114,7 +116,8 @@ export class TabTurns {
           });
         });
       }
-      if (store.ended) {
+      // Cancelled in the moment the tab was handed over, or over.
+      if (store.ended || store.signal?.aborted) {
         throw stopped(store.signal);
       }
       // Another part of the same call may have come to the tab meanwhile.
@@ -156,34 +159,51 @@ export class TabTurns {
   // and takes the leave away, so that what is still under way sends
   // nothing more. Rejects when signal is aborted while it waits.
   async take(key, { signal = null, leave = {} } = {}) {
-    const tab = this.tab(key);
-    while (tab.calls > 0 || tab.waiting > 0 || tab.reacting) {
-      await new Promise((resolve, reject) => {
-        const wake = () => {
-          signal?.removeEventListener("abort", onAbort);
-          resolve();
-        };
-        const onAbort = () => {
-          const at = tab.idle.indexOf(wake);
-          if (at !== -1) {
-            tab.idle.splice(at, 1);
-          }
-          reject(stopped(signal));
-        };
-        if (signal?.aborted) {
-          onAbort();
-          return;
-        }
-        signal?.addEventListener("abort", onAbort, { once: true });
-        // Woken when the reaction that has the tab is over, or when the
-        // last call has left it; looked at again either way.
-        if (tab.reacting) {
-          tab.reacting.finally(wake);
-        } else {
-          tab.idle.push(wake);
-        }
-      });
+    if (signal?.aborted) {
+      throw stopped(signal);
     }
+    const tab = this.tab(key);
+    // Kept while this waits: the tab's entry is the one the turn is
+    // taken on.
+    tab.taking += 1;
+    try {
+      while (tab.calls > 0 || tab.waiting > 0 || tab.reacting) {
+        await new Promise((resolve, reject) => {
+          const wake = () => {
+            signal?.removeEventListener("abort", onAbort);
+            resolve();
+          };
+          const onAbort = () => {
+            const at = tab.idle.indexOf(wake);
+            if (at !== -1) {
+              tab.idle.splice(at, 1);
+            }
+            reject(stopped(signal));
+          };
+          if (signal?.aborted) {
+            onAbort();
+            return;
+          }
+          signal?.addEventListener("abort", onAbort, { once: true });
+          // Woken when the reaction that has the tab is over, or when the
+          // last call has left it; looked at again either way.
+          if (tab.reacting) {
+            tab.reacting.finally(wake);
+          } else {
+            tab.idle.push(wake);
+          }
+        });
+      }
+      // Ended in the moment the tab became free.
+      if (signal?.aborted) {
+        throw stopped(signal);
+      }
+    } catch (error) {
+      tab.taking -= 1;
+      this.forget(key);
+      throw error;
+    }
+    tab.taking -= 1;
     let over;
     tab.reacting = new Promise((resolve) => {
       over = resolve;
@@ -237,9 +257,14 @@ export function withTurns(adapter, turns) {
         const key =
           typeof args[0] === "string" && currentCall() ? tabOf(args[0]) : null;
         const waiting = key === null ? null : turns.enter(key);
-        return waiting
-          ? waiting.then(() => value.apply(target, args))
-          : value.apply(target, args);
+        if (!waiting) {
+          return value.apply(target, args);
+        }
+        const result = waiting.then(() => value.apply(target, args));
+        // A caller that did not wait for it is not brought down by its
+        // refusal.
+        result.catch(() => {});
+        return result;
       };
     },
   });

@@ -80,6 +80,85 @@ test("a call that comes to the tab while a reaction has its turn waits for it, a
   assert.equal(turns.tabs.size, 0);
 });
 
+test("a reaction that waited for a call holds the tab against the next call", async () => {
+  const turns = new TabTurns();
+  const first = gate();
+  const call = turns.runCall(async () => {
+    turns.enter("tab-1");
+    await first.promise;
+  });
+  const taking = turns.take("tab-1");
+  await sleep(10);
+  first.open();
+  await call;
+  // The reaction has the tab now, on the entry the next call looks at.
+  const turn = await taking;
+  const order = [];
+  const next = turns.runCall(async () => {
+    const waiting = turns.enter("tab-1");
+    assert.notEqual(waiting, null, "the call must wait for the reaction");
+    await waiting;
+    order.push("call");
+  });
+  await sleep(20);
+  assert.deepEqual(order, []);
+  turn.release();
+  await next;
+  assert.deepEqual(order, ["call"]);
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a turn is not given to a watch that has ended, before or in the moment the tab becomes free", async () => {
+  const turns = new TabTurns();
+  const ended = new AbortController();
+  ended.abort();
+  await assert.rejects(
+    turns.take("tab-1", { signal: ended.signal }),
+    (error) => error.cancelled === true,
+  );
+  assert.equal(turns.tabs.size, 0);
+
+  // Ended as the call that held it back leaves.
+  const ending = new AbortController();
+  const held = gate();
+  const call = turns.runCall(async () => {
+    turns.enter("tab-1");
+    await held.promise;
+    ending.abort();
+  });
+  const taking = turns.take("tab-1", { signal: ending.signal });
+  held.open();
+  await call;
+  await assert.rejects(taking, (error) => error.cancelled === true);
+  assert.equal(turns.tabs.size, 0);
+});
+
+test("a call that is cancelled in the moment the tab is handed over does not come to it", async () => {
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-1");
+  const cancel = new AbortController();
+  let reached = false;
+  const adapter = withTurns(
+    {
+      listSessions: () => [{ sessionId: "s1", targetId: "tab-1" }],
+      click: async () => {
+        reached = true;
+      },
+    },
+    turns,
+  );
+  const call = turns.runCall(() => adapter.click("s1"), {
+    signal: cancel.signal,
+  });
+  await sleep(10);
+  // The reaction is over and the call is cancelled before it resumes.
+  turn.release();
+  cancel.abort();
+  await assert.rejects(call, (error) => error.cancelled === true);
+  assert.equal(reached, false);
+  assert.equal(turns.tabs.size, 0);
+});
+
 test("a call that is cancelled while it waits stops waiting, and never comes to the tab", async () => {
   const turns = new TabTurns();
   const turn = await turns.take("tab-1");
@@ -257,6 +336,18 @@ test("a tool call waits for a reaction on the tab it names, however it names it,
       sessionId: "session-1",
       steps: [{ tool: "inspect_element", arguments: { selector: "#a" } }],
     }),
+    // What the adapter answers at once is waited for too, and arrives as
+    // what it is, not as a promise of it.
+    callTool(server, "get_console_messages", { sessionId: "session-1" }).then(
+      (response) => {
+        assert.equal(
+          Array.isArray(response.result.structuredContent.messages),
+          true,
+          JSON.stringify(response),
+        );
+        done.push("a list the adapter has at hand");
+      },
+    ),
   ];
   // Calls that name no tab go through.
   await call("no tab", "list_tabs", {});
@@ -268,7 +359,7 @@ test("a tool call waits for a reaction on the tab it names, however it names it,
   assert.deepEqual(done, ["no tab", "no tab either"]);
   turn.release();
   await Promise.all(waiting);
-  assert.equal(done.length, 6);
+  assert.equal(done.length, 7);
   // Nobody is left on the tab.
   assert.equal(server.turns.tabs.size, 0);
 });

@@ -377,7 +377,7 @@ export class WatchRegistry {
       if (args.reactions !== "act") {
         throw new Error('reactions must be "act", or left out');
       }
-      if (!own && this.allowReactions && !this.allowAttachedReactions) {
+      if (!own && !this.allowAttachedReactions) {
         throw new Error(
           'reactions: "act" needs tab: "own" here: a watch acts only on a tab nobody else works in. A watch that clicks and types in a tab you attached, which may be one that is in use, has to be allowed by the owner separately, with MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached in the server\'s environment',
         );
@@ -774,15 +774,16 @@ export class WatchRegistry {
           );
         }
       } else {
+        // The browser's tab the session is on.
+        const tab =
+          this.browserAdapter
+            .listSessions?.()
+            .find((session) => session.sessionId === sessionId)?.targetId ??
+          null;
         if (acting) {
           // One watch that acts per browser tab, and none on a tab that a
           // watch opened for itself. The place is taken before anything is
           // waited for, so that two arming calls cannot both get it.
-          const tab =
-            this.browserAdapter
-              .listSessions()
-              .find((session) => session.sessionId === sessionId)?.targetId ??
-            null;
           if (tab === null) {
             throw new Error(`no attached tab has the session ${sessionId}`);
           }
@@ -799,9 +800,15 @@ export class WatchRegistry {
           }
           this.actingTabs.set(tab, name);
           actingTab = tab;
-          // The arming call is a call on the tab like any other.
+        }
+        if (tab !== null) {
+          // The arming call is a call on the tab like any other, whether
+          // its watch acts or only reads: it waits for a reaction that has
+          // the tab, and holds the next one back until it is over.
           await this.turns.enter(tab);
           stopIfCancelled();
+        }
+        if (acting) {
           // The pin is a path, taken from where the browser says the tab
           // is: not from what its page says.
           const address = await bounded(

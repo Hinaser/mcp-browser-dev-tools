@@ -707,6 +707,59 @@ test("CdpSession holds a reaction on an attached tab to its own leave, and the c
   assert.equal((await session.click("button.cta")).clicked, true);
 });
 
+test("CdpSession tells the page a reaction's pin, and asks nothing of the page for a reaction whose turn is over", async () => {
+  const session = new CdpSession(
+    {
+      targetId: "target-1",
+      title: "Example",
+      url: "https://example.com",
+      webSocketDebuggerUrl: "ws://127.0.0.1/devtools/page/target-1",
+    },
+    { config: { browserFamily: "chromium" } },
+  );
+  // What the page is asked to run, with the page's answer stubbed.
+  const asked = [];
+  session.evaluateRuntime = async (expression) => {
+    asked.push(expression);
+    return { result: { value: JSON.stringify({ found: true }) } };
+  };
+  const pin = {
+    origin: "https://mail.example",
+    urlPrefix: "https://mail.example/mail/u/0",
+  };
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-1", { leave: { pin } });
+
+  await session.runPageAction({ action: "pointer_target", selector: "#a" });
+  assert.equal(asked.length, 1);
+  // A call of the caller's own: the page is told no pin.
+  assert.doesNotMatch(asked[0], /"actWithin":/);
+  await turn.run(() =>
+    session.runPageAction({ action: "pointer_target", selector: "#a" }),
+  );
+  assert.equal(asked.length, 2);
+  // In what the page's script is called with, not in its source.
+  assert.ok(
+    asked[1].includes(`"actWithin":${JSON.stringify(pin)}`),
+    asked[1].slice(-300),
+  );
+  // Nothing is aimed into a frame for a reaction.
+  const framed = await turn.run(() =>
+    session.runPageAction({ action: "pointer_target", selector: "ref=f1e2" }),
+  );
+  assert.match(framed.error, /nothing is sent into a frame there/);
+  assert.equal(asked.length, 2);
+
+  turn.release();
+  await assert.rejects(
+    turn.run(() =>
+      session.runPageAction({ action: "pointer_target", selector: "#a" }),
+    ),
+    /nothing more is sent for this reaction/,
+  );
+  assert.equal(asked.length, 2);
+});
+
 test("CdpSessionManager dismisses a tab's confirms for a watch that acts there, and sets the answer back unless a call changed it", async () => {
   const manager = new CdpSessionManager({
     browserFamily: "chromium",
