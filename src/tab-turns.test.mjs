@@ -6,8 +6,11 @@ import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { callTool, createFakeManager } from "./mcp-test-support.mjs";
 import {
   TabTurns,
+  callIsOver,
   currentCall,
   currentReaction,
+  leaveGone,
+  withCallSignal,
   withTurns,
 } from "./tab-turns.mjs";
 
@@ -108,6 +111,20 @@ test("a reaction that waited for a call holds the tab against the next call", as
   assert.equal(turns.tabs.size, 0);
 });
 
+// A signal that is aborted in the moment a wait stops listening to it:
+// after the wait was woken, and before whoever waited goes on. What
+// refuses then is the look after the wait, not the listener.
+function abortedOnceWoken() {
+  return {
+    aborted: false,
+    reason: undefined,
+    addEventListener() {},
+    removeEventListener() {
+      this.aborted = true;
+    },
+  };
+}
+
 test("a turn is not given to a watch that has ended, before or in the moment the tab becomes free", async () => {
   const turns = new TabTurns();
   const ended = new AbortController();
@@ -118,17 +135,11 @@ test("a turn is not given to a watch that has ended, before or in the moment the
   );
   assert.equal(turns.tabs.size, 0);
 
-  // Ended as the call that held it back leaves.
-  const ending = new AbortController();
-  const held = gate();
-  const call = turns.runCall(async () => {
-    turns.enter("tab-1");
-    await held.promise;
-    ending.abort();
-  });
-  const taking = turns.take("tab-1", { signal: ending.signal });
-  held.open();
-  await call;
+  // Ended as the reaction that held the tab gives it back.
+  const first = await turns.take("tab-1");
+  const taking = turns.take("tab-1", { signal: abortedOnceWoken() });
+  await sleep(5);
+  first.release();
   await assert.rejects(taking, (error) => error.cancelled === true);
   assert.equal(turns.tabs.size, 0);
 });
@@ -136,7 +147,6 @@ test("a turn is not given to a watch that has ended, before or in the moment the
 test("a call that is cancelled in the moment the tab is handed over does not come to it", async () => {
   const turns = new TabTurns();
   const turn = await turns.take("tab-1");
-  const cancel = new AbortController();
   let reached = false;
   const adapter = withTurns(
     {
@@ -148,15 +158,84 @@ test("a call that is cancelled in the moment the tab is handed over does not com
     turns,
   );
   const call = turns.runCall(() => adapter.click("s1"), {
-    signal: cancel.signal,
+    signal: abortedOnceWoken(),
   });
   await sleep(10);
-  // The reaction is over and the call is cancelled before it resumes.
   turn.release();
-  cancel.abort();
   await assert.rejects(call, (error) => error.cancelled === true);
   assert.equal(reached, false);
   assert.equal(turns.tabs.size, 0);
+});
+
+test("a part of a call with a signal of its own stops waiting for a tab when that signal is aborted, and the call stays on its tabs", async () => {
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-2");
+  const part = new AbortController();
+  let entered = null;
+  const call = turns.runCall(async () => {
+    assert.equal(turns.enter("tab-1"), null);
+    // As run_tabs runs one of its tabs.
+    const waiting = withCallSignal(part.signal, () => turns.enter("tab-2"));
+    setTimeout(() => part.abort(), 10);
+    await assert.rejects(waiting, (error) => error.cancelled === true);
+    entered = [...currentCall().entered];
+    // The call itself was not cancelled, and is still on its first tab.
+    assert.equal(turns.tabs.get("tab-1").calls, 1);
+  });
+  await call;
+  assert.deepEqual(entered, ["tab-1"]);
+  turn.release();
+  assert.equal(turns.tabs.size, 0);
+  // Outside a call there is nothing to scope.
+  assert.equal(
+    withCallSignal(part.signal, () => "as it is"),
+    "as it is",
+  );
+});
+
+test("a call that attaches to a tab or closes it is on that tab, also while the tab has no session", async () => {
+  const turns = new TabTurns();
+  const reached = [];
+  const adapter = withTurns(
+    {
+      listSessions: () => [],
+      attachToTarget: async (targetId) => {
+        reached.push(["attach", targetId]);
+      },
+      closeTarget: async (targetId) => {
+        reached.push(["close", targetId]);
+      },
+    },
+    turns,
+  );
+  const held = gate();
+  const call = turns.runCall(async () => {
+    await adapter.attachToTarget("tab-9");
+    await held.promise;
+  });
+  await sleep(5);
+  assert.equal(turns.tabs.get("tab-9").calls, 1);
+  // A reaction on that tab waits for the attaching call.
+  let taken = false;
+  const taking = turns.take("tab-9").then((turn) => {
+    taken = true;
+    return turn;
+  });
+  await sleep(10);
+  assert.equal(taken, false);
+  held.open();
+  await call;
+  const turn = await taking;
+  // And a call that closes the tab waits for the reaction.
+  const closing = turns.runCall(() => adapter.closeTarget("tab-9"));
+  await sleep(10);
+  assert.deepEqual(reached, [["attach", "tab-9"]]);
+  turn.release();
+  await closing;
+  assert.deepEqual(reached, [
+    ["attach", "tab-9"],
+    ["close", "tab-9"],
+  ]);
 });
 
 test("a call that is cancelled while it waits stops waiting, and never comes to the tab", async () => {
@@ -380,4 +459,37 @@ test("the setting says whether a watch may act, and whether also on a tab the ca
   for (const value of ["Attached", " attached", "attached ", "all", "0", ""]) {
     assert.deepEqual(read(value), [false, false], JSON.stringify(value));
   }
+});
+
+test("a reaction's leave is gone when its turn is over, and when the turn's time is up before anyone ended it", async () => {
+  const turns = new TabTurns();
+  const turn = await turns.take("tab-1", { limitMs: 30 });
+  const reaction = turn.run(() => currentReaction());
+  assert.equal(leaveGone(reaction), false);
+  // Nobody has taken the leave away, and the time is up: gone all the
+  // same.
+  await sleep(40);
+  assert.equal(reaction.revoked, false);
+  assert.equal(leaveGone(reaction), true);
+  turn.release();
+
+  const untimed = await turns.take("tab-1");
+  const other = untimed.run(() => currentReaction());
+  await sleep(10);
+  assert.equal(leaveGone(other), false);
+  untimed.release();
+  assert.equal(leaveGone(other), true);
+});
+
+test("what a call left running is known as that once the call's work has ended", async () => {
+  const turns = new TabTurns();
+  const held = gate();
+  let rest;
+  await turns.runCall(async () => {
+    assert.equal(callIsOver(), false);
+    rest = held.promise.then(() => callIsOver());
+  });
+  held.open();
+  assert.equal(await rest, true);
+  assert.equal(callIsOver(), false);
 });

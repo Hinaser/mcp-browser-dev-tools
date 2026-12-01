@@ -34,7 +34,7 @@ import {
 import { buildCdpKeyEvents } from "./keyboard.mjs";
 import { withinUrlPrefix } from "./url-prefix.mjs";
 import { sendCheckedInput } from "./input-delivery.mjs";
-import { currentReaction } from "./tab-turns.mjs";
+import { callIsOver, currentReaction, leaveGone } from "./tab-turns.mjs";
 import { imageSize, SCREENSHOT_FILE_MODE } from "./screenshot-output.mjs";
 import {
   applyNetworkOptions,
@@ -1491,7 +1491,8 @@ export class CdpSession {
     const fence = this.fence();
     // A reaction whose turn is over, or whose watch has ended, asks
     // nothing more of the page: the session is the caller's again.
-    if (fence?.revoked || (currentReaction() && fence.signal?.aborted)) {
+    const reaction = currentReaction();
+    if (reaction && (leaveGone(reaction) || reaction.signal?.aborted)) {
       throw new Error(NO_LEAVE);
     }
     // The page checks the watch's pin where it runs, and inside a frame
@@ -2020,8 +2021,14 @@ export class CdpSession {
   // the action may have been sent.
   assertMayAct({ finishing = false, entering = false } = {}) {
     const fence = this.fence();
-    if (fence?.revoked) {
+    if (fence !== this.background && fence && leaveGone(fence)) {
       throw new Error(NO_LEAVE);
+    }
+    // What a call left running once its work had ended begins nothing
+    // more: the tab may be a reaction's by now. A button or a key it has
+    // down is still let go.
+    if (!finishing && callIsOver()) {
+      throw new Error("nothing more is sent for this call: its work has ended");
     }
     if (fence?.signal?.aborted) {
       throw new Error(

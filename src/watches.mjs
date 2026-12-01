@@ -1014,6 +1014,7 @@ export class WatchRegistry {
           ? () =>
               this.turns.take(actingTab, {
                 signal: controller.signal,
+                limitMs: this.limits.turnMs,
                 leave: {
                   signal: controller.signal,
                   pin: { origin, urlPrefix },

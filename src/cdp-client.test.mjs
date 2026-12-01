@@ -707,6 +707,63 @@ test("CdpSession holds a reaction on an attached tab to its own leave, and the c
   assert.equal((await session.click("button.cta")).clicked, true);
 });
 
+test("CdpSession sends nothing more for a reaction whose time is up, and begins nothing for a call whose work has ended", async () => {
+  const { session } = createInputSession({ pointer_target: pointerTarget });
+  const turns = new TabTurns();
+  // The time of the turn is up, and nobody has taken the leave away yet.
+  const turn = await turns.take("tab-1", { limitMs: 0 });
+  await assert.rejects(
+    turn.run(() => session.click("button.cta")),
+    /nothing more is sent for this reaction/,
+  );
+  turn.release();
+
+  // A click that its call gave up waiting for: the press is on its way
+  // when the call's work ends.
+  const send = session.send;
+  const types = [];
+  let pressed;
+  const press = new Promise((resolve) => {
+    pressed = resolve;
+  });
+  let letGo;
+  const holding = new Promise((resolve) => {
+    letGo = resolve;
+  });
+  session.send = async (method, params) => {
+    types.push(params?.type ?? method);
+    if (params?.type === "mousePressed") {
+      pressed();
+      await holding;
+    }
+    return send(method, params);
+  };
+  let click;
+  let later;
+  await turns.runCall(async () => {
+    click = session.click("button.cta");
+    click.catch(() => {});
+    // Something else the call would have done next.
+    later = holding.then(() => session.click("button.cta"));
+    later.catch(() => {});
+    await press;
+  });
+  letGo();
+  // The button that is down is let go; nothing new is begun.
+  await click;
+  await assert.rejects(later, /nothing more is sent for this call/);
+  assert.deepEqual(
+    types.filter((type) => type.startsWith("mouse")),
+    ["mouseMoved", "mousePressed", "mouseReleased"],
+  );
+  session.send = send;
+  // A call of its own is as ever.
+  assert.equal(
+    (await turns.runCall(() => session.click("button.cta"))).clicked,
+    true,
+  );
+});
+
 test("CdpSession tells the page a reaction's pin, and asks nothing of the page for a reaction whose turn is over", async () => {
   const session = new CdpSession(
     {

@@ -27,6 +27,37 @@ export function currentReaction() {
   return store?.kind === "reaction" ? store : null;
 }
 
+// Whether a reaction's leave to act is gone: taken away at the end of its
+// turn, or past the time the turn may last. The time is looked at where
+// the input is about to be sent, not only by a timer: a browser's late
+// answer can be handled before the timer that would end the turn.
+export function leaveGone(reaction) {
+  return (
+    reaction.revoked === true ||
+    (reaction.expiresAt !== undefined &&
+      performance.now() >= reaction.expiresAt)
+  );
+}
+
+// Whether what runs here is what a tool call left behind: its work has
+// ended, and something it started is still under way (an action that a
+// step gave up waiting for). Such a rest begins nothing more on a tab,
+// which may be a reaction's by now.
+export function callIsOver() {
+  const store = context.getStore();
+  return store?.kind === "call" && store.ended === true;
+}
+
+// Runs a part of the call that is running here under a signal of its own,
+// as run_tabs gives each of its tabs: a wait for a tab's turn ends when
+// that signal is aborted, and the call stays the one that is on the tab.
+export function withCallSignal(signal, work) {
+  const store = currentCall();
+  return store
+    ? context.run(Object.create(store, { signal: { value: signal } }), work)
+    : work();
+}
+
 function stopped(signal) {
   return Object.assign(
     new Error(
@@ -158,7 +189,7 @@ export class TabTurns {
   // runs the reaction's work as the reaction; release gives the tab back
   // and takes the leave away, so that what is still under way sends
   // nothing more. Rejects when signal is aborted while it waits.
-  async take(key, { signal = null, leave = {} } = {}) {
+  async take(key, { signal = null, leave = {}, limitMs = null } = {}) {
     if (signal?.aborted) {
       throw stopped(signal);
     }
@@ -208,7 +239,13 @@ export class TabTurns {
     tab.reacting = new Promise((resolve) => {
       over = resolve;
     });
-    const store = { kind: "reaction", ...leave, revoked: false };
+    const store = {
+      kind: "reaction",
+      ...leave,
+      revoked: false,
+      // How long the turn may last, by a clock that does not jump.
+      ...(limitMs === null ? {} : { expiresAt: performance.now() + limitMs }),
+    };
     let released = false;
     return {
       run: (work) => context.run(store, work),
@@ -253,9 +290,16 @@ export function withTurns(adapter, turns) {
       if (typeof value !== "function") {
         return value;
       }
+      // A tab that has no session yet is named by itself: the call that
+      // attaches to it or closes it is on it all the same.
+      const byTab = property === "attachToTarget" || property === "closeTarget";
       return (...args) => {
         const key =
-          typeof args[0] === "string" && currentCall() ? tabOf(args[0]) : null;
+          typeof args[0] === "string" && currentCall()
+            ? byTab
+              ? args[0]
+              : tabOf(args[0])
+            : null;
         const waiting = key === null ? null : turns.enter(key);
         if (!waiting) {
           return value.apply(target, args);
