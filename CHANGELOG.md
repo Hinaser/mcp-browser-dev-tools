@@ -43,6 +43,11 @@ release history retroactively.
   `exec-overflow`, `exec-unknown`), and take a `seq` of their own like
   every other line. `ended` carries `unrun` where lines did not get their
   program, and `armed` carries `commands`.
+- On Windows, `take_screenshot`, `record_trace` and `record_video`
+  refuse a `path` spelt as a network share (`\\host\share\…`) or as a
+  device: writing there made Windows sign in to that host, which a page
+  could have chosen. A share mapped to a drive letter can still be
+  written to, and so can the WSL file system (`\\wsl.localhost\…`).
 - On Windows, `upload_file` refuses a path spelt as a network share
   (`\\host\share\…`) or as a device by that spelling, before the system
   contacts any host, unless the working directory, the temp directory or

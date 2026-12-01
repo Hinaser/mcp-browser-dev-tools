@@ -41,6 +41,25 @@ export function namesDataStream(filePath, platform = process.platform) {
   );
 }
 
+// Whether a path is on a network share or a device on Windows: it starts
+// with two slashes and is not a drive in its long form (\\?\C:\...).
+// Writing to a share makes Windows sign in to its host, and the host can
+// be one a page chose: the agent is talked into a path, and the user's
+// sign-in goes to a stranger together with the capture. A drive letter the
+// user mapped to a share stays usable. The two names of the WSL file
+// system are this machine, not a host.
+export function namesShare(filePath, platform = process.platform) {
+  const value = String(filePath);
+  return (
+    platform === "win32" &&
+    /^[\\/]{2}/.test(value) &&
+    !/^[\\/]{2}[?.][\\/][a-z]:[\\/]/i.test(value) &&
+    !/^[\\/]{2}(?:wsl\.localhost|wsl\$)[\\/]/i.test(value)
+  );
+}
+export const SHARE_REFUSED =
+  "path must be on a drive, not on a network share or a device: writing there makes Windows sign in to that host (map the share to a drive letter to save to it)";
+
 export function screenshotTarget(
   args,
   browserFamily,
@@ -67,6 +86,9 @@ export function screenshotTarget(
     throw new Error(
       "take_screenshot path must name a file, not a data stream of one (a colon after the drive)",
     );
+  }
+  if (namesShare(args.path, platform)) {
+    throw new Error(`take_screenshot ${SHARE_REFUSED}`);
   }
 
   const format = SCREENSHOT_FILE_FORMATS[path.extname(args.path).toLowerCase()];

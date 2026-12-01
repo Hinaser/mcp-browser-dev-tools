@@ -4,7 +4,9 @@ import path from "node:path";
 
 import {
   SCREENSHOT_FILE_MODE,
+  SHARE_REFUSED,
   namesDataStream,
+  namesShare,
   writeScreenshotFile,
 } from "../screenshot-output.mjs";
 import { sessionSchema } from "../tool-schemas.mjs";
@@ -32,6 +34,9 @@ async function checkTracePath(args) {
     throw new Error(
       "record_trace path must name a file, not a data stream of one (a colon after the drive)",
     );
+  }
+  if (namesShare(args.path)) {
+    throw new Error(`record_trace ${SHARE_REFUSED}`);
   }
   if (!args.overwrite) {
     const exists = await lstat(args.path).then(
