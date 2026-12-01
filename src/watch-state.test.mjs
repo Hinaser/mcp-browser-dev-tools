@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmod,
   mkdtemp,
@@ -329,5 +329,53 @@ test(
     await chmod(root, 0o700);
     await chmod(store.directory, 0o707);
     await assert.rejects(openWatchStore({ root, name: "inbox" }), /chmod 700/);
+  },
+);
+
+test("a name held in this process is refused here without letting go of its lock", async (t) => {
+  const root = await stateRoot(t);
+  await opened(t, { root, name: "inbox" });
+  // Where locks are per process, opening and closing the lock file once
+  // more would free it for everyone else.
+  await assert.rejects(openWatchStore({ root, name: "inbox" }), WatchNameTaken);
+  const other = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `import { openWatchStore } from ${JSON.stringify(MODULE)};
+       try {
+         await openWatchStore({ root: process.argv[1], name: "inbox" });
+         console.log("taken");
+       } catch (error) {
+         console.log(error.code);
+       }`,
+      root,
+    ],
+    { stdio: ["ignore", "pipe", "inherit"] },
+  );
+  let said = "";
+  other.stdout.on("data", (chunk) => {
+    said += chunk;
+  });
+  await new Promise((resolve) => other.once("close", resolve));
+  assert.equal(said.trim(), "WATCH_NAME_TAKEN");
+});
+
+test(
+  "a state file that is not a plain file is refused, not waited on",
+  { skip: windows && "needs mkfifo" },
+  async (t) => {
+    const root = await stateRoot(t);
+    const store = await opened(t, { root, name: "inbox" });
+    execFileSync("mkfifo", [path.join(store.directory, "state.json")]);
+    await assert.rejects(
+      store.load(),
+      (error) =>
+        error instanceof WatchStateUnusable &&
+        /state\.json in the state directory is not a plain file/.test(
+          error.message,
+        ),
+    );
   },
 );

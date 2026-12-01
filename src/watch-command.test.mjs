@@ -1139,3 +1139,111 @@ test("a watcher whose state cannot be saved ends with an error, and acts on noth
   });
   await store.close();
 });
+
+test("what a watch starts from is saved before it says it is armed, and a start that fails saves nothing", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const file = path.join(nameDirectory(stateDir), "state.json");
+  // Saved by the first start, without waiting for the periodic save.
+  const first = await start(
+    t,
+    kept,
+    {},
+    {
+      stateDir,
+      adapter: tab(() => [item("e1")]),
+      limits: { saveEveryMs: 60_000 },
+    },
+  );
+  await settled();
+  const atArming = await readFile(file, "utf8");
+  assert.equal(JSON.parse(atArming).triggers.rows.here.length, 1);
+  first.signal();
+  assert.equal(await first.done, 0);
+  const before = await readFile(file, "utf8");
+
+  // A start that reads the page and then finds the tab elsewhere, slowly:
+  // nothing of that reading is saved, however often saving is due.
+  const adapter = tab(() => [item("e1"), item("e2"), item("e3")]);
+  let asked = 0;
+  adapter.getPageState = async () => {
+    asked += 1;
+    if (asked > 1) {
+      await sleep(60);
+      return { url: "https://elsewhere.example/" };
+    }
+    return { url: "https://example.com/inbox" };
+  };
+  const failing = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter, limits: { saveEveryMs: 5 } },
+  );
+  assert.equal(await failing.done, 1);
+  assert.equal(adapter.readings, 1);
+  assert.deepEqual(failing.out.state.lines, []);
+  assert.equal(await readFile(file, "utf8"), before);
+});
+
+test("a trigger keeps its saved keys when another trigger starts to act", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1")]) },
+  );
+  await settled();
+  first.signal();
+  assert.equal(await first.done, 0);
+
+  // A trigger that clicks is added: the watch is now pinned to its page
+  // by itself, which is not part of what the keys of rows mean.
+  const definition = {
+    ...kept,
+    triggers: [...kept.triggers, dismissing.triggers[0]],
+  };
+  const hash = createHash("sha256")
+    .update(JSON.stringify(definition))
+    .digest("hex");
+  const second = await start(
+    t,
+    definition,
+    { "allow-steps": hash },
+    { stateDir, adapter: tab((name) => (name === "rows" ? [item("e1")] : [])) },
+  );
+  await settled();
+  second.signal();
+  assert.equal(await second.done, 0);
+  assert.deepEqual(second.out.state.lines[0].resumed, ["rows"]);
+  assert.match(
+    second.notices.join(""),
+    /starting fresh, by existing, for banner:/,
+  );
+});
+
+test("the name is given up only when the command has finished", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const first = await start(
+    t,
+    rows,
+    {},
+    { stateDir, limits: { flushMs: 300 } },
+  );
+  await settled();
+  // The reader stalls, so the stopped watcher waits for its last line.
+  first.out.state.stalled = true;
+  first.signal();
+  await sleep(100);
+  const second = await start(t, rows, {}, { stateDir });
+  assert.equal(await second.done, 1);
+  assert.match(second.notices.join(""), /a watcher named inbox is running/);
+  assert.equal(await first.done, 1);
+  const third = await start(
+    t,
+    rows,
+    { once: true, timeout: "1" },
+    { stateDir },
+  );
+  assert.equal(await third.done, 124);
+});

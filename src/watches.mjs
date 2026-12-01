@@ -496,11 +496,13 @@ export class WatchRegistry {
   }
 
   // memory is for a caller that keeps what the watch has seen, between
-  // runs or from one tab to the next: { entries, beforeActing, onChange }.
+  // runs or from one tab to the next: { entries, checkpoint, onChange }.
   // entries gives each trigger, in order, what HandlerSet takes as memory:
   // how its keys are told apart, what it has seen, and whether it resumes
-  // from that. beforeActing is waited for before a reaction's first
-  // action; onChange is told when what should be kept may have changed.
+  // from that. checkpoint is waited for where what is kept must be on
+  // disk before the watch goes on (a reaction's first action, a report
+  // for a key that is back); onChange is told when what should be kept
+  // may have changed.
   // Arming adds memory.snapshot, which gives what to keep at that moment.
   async arm(args, { signal, dry = false, memory = null } = {}) {
     let sessionId = args.sessionId;
@@ -902,7 +904,7 @@ export class WatchRegistry {
             { always: DISABLING_FAULTS.has(detail.kind) },
           ),
         memory: memory?.entries ?? null,
-        onActing: memory?.beforeActing ?? null,
+        checkpoint: memory?.checkpoint ?? null,
         onChange: memory?.onChange ?? null,
       });
       watch.set.pinOrigin(origin, urlPrefix);
@@ -921,23 +923,12 @@ export class WatchRegistry {
               );
             }
           }
-          return watch.set.entries.map((entry) => {
-            const untaken = waiting.get(entry);
-            const here = [];
-            const gone = [];
-            for (const [id, present] of entry.seen) {
-              if (!untaken?.has(id)) {
-                (present ? here : gone).push(id);
-              }
-            }
-            return {
-              name: entry.handler.name,
-              here,
-              gone,
-              runs: [...entry.runs],
-              off: entry.off,
-            };
-          });
+          return watch.set.entries.map((entry) => ({
+            name: entry.handler.name,
+            ...watch.set.kept(entry, waiting.get(entry)),
+            runs: [...entry.runs],
+            off: entry.off,
+          }));
         };
         // A trigger that resumes fires nothing until the watch is armed.
         watch.set.holding = true;

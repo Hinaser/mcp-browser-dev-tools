@@ -2180,7 +2180,7 @@ function remembering(parts = [{}]) {
     })),
     saves: 0,
     changes: 0,
-    beforeActing: async () => {
+    checkpoint: async () => {
       memory.saves += 1;
     },
     onChange: () => {
@@ -2307,6 +2307,39 @@ test("a report nobody has taken is not kept as seen, and one that was dropped is
   ]);
 });
 
+test("an item is not kept as seen while it is still being reacted to", async (t) => {
+  const present = [];
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{}]);
+  // What would be saved if a save ran while the item is looked at again,
+  // before its report is queued.
+  const during = [];
+  const readItem = adapter.readTriggerItem;
+  adapter.readTriggerItem = async (...args) => {
+    during.push(memory.snapshot()[0].here);
+    return readItem(...args);
+  };
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  present.push(item("e1"));
+  await change(adapter);
+  assert.deepEqual(during, [[]]);
+  // Queued, and still not kept until it is taken.
+  assert.deepEqual(memory.snapshot()[0].here, []);
+  const got = await watches.pull({ since: armed.cursor, timeoutMs: 30 });
+  watches.acknowledged(got.cursor);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1")]);
+});
+
 test("many items after a gap are a late burst: told, taken as seen, and the trigger stays on", async (t) => {
   const present = Array.from({ length: 22 }, (unused, index) =>
     item(`e${index}`),
@@ -2369,7 +2402,7 @@ test("a trigger with steps takes five late items, and writes each down before it
   t.after(() => watches.closeAll());
   const memory = remembering([{ here: ["d0"] }]);
   const order = [];
-  memory.beforeActing = async () => {
+  memory.checkpoint = async () => {
     order.push(`save with ${memory.snapshot()[0].here.length} seen`);
   };
   adapter.act = async () => {
@@ -2419,7 +2452,7 @@ test("a key that could not be written down is not acted on", async (t) => {
   const { adapter, watches, sent } = acting(() => present);
   t.after(() => watches.closeAll());
   const memory = remembering([{}]);
-  memory.beforeActing = async () => {
+  memory.checkpoint = async () => {
     throw new Error("disk full");
   };
   const armed = await armActing(watches, {}, { memory });
@@ -2502,4 +2535,97 @@ test("a trigger's guards go on from what memory carries", async (t) => {
   );
   assert.deepEqual(sent, []);
   assert.deepEqual(adapter.readNames.at(-1), ["dialogs"]);
+});
+
+test("a key that is back is kept as gone until its report is told, and that is written down first", async (t) => {
+  let present = [item("e1")];
+  const adapter = tab(() => present);
+  const watches = registry(adapter);
+  t.after(() => watches.closeAll());
+  const memory = remembering([{ here: ["e1"] }]);
+  const checkpoints = [];
+  memory.checkpoint = async () => {
+    const { here, gone } = memory.snapshot()[0];
+    checkpoints.push({ here, gone });
+  };
+  const armed = await watches.arm(
+    {
+      name: "inbox",
+      tab: "attached",
+      triggers: [rows],
+      sessionId: "session-1",
+    },
+    { memory },
+  );
+  await sleep(40);
+  present = [];
+  await change(adapter);
+  assert.deepEqual(checkpoints, []);
+  // Back: before its report is queued, what is kept says it was gone.
+  present = [item("e1")];
+  await change(adapter);
+  assert.deepEqual(checkpoints, [{ here: [], gone: [idOf("e1")] }]);
+  const got = await watches.pull({ since: armed.cursor, timeoutMs: 30 });
+  assert.deepEqual(got.event.fields, { text: "text of e1" });
+  // Untaken, it is in neither list; taken, it is there again.
+  assert.deepEqual(memory.snapshot()[0].here, []);
+  assert.deepEqual(memory.snapshot()[0].gone, []);
+  watches.acknowledged(got.cursor);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("e1")]);
+});
+
+test("a key a reaction is about to act on is kept, even while an older report of it waits", async (t) => {
+  let present = [];
+  const { adapter, watches, sent } = acting(() => present);
+  t.after(() => watches.closeAll());
+  // Reports the item while its text asks for that, and clicks otherwise.
+  let reporting = true;
+  const readItem = adapter.readTriggerItem;
+  adapter.readTriggerItem = async (sessionId, ref, query) => ({
+    ...(await readItem(sessionId, ref, query)),
+    matched: reporting,
+  });
+  const memory = remembering([{}]);
+  const atAction = [];
+  memory.checkpoint = async () => {
+    atAction.push(memory.snapshot()[0].here);
+  };
+  const armed = await armActing(
+    watches,
+    {
+      triggers: [
+        {
+          ...dismiss,
+          steps: [
+            {
+              tool: "if",
+              arguments: {
+                condition: { textIncludes: "report" },
+                then: [{ tool: "return", arguments: {} }],
+                else: dismiss.steps,
+              },
+            },
+          ],
+        },
+      ],
+    },
+    { memory },
+  );
+  present = [item("d1")];
+  await change(adapter);
+  // Reported, and nobody has taken the report.
+  assert.equal(watches.list().watches[0].queued, 1);
+  assert.deepEqual(memory.snapshot()[0].here, []);
+
+  present = [];
+  await change(adapter);
+  reporting = false;
+  present = [item("d1")];
+  await change(adapter);
+  assert.equal(sent.length, 1);
+  // Written down before the click, although the older report waits: a
+  // watcher that dies now must not click it again.
+  assert.deepEqual(atAction.at(-1), [idOf("d1")]);
+  assert.deepEqual(memory.snapshot()[0].here, [idOf("d1")]);
+  assert.equal(armed.reactions, "act");
 });

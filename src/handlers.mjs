@@ -444,9 +444,11 @@ function isOutsidePin(message) {
 // hash, so that what is saved holds no page text). A handler that resumed
 // fires nothing while holding is set, which is while its watch is being
 // armed; its first reading after that is its late reading, of what came
-// while nobody was looking. onActing is waited for before a reaction's
-// first action, so that the key is written down before anything is sent,
-// and onChange is told after each reading.
+// while nobody was looking. checkpoint is waited for where what is kept
+// must be on disk before the watch goes on: before a reaction's first
+// action, so that its key is written down before anything is sent, and
+// before anything fires for a key that is back, so that its having been
+// gone is. onChange is told after each reading.
 export class HandlerSet {
   constructor({
     handlers,
@@ -459,13 +461,17 @@ export class HandlerSet {
     onFire = null,
     onFault = null,
     memory = null,
-    onActing = null,
+    checkpoint = null,
     onChange = null,
   }) {
     this.onFire = onFire;
-    this.onActing = onActing;
+    this.checkpoint = checkpoint;
     this.onChange = onChange;
     this.holding = false;
+    // The item being reacted to right now, until its report is told or
+    // its reaction is about to act: whoever keeps the keys does not keep
+    // this one yet.
+    this.firing = null;
     // With onFire: how long one action of a reaction may take in all.
     this.actionTimeoutMs = actionTimeoutMs;
     // Told of each fault as it is noted, so that it keeps its place among
@@ -488,6 +494,9 @@ export class HandlerSet {
         here: new Set(),
         idOf: kept?.idOf ?? null,
         cap: kept?.cap ?? null,
+        // With memory: the keys a reaction was about to act on. They are
+        // kept as seen whatever else is known of them.
+        acted: new Set(),
         // What it knew already stands in for a baseline.
         resumed,
         late: resumed,
@@ -701,6 +710,31 @@ export class HandlerSet {
     }
   }
 
+  // What a handler with memory is to keep: the keys it has seen, from the
+  // one seen longest ago, without those in untaken (their report has not
+  // been taken), unless a reaction acted on them, and without the one
+  // being reacted to right now.
+  kept(entry, untaken = null) {
+    for (const id of entry.acted) {
+      if (!entry.seen.has(id)) {
+        entry.acted.delete(id);
+      }
+    }
+    const here = [];
+    const gone = [];
+    for (const [id, present] of entry.seen) {
+      if (this.firing?.entry === entry && this.firing.id === id) {
+        continue;
+      }
+      if (entry.acted.has(id)) {
+        here.push(id);
+      } else if (!untaken?.has(id)) {
+        (present ? here : gone).push(id);
+      }
+    }
+    return { here, gone };
+  }
+
   async react(entry, read) {
     const { handler, seen } = entry;
     if (read.error) {
@@ -740,9 +774,14 @@ export class HandlerSet {
     const returned = fresh.filter((item) => seen.has(item.id));
     // A reading that left elements out does not show that a key is gone.
     const complete = !read.truncated && !(read.invalid > 0);
+    // A key that is back stays as gone until it is its turn below: what
+    // is kept meanwhile must not say it was there all along.
+    const back = new Set(returned.map((item) => item.id));
     for (const key of seen.keys()) {
       if (current.has(key)) {
-        seen.set(key, true);
+        if (!back.has(key)) {
+          seen.set(key, true);
+        }
       } else if (complete && (!this.onFire || entry.here.has(key))) {
         seen.set(key, false);
       }
@@ -765,9 +804,6 @@ export class HandlerSet {
     if (entry.resumed && this.holding) {
       // Its watch is still being armed: what is new stays new for the
       // reading after, and nothing fires or acts now.
-      for (const item of returned) {
-        seen.set(item.id, false);
-      }
       return false;
     }
     // The first reading of a handler that resumed: what came while
@@ -793,6 +829,16 @@ export class HandlerSet {
       return false;
     }
 
+    if (this.checkpoint && returned.length > 0) {
+      // That these keys were gone is written down before anything fires
+      // for their being back: a watcher that dies before the report is
+      // taken must find them as gone, not as there all along.
+      await this.checkpoint();
+      if (this.stopped) {
+        return false;
+      }
+    }
+
     let acted = false;
     for (const [index, item] of fresh.entries()) {
       // Told to stop: nothing more is started, and what was not reacted to
@@ -802,6 +848,13 @@ export class HandlerSet {
       }
       seen.set(item.id, true);
       if (this.onFire) {
+        this.firing = { entry, id: item.id };
+        // From the moment its reaction is about to act, the key is kept
+        // as seen: even while an older report of it waits to be taken.
+        this.noteActing = () => {
+          entry.acted.add(item.id);
+          this.firing = null;
+        };
         try {
           await this.fire(entry, item, late);
         } catch (error) {
@@ -813,6 +866,9 @@ export class HandlerSet {
             seen.delete(id);
           }
           throw acted ? error.cause : error;
+        } finally {
+          this.firing = null;
+          this.noteActing = null;
         }
         if (entry.off) {
           break;
@@ -1097,13 +1153,14 @@ export class HandlerSet {
           }
           return { ...read, ...step.value };
         } else {
-          if (!dispatched && !noted && this.onActing) {
+          if (!dispatched && !noted && this.checkpoint) {
             // Written down before anything is sent, so that a watcher that
             // dies in the middle of this reaction does not act on the item
             // again when it is started anew. That took a moment: the item
             // is looked at once more.
             noted = true;
-            await this.onActing();
+            this.noteActing?.();
+            await this.checkpoint();
             fresh = false;
           }
           if (!fresh) {

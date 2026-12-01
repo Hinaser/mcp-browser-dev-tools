@@ -5,8 +5,12 @@ import {
 } from "./watch-state.mjs";
 
 // What a watcher that keeps its keys ("afterGap": "fire") gives the watch
-// registry as memory, and how that is saved: at most every saveEveryMs
-// while something changed, before a reaction first acts, and at the end.
+// registry as memory, and how that is saved: once its watch is armed, then
+// at most every saveEveryMs while something changed, at once where the
+// watch must not go on before it is on disk (a reaction's first action, a
+// report for a key that is back), and at the end. Nothing is saved for a
+// watch that is still being armed: a start that fails leaves what was
+// saved as it was.
 
 export const WATCH_SAVE_EVERY_MS = 2000;
 
@@ -49,6 +53,9 @@ export async function openWatchMemory({
       ...parts[index],
     }));
   let memory = null;
+  // Set by the first save that is asked for, which is when the watch is
+  // armed.
+  let started = false;
   let lastSaved = null;
   let failure = null;
   let timer = null;
@@ -57,17 +64,28 @@ export async function openWatchMemory({
   // Saves what the watch remembers now, unless that is what was saved
   // last. Saves follow one another; one that fails is the last.
   const save = () => {
+    started = true;
     chain = chain.then(async () => {
       if (failure || !memory?.snapshot) {
         return;
       }
       const state = new Map(
-        memory
-          .snapshot()
-          .map(({ name, here, gone }, index) => [
+        memory.snapshot().map(({ name, here, gone }, index) => {
+          // Never more than the file may hold, whatever a reading has
+          // just added: the ones seen longest ago go, gone ones first.
+          const over = Math.max(
+            0,
+            here.length + gone.length - WATCH_STATE_KEYS,
+          );
+          return [
             name,
-            { def: kept[index].definition, here, gone },
-          ]),
+            {
+              def: kept[index].definition,
+              here: here.slice(Math.max(0, over - gone.length)),
+              gone: gone.slice(Math.min(over, gone.length)),
+            },
+          ];
+        }),
       );
       const text = JSON.stringify([...state]);
       if (text === lastSaved) {
@@ -90,11 +108,11 @@ export async function openWatchMemory({
   const adopt = (entries) => {
     memory = {
       entries,
-      // Before a reaction's first action: nothing is sent unless the key
-      // is on disk.
-      beforeActing: save,
+      // Before a reaction's first action, and before a report for a key
+      // that is back: the watch goes on only once this is on disk.
+      checkpoint: save,
       onChange: () => {
-        if (!timer && !failure) {
+        if (started && !timer && !failure) {
           timer = setTimeout(() => {
             timer = null;
             save().catch(() => {});
@@ -127,8 +145,12 @@ export async function openWatchMemory({
       return memory;
     },
     // Memory for a new tab of the same watch: every trigger goes on from
-    // what the tab before knew, its guards included.
+    // what the tab before knew, its guards included. Nothing is saved
+    // until that tab is armed and save is called.
     carryOver() {
+      started = false;
+      clearTimeout(timer);
+      timer = null;
       const left = memory.snapshot?.();
       return adopt(
         entriesFrom(

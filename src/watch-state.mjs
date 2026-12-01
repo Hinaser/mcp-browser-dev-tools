@@ -1,13 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import {
-  link,
-  mkdir,
-  open,
-  readFile,
-  rename,
-  stat,
-  unlink,
-} from "node:fs/promises";
+import { constants } from "node:fs";
+import { link, mkdir, open, rename, stat, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -110,6 +103,26 @@ async function privateDirectory(directory) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Reads a file of the state directory. Opened without waiting, and looked
+// at before it is read: something that is not a plain file, a pipe say,
+// would hold the watcher while it has the name. A missing file is ENOENT.
+async function readPlainFile(file, encoding) {
+  const handle = await open(
+    file,
+    constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
+  );
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new WatchStateUnusable(
+        `${path.basename(file)} in the state directory is not a plain file`,
+      );
+    }
+    return await handle.readFile(encoding);
+  } finally {
+    await handle.close();
+  }
+}
+
 // Replaces a file as one step: written whole under another name, synced,
 // and renamed into place.
 async function replaceFile(file, text) {
@@ -154,7 +167,7 @@ async function installationSecret(root) {
   const file = path.join(root, "secret");
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try {
-      const secret = await readFile(file);
+      const secret = await readPlainFile(file);
       if (secret.length !== SECRET_BYTES) {
         throw new WatchStateUnusable(
           "the state directory's secret is not what this program wrote",
@@ -228,11 +241,31 @@ function ids(value) {
   );
 }
 
+// The locks this process holds, by file. Where the system's locks are per
+// process, closing any other handle of a locked file lets the lock go, and
+// SQLite would still refuse a second connection from here while another
+// process took the name: so a name held here is refused here, and its
+// file is not touched.
+const heldLocks = new Set();
+
 // Takes the lock of a name: a database of Node's SQLite whose exclusive
 // lock this process holds until it ends. The system frees it when the
 // process goes, however it goes, so nothing is ever judged stale: no
 // process id is trusted and no clock compared.
 async function takeLock(file, name) {
+  if (heldLocks.has(file)) {
+    throw new WatchNameTaken(name);
+  }
+  heldLocks.add(file);
+  try {
+    return await takeFileLock(file, name);
+  } catch (error) {
+    heldLocks.delete(file);
+    throw error;
+  }
+}
+
+async function takeFileLock(file, name) {
   let DatabaseSync;
   try {
     ({ DatabaseSync } = await import("node:sqlite"));
@@ -242,8 +275,16 @@ async function takeLock(file, name) {
       { cause: error },
     );
   }
-  // Made with the mode it is to have, before SQLite opens it.
-  await (await open(file, "a", 0o600)).close();
+  // Made with the mode it is to have, before SQLite opens it. One that is
+  // there is left alone: opening and closing it here could let go of a
+  // lock on it.
+  try {
+    await (await open(file, "wx", 0o600)).close();
+  } catch (error) {
+    if (error.code !== "EEXIST") {
+      throw error;
+    }
+  }
   let database;
   try {
     database = new DatabaseSync(file);
@@ -276,6 +317,7 @@ async function takeLock(file, name) {
     } catch {
       // Closed already.
     }
+    heldLocks.delete(file);
   };
 }
 
@@ -313,7 +355,7 @@ export async function openWatchStore({ root, name }) {
     async load() {
       let text;
       try {
-        text = await readFile(stateFile, "utf8");
+        text = await readPlainFile(stateFile, "utf8");
       } catch (error) {
         if (error.code === "ENOENT") {
           return null;

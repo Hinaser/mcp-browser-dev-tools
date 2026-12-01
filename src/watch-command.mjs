@@ -522,7 +522,9 @@ export async function runWatchCommand({
         remembered = await openWatchMemory({
           store,
           url: plan.arm.url,
-          urlPrefix: prepared.urlPrefix,
+          // As the file gives it: the path a watch that acts is pinned
+          // to by itself is not part of what its keys mean.
+          urlPrefix: plan.arm.urlPrefix,
           triggers: prepared.triggers,
           onFailed: saveFailed,
           saveEveryMs,
@@ -623,6 +625,10 @@ export async function runWatchCommand({
         memory: remembered?.memory ?? null,
       });
       armedOnce = true;
+      // What the watch starts from is on disk before it says it is armed,
+      // so that a watcher that dies right after finds it at the next
+      // start. From here on its state is saved as it changes.
+      await remembered?.save();
       await unlessStopped(
         writer.write({
           type: "armed",
@@ -726,7 +732,6 @@ export async function runWatchCommand({
       byReader: false,
     };
   }
-  await store?.close().catch(() => {});
   if (ending.reason && !writer.gone) {
     void writer.write({
       type: "ended",
@@ -746,6 +751,8 @@ export async function runWatchCommand({
   // listeners stay: see lineWriter.)
   forgetSignals?.();
   writer.release();
+  // The name is given up last: until here this watcher was still running.
+  await store?.close().catch(() => {});
   if (!ending.reason || ending.byReader) {
     return ending.code;
   }

@@ -157,7 +157,7 @@ This is what to use under `launchd`, `systemd` or a loop that restarts the watch
 - **Editing the file starts the changed trigger fresh.** Saved keys belong to the trigger that made them: change its `items`, `fields`, `where` or `key`, or the file's `url` or `urlPrefix`, and that trigger takes the page as its baseline again (or reports it, with `"existing": "fire"`); a notice says which triggers did. Changing `steps`, `refire` or `ready` keeps what was saved. The `armed` line lists the triggers that went on from saved keys in `resumed`.
 - A trigger with `"existing": "fire"` reports everything on the page at the first start, and only what is new after that.
 
-The keys are kept in `state.json` in the name's folder as keyed hashes (HMAC-SHA-256 under a secret in the state directory), at most 10,000 per trigger, saved at most every two seconds and when the watcher ends. If that file cannot be used (it was edited, or the secret was replaced), the watcher does not start and says which folder to delete to start fresh: starting fresh silently would lose what came meanwhile. If the state cannot be saved while it runs, the watcher ends with `"error"`.
+The keys are kept in `state.json` in the name's folder as keyed hashes (HMAC-SHA-256 under a secret in the state directory), at most 10,000 per trigger, saved when the watch is armed, then at most every two seconds while something changed, and when the watcher ends. A start that fails saves nothing. If that file cannot be used (it was edited, or the secret was replaced), the watcher does not start and says which folder to delete to start fresh: starting fresh silently would lose what came meanwhile. If the state cannot be saved while it runs, the watcher ends with `"error"`.
 
 ## Steps that act
 
