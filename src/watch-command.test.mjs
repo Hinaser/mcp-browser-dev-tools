@@ -12,6 +12,16 @@ import { WatchRegistry } from "./watches.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Lines without what differs from run to run.
+const bare = (lines, drop = []) =>
+  lines.map((line) =>
+    Object.fromEntries(
+      Object.entries(line).filter(
+        ([field]) => !["at", "name", ...drop].includes(field),
+      ),
+    ),
+  );
+
 // Short times, and no look unless the page says so.
 const QUICK = {
   minGapMs: 5,
@@ -598,4 +608,152 @@ test("a browser that is slow to say whether it is there does not hold the comman
   assert.deepEqual(adapter.opened, []);
   // Nothing of the run listens on after it.
   assert.equal(run.out.stream.listenerCount("close"), 0);
+});
+
+test("--dry-run prints one reading and ends, with nothing kept and no step run", async (t) => {
+  let acted = 0;
+  const adapter = tab((name) =>
+    name === "banner"
+      ? [item("b1", { text: "Cookies" })]
+      : [
+          item("e1", { text: "invoice 42" }),
+          item("e2", { text: "invoice 43" }),
+        ],
+  );
+  adapter.click = async () => {
+    acted += 1;
+    return { found: true, clicked: true };
+  };
+  let focused = 0;
+  adapter.actInBackground = async () => {
+    focused += 1;
+    return true;
+  };
+  // A file whose steps act needs no --allow-steps for a dry run.
+  const run = await start(t, dismissing, { "dry-run": true }, { adapter });
+  assert.equal(await run.done, 0);
+  assert.deepEqual(bare(run.out.state.lines), [
+    {
+      type: "match",
+      trigger: "banner",
+      key: '["b1"]',
+      fields: { text: "Cookies" },
+    },
+    { type: "trigger", trigger: "banner", matched: 1 },
+    {
+      type: "match",
+      trigger: "rows",
+      key: '["e1"]',
+      fields: { text: "invoice 42" },
+    },
+    {
+      type: "match",
+      trigger: "rows",
+      key: '["e2"]',
+      fields: { text: "invoice 43" },
+    },
+    { type: "trigger", trigger: "rows", matched: 2 },
+    { type: "ended", reason: "read" },
+  ]);
+  assert.equal(run.out.state.lines[0].name, "inbox");
+  // One reading, in a tab of its own that was closed; nothing clicked,
+  // and the tab was not treated as focused.
+  assert.equal(adapter.readings, 1);
+  assert.deepEqual(adapter.closed, ["own-1"]);
+  assert.equal(acted, 0);
+  assert.equal(focused, 0);
+  assert.equal(adapter.installed, 0);
+  // Pinned as the real watch would be: to the path, since its steps act.
+  assert.deepEqual(adapter.pins, [
+    { origin: "https://example.com", urlPrefix: "https://example.com/inbox" },
+  ]);
+});
+
+test("--dry-run fails on a reading a real start would fail on, and says what it saw", async (t) => {
+  const adapter = tab(() => []);
+  adapter.readTriggers = async (sessionId, triggers) => ({
+    documentId: "doc-1",
+    origin: adapter.origin,
+    triggers: triggers.map(({ name }) =>
+      name === "banner"
+        ? { name, items: [], error: "the selector cannot be used" }
+        : { name, items: [], invalid: 3, truncated: true },
+    ),
+  });
+  const run = await start(t, dismissing, { "dry-run": true }, { adapter });
+  assert.equal(await run.done, 1);
+  assert.deepEqual(bare(run.out.state.lines), [
+    {
+      type: "trigger",
+      trigger: "banner",
+      matched: 0,
+      error: "the selector cannot be used",
+    },
+    {
+      type: "trigger",
+      trigger: "rows",
+      matched: 0,
+      invalid: 3,
+      truncated: true,
+    },
+    { type: "ended", reason: "read" },
+  ]);
+  assert.deepEqual(adapter.closed, ["own-1"]);
+});
+
+test("--dry-run with no matches is not a failure, and leaves out a line that is too large", async (t) => {
+  const adapter = tab((name) =>
+    name === "rows"
+      ? [item("e1", { text: "x".repeat(3000) }), item("e2", { text: "small" })]
+      : [],
+  );
+  const run = await start(
+    t,
+    { ...rows, triggers: [{ name: "none", items: ".none" }, ...rows.triggers] },
+    { "dry-run": true },
+    { adapter, limits: { eventBytes: 1000 } },
+  );
+  assert.equal(await run.done, 0);
+  assert.deepEqual(bare(run.out.state.lines, ["fields"]), [
+    { type: "trigger", trigger: "none", matched: 0 },
+    { type: "match", trigger: "rows", key: '["e2"]' },
+    { type: "trigger", trigger: "rows", matched: 2, tooLarge: 1 },
+    { type: "ended", reason: "read" },
+  ]);
+});
+
+test("--dry-run does not go with --once or --heartbeat, and ends by a signal or the timeout like a run", async (t) => {
+  for (const option of ["once", "heartbeat"]) {
+    const refused = await start(t, rows, {
+      "dry-run": true,
+      [option]: option === "once" ? true : "5",
+    });
+    assert.equal(await refused.done, 1);
+    assert.match(refused.notices.join(""), new RegExp(`--${option}`));
+    assert.deepEqual(refused.adapter.opened, []);
+  }
+
+  // A page that never loads: the timeout ends it, and the tab is closed.
+  const adapter = tab(() => []);
+  adapter.navigate = () => new Promise(() => {});
+  const stuck = await start(
+    t,
+    rows,
+    { "dry-run": true, timeout: "1" },
+    { adapter },
+  );
+  assert.equal(await stuck.done, 124);
+  assert.deepEqual(stuck.out.types(), ["ended"]);
+  assert.equal(stuck.out.state.lines[0].reason, "timeout");
+  assert.deepEqual(adapter.closed, ["own-1"]);
+});
+
+test("--dry-run that cannot read the page writes no ended line", async (t) => {
+  const adapter = tab(() => []);
+  adapter.getPageState = async () => ({ url: "https://elsewhere.example/" });
+  const run = await start(t, rows, { "dry-run": true }, { adapter });
+  assert.equal(await run.done, 1);
+  assert.deepEqual(run.out.state.lines, []);
+  assert.match(run.notices.join(""), /elsewhere\.example/);
+  assert.deepEqual(adapter.closed, ["own-1"]);
 });

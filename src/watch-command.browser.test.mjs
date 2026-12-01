@@ -36,6 +36,9 @@ const INBOX = `<!doctype html><html><head><title>Inbox</title></head><body>
     row.textContent = text;
     document.getElementById("rows").append(row);
   };
+  for (let n = 1; n <= Number(new URLSearchParams(location.search).get("rows")); n += 1) {
+    window.addRow("invoice " + n);
+  }
   window.addDialog = (text) => {
     const dialog = document.createElement("div");
     dialog.setAttribute("role", "dialog");
@@ -188,6 +191,65 @@ test("the watch command watches a page in a real browser", async (t) => {
     // It closed its tab, and its notices say nothing of the page.
     assert.equal((await watchTabs()).length, 0);
     assert.doesNotMatch(watcher.notices(), /invoice|127\.0\.0\.1|\.row/);
+  });
+
+  await t.test("--dry-run prints what a file's triggers match", async () => {
+    const file = path.join(workDir, "try.json");
+    await writeFile(
+      file,
+      JSON.stringify({
+        // The page fills its list by its query, so the reading has rows.
+        url: `${origin}/inbox?rows=3`,
+        ready: { selector: ".row" },
+        triggers: [
+          {
+            name: "mail",
+            items: ".row",
+            fields: { text: {} },
+            where: { text: { includes: "invoice" } },
+            // A step that acts: a dry run needs no permission for it.
+            steps: [{ tool: "click", arguments: {} }],
+          },
+          { name: "none", items: ".missing" },
+        ],
+      }),
+    );
+    const reading = run(file, ["--dry-run", "--timeout", "40"]);
+    assert.equal(await reading.exited, 0);
+    assert.deepEqual(
+      reading.lines.map((line) =>
+        Object.fromEntries(
+          Object.entries(line).filter(
+            ([field]) => field !== "at" && field !== "name",
+          ),
+        ),
+      ),
+      [
+        {
+          type: "match",
+          trigger: "mail",
+          key: '["invoice 1"]',
+          fields: { text: "invoice 1" },
+        },
+        {
+          type: "match",
+          trigger: "mail",
+          key: '["invoice 2"]',
+          fields: { text: "invoice 2" },
+        },
+        {
+          type: "match",
+          trigger: "mail",
+          key: '["invoice 3"]',
+          fields: { text: "invoice 3" },
+        },
+        { type: "trigger", trigger: "mail", matched: 3 },
+        { type: "trigger", trigger: "none", matched: 0 },
+        { type: "ended", reason: "read" },
+      ],
+    );
+    assert.equal((await watchTabs()).length, 0);
+    assert.doesNotMatch(reading.notices(), /invoice|127\.0\.0\.1|\.row/);
   });
 
   await t.test(

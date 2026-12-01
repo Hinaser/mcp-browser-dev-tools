@@ -24,7 +24,7 @@ export const WATCH_EXIT = { ok: 0, failed: 1, ended: 3, timeout: 124 };
 
 const FILE_FIELDS = ["url", "urlPrefix", "ready", "readyTimeoutMs", "triggers"];
 const VALUE_OPTIONS = ["name", "timeout", "heartbeat", "allow-steps"];
-const FLAG_OPTIONS = ["once", "verbose"];
+const FLAG_OPTIONS = ["once", "verbose", "dry-run"];
 const MAX_TIMEOUT_MS = 24 * 60 * 60 * 1000;
 const WATCH_COMMAND_LIMITS = {
   // How long one wait for an event lasts before the next one starts.
@@ -72,10 +72,18 @@ export async function readWatchPlan(positional, options) {
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--verbose]",
+      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--dry-run] [--verbose]",
     );
   }
   const [file] = files;
+  const dryRun = flags["dry-run"] === true;
+  for (const option of ["once", "heartbeat"]) {
+    if (dryRun && flags[option] !== undefined) {
+      throw new Error(
+        `--dry-run takes one reading and ends; it does not go with --${option}`,
+      );
+    }
+  }
 
   // Opened without waiting, and looked at before it is read: a pipe would
   // be waited on, and a large file read whole, before anything could stop
@@ -148,7 +156,8 @@ export async function readWatchPlan(positional, options) {
       `--allow-steps takes the SHA-256 of the watch file as it is now: ${hash}`,
     );
   }
-  if (acting && allowed === undefined) {
+  // A dry run runs no step, so it needs no permission for them.
+  if (acting && allowed === undefined && !dryRun) {
     throw new Error(
       `this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps ${hash}`,
     );
@@ -158,6 +167,7 @@ export async function readWatchPlan(positional, options) {
     name,
     acting,
     once: flags.once === true,
+    dryRun,
     verbose: flags.verbose === true,
     timeoutMs:
       flags.timeout === undefined
@@ -260,6 +270,53 @@ function eventLine(name, { seq, at, ...rest }) {
   const type =
     rest.trigger !== undefined ? "event" : rest.fault ? "fault" : "dropped";
   return { type, name, at, seq, ...rest };
+}
+
+// The lines of a dry run: each item the reading kept, then one line for
+// the trigger. A line that is larger than an event may be is left out and
+// counted. Resolves to whether all of them were taken.
+async function writeReading(read, { name, stamp, write, maxBytes }) {
+  for (const trigger of read.triggers) {
+    let tooLarge = 0;
+    for (const item of trigger.items) {
+      const line = {
+        type: "match",
+        name,
+        at: stamp(),
+        trigger: trigger.name,
+        key: item.key,
+        fields: item.fields,
+      };
+      if (Buffer.byteLength(JSON.stringify(line)) > maxBytes) {
+        tooLarge += 1;
+      } else if (!(await write(line))) {
+        return false;
+      }
+    }
+    const { name: triggerName, items, ...noted } = trigger;
+    const taken = await write({
+      type: "trigger",
+      name,
+      at: stamp(),
+      trigger: triggerName,
+      matched: items.length,
+      ...noted,
+      ...(tooLarge ? { tooLarge } : {}),
+    });
+    if (!taken) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// What would fail a real start on this reading: a trigger whose items
+// cannot be read, or whose matches all lack a value for a key field.
+function unusable(trigger) {
+  return (
+    trigger.error !== undefined ||
+    (trigger.items.length === 0 && trigger.invalid > 0)
+  );
 }
 
 // An item that was reported or returned, not one that was only acted on.
@@ -445,7 +502,26 @@ export async function runWatchCommand({
     if (!ending && !status?.available) {
       throw Object.assign(new Error("no browser"), { noBrowser: true });
     }
-    if (!ending) {
+    if (!ending && plan.dryRun) {
+      notice(`watch ${name}: opening its tab for one reading; no step runs`);
+      const read = await registry.readOnce(plan.arm, { signal: stop.signal });
+      // From here on the command has something to end: its last line is
+      // written whatever happens to the others.
+      armedOnce = true;
+      const written = await writeReading(read, {
+        name,
+        stamp,
+        write: async (line) =>
+          (await unlessStopped(writer.write(line))) === true && !ending,
+        maxBytes: registry.limits.eventBytes,
+      });
+      if (written) {
+        finish(
+          "read",
+          read.triggers.some(unusable) ? WATCH_EXIT.failed : WATCH_EXIT.ok,
+        );
+      }
+    } else if (!ending) {
       notice(`watch ${name}: opening its tab`);
       const armed = await registry.arm(plan.arm, { signal: stop.signal });
       armedOnce = true;

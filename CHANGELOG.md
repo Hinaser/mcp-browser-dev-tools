@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- `mcp-browser-dev-tools watch <file> --dry-run` reads the page once, prints
+  what each trigger of the watch file matches, and stops. It remembers
+  nothing and runs no step, so a file can be tried before it is left alone.
+
 ## [0.6.0-beta.2] - 2026-12-01
 
 The second beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
