@@ -8,6 +8,16 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.5] - 2026-12-02
+
+The fifth beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.5`. What it adds may still
+change before 0.6.0.
+
+It changes what the `watch` tool does by default: a watch is now a wait
+for one thing. If you arm a watch to follow a page, add `"once": false`.
+
 ### Changed
 
 - A watch armed with the `watch` tool is used up by its first item: the

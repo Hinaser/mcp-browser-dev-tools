@@ -239,7 +239,9 @@
         found that a <code>set_network</code> mock the browser refused was let
         through to the network; the second candidate came back clean. The ninth,
         on the 0.6.0-beta.4 candidate, found nothing in the code; the README
-        gained one sentence it had left out.
+        gained one sentence it had left out. The tenth, on the 0.6.0-beta.5
+        candidate, found nothing in the code either; the README gained two
+        sentences.
       </p>
 
       <div class="prompt">
@@ -259,7 +261,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Eight rounds</h2>
+      <h2>Ten rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -528,6 +530,36 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.5</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This beta makes a watch armed with the
+                <code>watch</code> tool end with its first item unless it is
+                armed with <code>"once": false</code>. Neither agent found a way
+                past a limit the README states.
+              </li>
+              <li>
+                The README said a watch file's program is started "not through a
+                shell". The watcher starts none, and refuses a file that is
+                neither a script naming its interpreter nor a program of the
+                system's own format; but a program file that passes this and
+                that the system still cannot run may be handed to
+                <code>/bin/sh</code> by the system itself.
+                <span class="fixed">README says so</span>
+              </li>
+              <li>
+                <code>get_events</code> leaves out what is named for headers,
+                cookies or a request's body, and passes on the messages of a
+                WebSocket or an EventSource: what the page's own script sends
+                and receives. The README did not say that.
+                <span class="fixed">README says so</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -539,8 +571,9 @@
         <li>
           The npm package is byte for byte the source at its signed git tag:
           every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
-          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4). For a
-          candidate, the comparison is with the release commit.
+          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4 and
+          0.6.0-beta.5). For a candidate, the comparison is with the release
+          commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -742,7 +775,10 @@
         run twice, with Codex at medium effort. The round on 0.6.0-beta.4 was
         run once the same way; the candidate that followed differs from the one
         read in that README sentence alone, which was checked by comparing the
-        two packages file by file. The fixes are in the
+        two packages file by file. The round on 0.6.0-beta.5 was run once the
+        same way, and the candidate that followed differs from the one read in
+        the two README sentences alone, checked the same way. The fixes are in
+        the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a

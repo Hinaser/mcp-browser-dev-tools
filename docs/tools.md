@@ -256,7 +256,7 @@ Text conditions compare the element's full visible text with whitespace collapse
 
 ### Handlers: what may appear meanwhile
 
-_In the beta: `mcp-browser-dev-tools@0.6.0-beta.4` (from 0.6.0-beta.1). Not in 0.5.9._
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.5` (from 0.6.0-beta.1). Not in 0.5.9._
 
 A cookie banner, a survey, or a "your session is about to expire" dialog can appear in the middle of a batch and cover the next button. `handlers` tells `run_steps` what to do about them without ending the batch or spending a model turn:
 
@@ -323,7 +323,7 @@ Guards that report a fault in `handlerFaults`: more than 5 new elements in one c
 
 ### Waiting for a handler: the `watch` step
 
-_In the beta: `mcp-browser-dev-tools@0.6.0-beta.4` (from 0.6.0-beta.1). Not in 0.5.9._
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.5` (from 0.6.0-beta.1). Not in 0.5.9._
 
 A batch often ends with a wait for a result: a deploy to finish, a payment to go through, a reply to appear. The `watch` step waits for one of the batch's handlers to return, while the other handlers go on dealing with what gets in the way:
 
@@ -402,11 +402,11 @@ Either way the step samples the page; it does not record it. A state that comes 
 
 ## Watching A Tab Across Calls
 
-_In the beta: `mcp-browser-dev-tools@0.6.0-beta.4` (from 0.6.0-beta.2). Not in 0.6.0-beta.1 or 0.5.9. The tools are in the `watch` group: list them with `MCP_BROWSER_TOOLS=watch`, or call them through `more_tools`._
+_In the beta: `mcp-browser-dev-tools@0.6.0-beta.5` (from 0.6.0-beta.2). Not in 0.6.0-beta.1 or 0.5.9. The tools are in the `watch` group: list them with `MCP_BROWSER_TOOLS=watch`, or call them through `more_tools`._
 
 The `watch` step above waits inside one call. The `watch` tool arms a watch that outlives the call: the server reads the tab when the page changes, queues what is new as events, and the agent pulls them when it likes, between other work or in a loop. It suits "tell me when a mail from this sender arrives" or "when a new row appears in this table".
 
-**A watch is used up by its first item** unless you arm it with `"once": false`. By default it is a wait for one thing: the reading that reports an item is its last, its tab of its own is closed, and its last event is `ended: "once"`. With `"once": false` it reports every new item until `unwatch`. See [Used up, or kept](#used-up-or-kept) below. _A watch reported every item by default in 0.6.0-beta.4 and before._
+**A watch is used up by its first item** unless you arm it with `"once": false`. By default it is a wait for one thing: the reading that reports an item is its last, its tab of its own is closed, and its last event is `ended: "once"`. With `"once": false` it reports every new item until `unwatch`. See [Used up, or kept](#used-up-or-kept) below. _From 0.6.0-beta.5. In 0.6.0-beta.4 and before a watch reported every item, and `once` is refused as unknown._
 
 Arm it on an attached tab:
 
