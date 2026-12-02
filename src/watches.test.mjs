@@ -1335,6 +1335,7 @@ test("the watch tool arms and pulls, and tells the two calls apart", async () =>
   const armed = await call("watch", {
     name: "inbox",
     tab: "attached",
+    once: false,
     triggers: [rows],
   });
   assert.equal(armed.armed, true, JSON.stringify(armed));

@@ -1207,6 +1207,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         sessionId,
         name: "rows",
         tab: "attached",
+        once: false,
         triggers: [{ name: "row", items: ".row", fields: { text: {} } }],
         ready: { selector: ".row" },
       });
@@ -1274,6 +1275,54 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   );
 
   await t.test(
+    "a watch armed with nothing more is used up by its first item, and its own tab is closed",
+    async () => {
+      const armed = await call("watch", {
+        name: "single",
+        tab: "own",
+        url: `${pages.origin}/deploy?single`,
+        triggers: [{ name: "row", items: ".row", fields: { text: {} } }],
+      });
+      assert.equal(armed.once, true);
+      const listed = async () =>
+        (await call("list_tabs", {})).tabs.some(
+          (tab) => tab.targetId === armed.targetId,
+        );
+      assert.equal(await listed(), true);
+      const addRow = (text) =>
+        manager.evaluate(
+          armed.sessionId,
+          `document.body.insertAdjacentHTML("beforeend", '<p class="row">${text}</p>'); 1`,
+        );
+      const waiting = call("watch", { since: armed.cursor, timeoutMs: 8000 });
+      await addRow("invoice 51");
+      const got = await waiting;
+      assert.equal(got.event.fields.text, "invoice 51");
+      // Said with the event: nothing more will be read.
+      assert.equal(got.watching, false);
+      const last = await call("watch", { since: got.cursor, timeoutMs: 8000 });
+      assert.equal(last.event.ended, "once");
+      // No unwatch was needed: the tab is gone and so is the watch.
+      for (let attempt = 0; attempt < 50 && (await listed()); attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      assert.equal(await listed(), false);
+      // Its ended event taken, nothing is left of it.
+      const gone = await callTool(server, "watch", {
+        since: last.cursor,
+        timeoutMs: 100,
+      });
+      assert.match(gone.error?.message ?? "", /watch single has ended/);
+      assert.deepEqual(
+        (await call("list_watches", {})).watches.filter(
+          (watch) => watch.name === "single",
+        ),
+        [],
+      );
+    },
+  );
+
+  await t.test(
     "a watch opens a tab of its own, reads it while it is in the background, and closes it",
     async () => {
       // The tab the agent works in.
@@ -1281,6 +1330,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       const armed = await call("watch", {
         name: "own",
         tab: "own",
+        once: false,
         url: `${pages.origin}/deploy?own`,
         urlPrefix: `${pages.origin}/deploy`,
         triggers: [{ name: "row", items: ".row", fields: { text: {} } }],
@@ -1346,6 +1396,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       const armed = await call("watch", {
         name: "acting",
         tab: "own",
+        once: false,
         url: `${pages.origin}/deploy?acting`,
         reactions: "act",
         triggers: [
@@ -1528,6 +1579,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       const acting = {
         name: "attached",
         tab: "attached",
+        once: false,
         sessionId,
         reactions: "act",
         triggers: [stay],

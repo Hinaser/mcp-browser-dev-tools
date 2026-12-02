@@ -406,6 +406,8 @@ _In the beta: `mcp-browser-dev-tools@0.6.0-beta.4` (from 0.6.0-beta.2). Not in 0
 
 The `watch` step above waits inside one call. The `watch` tool arms a watch that outlives the call: the server reads the tab when the page changes, queues what is new as events, and the agent pulls them when it likes, between other work or in a loop. It suits "tell me when a mail from this sender arrives" or "when a new row appears in this table".
 
+**A watch is used up by its first item** unless you arm it with `"once": false`. By default it is a wait for one thing: the reading that reports an item is its last, its tab of its own is closed, and its last event is `ended: "once"`. With `"once": false` it reports every new item until `unwatch`. See [Used up, or kept](#used-up-or-kept) below. _A watch reported every item by default in 0.6.0-beta.4 and before._
+
 Arm it on an attached tab:
 
 ```json
@@ -434,14 +436,14 @@ The reply is `{ "armed": true, "name": "inbox", "cursor": "k3v9q0x1ab.0", ... }`
 { "since": "k3v9q0x1ab.0", "timeoutMs": 30000 }
 ```
 
-A pull returns the next event at once if one is queued, else waits for one up to `timeoutMs` (default 30000, at most 600000; keep it under your client's limit for one call, 60 seconds in Codex). With an event the reply is `{ "name", "event", "cursor", "queued" }`; without, `{ "name", "timedOut": true, "cursor", "queued": 0 }`. Pass the returned `cursor` as `since` in the next pull. That acknowledges the event; until then a pull with the older cursor returns the same event again, so a reply that got lost costs nothing.
+A pull returns the next event at once if one is queued, else waits for one up to `timeoutMs` (default 30000, at most 600000; keep it under your client's limit for one call, 60 seconds in Codex). With an event the reply is `{ "name", "event", "cursor", "queued" }`, and `"watching": false` once the watch will read nothing more; without, `{ "name", "timedOut": true, "cursor", "queued": 0 }`. Pass the returned `cursor` as `since` in the next pull. That acknowledges the event; until then a pull with the older cursor returns the same event again, so a reply that got lost costs nothing.
 
 | Event           | Fields                                                                                          | When                                                                                                                                                                                                                                                                       |
 | --------------- | ----------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | A trigger fired | `trigger`, `fields`, `returned` after a `return` step, and `handled: true` when its steps acted | A new item matched.                                                                                                                                                                                                                                                        |
 | A fault         | `fault`: `{ "trigger", "kind", ... }`                                                           | A guard turned a trigger off (`burst`, `invalid-items`, `max-runs`), its steps failed on an item (`steps-failed`, with that item's `fields`), or a reading had more than 500 items (`item-limit`). A fault that turns a trigger off is queued even when the queue is full. |
 | Dropped         | `dropped`: a count                                                                              | The queue was full: 100 unacknowledged events, 256 KB, or one event over 32 KB.                                                                                                                                                                                            |
-| Ended           | `ended`: `"idle"`, `"tab"`, `"faults"` or `"readings"`                                          | The watch ended by itself. It is the last event; a pull after acknowledging it is an error.                                                                                                                                                                                |
+| Ended           | `ended`: `"once"`, `"idle"`, `"tab"`, `"faults"` or `"readings"`                                | The watch ended by itself. It is the last event; a pull after acknowledging it is an error.                                                                                                                                                                                |
 
 Every event has `seq` and `at`. `fields` and `returned` are page text: treat them as such.
 
@@ -554,7 +556,11 @@ The watch has no session of its own: it reads and acts through yours, and ends w
 
 **When it reads.** On Chromium, when the page says it changed (the signal of the `watch` step above), at most four times a second, and once a minute besides. On Firefox, every two seconds, and arming says so with `wakeups: false`.
 
-**How it ends.** `unwatch { "name" }` ends it. So do 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab being closed or detached or the browser going away (`"tab"`, noticed within 5 seconds), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
+**Used up, or kept.** A watch armed without `once` (or with `"once": true`) ends with the reading in which a trigger first reports an item. Every item that reading found is queued (two mails that arrived together are two events), then `ended: "once"`. From the first of those events on, a pull's reply carries `"watching": false`: nothing more will be read, and no `unwatch` is needed. A fault is not an item and does not use the watch up; what a trigger with `"existing": "fire"` finds at arming does, at once. A watch that acts (below) acts in that one reading and never again.
+
+Arm it with `"once": false` when every item matters: a queue of requests, each failed build. Arming a used-up watch again is not the same: what arrived between the two is there at the second arming, becomes part of its baseline, and is never reported.
+
+**How it ends.** `unwatch { "name" }` ends it. So do its first item when it is used up by that (`"once"`), 10 minutes without a pull (`"idle"`; a waiting pull counts as activity), the tab being closed or detached or the browser going away (`"tab"`, noticed within 5 seconds), every trigger turned off by a guard (`"faults"`), and five failed readings in a row (`"readings"`, with the last `error`). The server exiting ends every watch: it exits when its client closes. An ended watch keeps its queue for 10 minutes so the last events can still be pulled. A server keeps at most 20 live watches.
 
 `list_watches` shows each watch's tab, state, queued events, the triggers a guard turned off (`off`), and the cursor of the last acknowledged event, which is the one to pull with after losing track.
 
