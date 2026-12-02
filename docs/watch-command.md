@@ -8,7 +8,7 @@ mcp-browser-dev-tools watch mail.json | while IFS= read -r line; do
 done
 ```
 
-It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is in the beta, `mcp-browser-dev-tools@0.6.0-beta.4`, and not in 0.5.9. 0.6.0-beta.3 has the command without `"on"` and `watch stop --now`; 0.6.0-beta.2 also without `--dry-run`, `--reconnect`, `--exit-with-pid`, `--exit-on-fault`, `"afterGap"`, `watch ls`, `watch stop` and `watch rm`, and lets two watchers share a name.
+It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is in the beta, `mcp-browser-dev-tools@0.6.0-beta.5`, and not in 0.5.9. 0.6.0-beta.3 has the command without `"on"` and `watch stop --now`; 0.6.0-beta.2 also without `--dry-run`, `--reconnect`, `--exit-with-pid`, `--exit-on-fault`, `"afterGap"`, `watch ls`, `watch stop` and `watch rm`, and lets two watchers share a name.
 
 ## The watch file
 
