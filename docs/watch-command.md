@@ -233,7 +233,7 @@ A program to start from is in the repository: [`examples/watch-notify`](https://
 - `exec` is the program's absolute path, then its arguments: at most 32 strings. `timeout` is in seconds, 1 to 300, and 30 when left out.
 - On Windows the program is an `.exe` on a drive. A `.cmd`, a `.bat` or a script is run by naming its interpreter: `["C:\\Program Files\\nodejs\\node.exe", "C:\\Users\\me\\on-mail.mjs"]`.
 - **The program gets the line on its stdin**, exactly as it was printed, and nothing else: the arguments are passed as the file has them, and there are no placeholders. What it prints is discarded. Exit code 0 means it worked.
-- It is started directly, not through a shell, in your home directory, with the environment the watcher was started with.
+- It is started directly, not through a shell, in your home directory, with the environment the watcher was started with. The watcher refuses a file that is neither a script naming its interpreter nor a program of the system's own format, because the system would hand such a file to `/bin/sh`. A program file that passes this and that the system still cannot run, such as one built for another kind of machine, may be handed to `/bin/sh` by the system itself; the watcher does not look for that.
 
 ### Allowing it
 
