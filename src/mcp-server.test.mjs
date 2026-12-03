@@ -1897,9 +1897,11 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // above, and from 28,250 for the watch group (watch, unwatch,
     // list_watches: 1,900 characters, 200 of them for a watch's own
     // tab, and 150 for reactions), and from 30,400 for reactions on an
-    // attached tab (220). Those three are not in the default list, so
-    // only a server set to list everything pays for them.
-    JSON.stringify(tools).length <= 30_850,
+    // attached tab (220), and to 31,000 for the watch tool's pointer to
+    // the watch command (145): a pull never wakes an agent that waits
+    // between turns, and a background command can. Those are not in the
+    // default list, so only a server set to list everything pays for them.
+    JSON.stringify(tools).length <= 31_000,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

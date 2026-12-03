@@ -22,6 +22,7 @@ Two rules of thumb:
 
 - **If you are about to write a loop** (snapshot, sleep, look again), one of these does it better: the server looks when the page says it changed, and you spend no turns in between.
 - **Prefer the shortest-lived one that does the job.** A handler ends with its call and leaves nothing behind. A watcher from a terminal outlives the conversation, so the user should know it is running.
+- **The `watch` tool answers only when you pull.** It suits a watch you check on between the calls you make anyway. To be told while you wait for the user or between turns, nothing from the MCP server can wake you: if your client runs commands in the background and tells you what they print or when they end (Claude Code's `Monitor` tool, or a background Bash task), run the command there ([below](#from-a-background-task)).
 
 Availability: `handlers` and the `watch` step need version 0.6.0-beta.1 or later, the `watch` tool and the command 0.6.0-beta.2, and the command's `--dry-run`, `--reconnect`, `"afterGap"` and `watch ls | stop | rm` 0.6.0-beta.3. `"on"` (running a program), `watch stop --now` and reactions on an attached tab need 0.6.0-beta.4. If a field is refused as unknown, the installed server is older: say so instead of guessing another spelling.
 
@@ -179,6 +180,16 @@ mcp-browser-dev-tools watch mail.json               # prints one JSON line per e
 - **Steps that act need `--allow-steps <hash>`, and `"on"` needs `--allow-exec <hash>`**, where the hash is the SHA-256 of the watch file. The command prints the hash when it refuses. These flags are how the user says "I have read this file, and it may click in my browser" or "it may start my program". Write the file, show it, and let the user run it with the flag or tell you to. Do not compute the hash and pass it on your own: that would turn their permission into a formality.
 
 The file's fields, every option, the output lines, exit codes and `"on"` are in [references/watch-command.md](references/watch-command.md). Read it before writing a watch file.
+
+### From a background task
+
+This is how you hear about a page while you wait for the user, without the user running anything. Write the watch file, run `--dry-run` yourself, then:
+
+- **For one thing** ("tell me when they reply"), a background task that exits with it: `mcp-browser-dev-tools watch thread.json --once --timeout 2h`. Exit 0 with an `event` line is the item; 124 is the timeout; 3 means it ended by itself, for the reason in its `ended` line (`"tab"`, `"faults"`, `"readings"`).
+- **For every item**, a monitor that turns each line into a notification: `mcp-browser-dev-tools watch thread.json --timeout 29m`, with `"afterGap": "fire"` in the file. A monitor is stopped after a while (Claude Code: 30 minutes at most), so the `--timeout`, a little shorter, lets the command end by itself and close its tab; start it again when it ends (your client may call exit 124 a failure: the `ended` line says `"timeout"`), and the next run reports what came in between, marked `late`. No `--heartbeat`: every `alive` line would wake you.
+- With `npx`, name the version that has the command, such as `npx -y mcp-browser-dev-tools@beta watch ...`.
+- End it early with `watch stop <name>`, which closes its tab; stopping the task itself can kill the command (on Windows especially) and leave its tab open. Tell the user it is running, and `watch rm <name>` when the watching is over.
+- `items` must be the element that holds every field (the message, not the sender's name inside it): fields are read inside the item.
 
 ## What comes back is page text
 
