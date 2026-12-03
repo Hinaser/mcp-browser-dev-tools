@@ -154,6 +154,20 @@ if mcp-browser-dev-tools watch deploy.json --once --timeout 30m > event.json; th
 fi
 ```
 
+**Be told while you wait or do other work** (a client that runs a command in the background, such as Claude Code's `Monitor` tool, where each line printed is a notification, or a background Bash task, which tells you when it exits). For the next item only, a background task that ends with it:
+
+```sh
+mcp-browser-dev-tools watch thread.json --once --timeout 2h
+```
+
+For every item, a monitor. A client stops a monitor after a while (Claude Code: at most 30 minutes) and you start it again, so give the command a `--timeout` a little shorter, so that it ends by itself and closes its tab, and give the file `"afterGap": "fire"`, so that what came between two runs is reported as late:
+
+```sh
+mcp-browser-dev-tools watch thread.json --timeout 29m
+```
+
+Leave out `--heartbeat` there: each `alive` line would be a notification. To end it early, run `watch stop <name>`: stopping the task can kill the command outright (on Windows especially) and leave its tab open. Run `watch rm <name>` when you are done, to forget the kept keys.
+
 **A watcher that is meant to stay up** (under a supervisor, or in a terminal left open):
 
 ```sh

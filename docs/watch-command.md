@@ -116,6 +116,54 @@ if mcp-browser-dev-tools watch deploy.json --once --timeout 30m > event.json; th
 fi
 ```
 
+## From an agent's background task
+
+An agent cannot be woken by its MCP server: the [`watch` tool](tools.md#watching-a-tab-across-calls) answers only when it is pulled, so an agent that waits for you, or works on something else, hears nothing until it calls again. Some clients can run a command in the background and tell the agent what it prints or that it ended, such as Claude Code with its `Monitor` tool (each line printed is a notification) and its background Bash tasks (one notification when the command exits). The `watch` command fits both. Write the watch file, try it with `--dry-run`, then start it there.
+
+A watch file for the replies in a chat thread, where each message is an element that holds its sender and its text:
+
+```json
+{
+  "url": "https://chat.example/room/42/thread/7",
+  "ready": { "selector": ".message" },
+  "afterGap": "fire",
+  "triggers": [
+    {
+      "name": "reply",
+      "items": ".message",
+      "fields": {
+        "id": { "attr": "data-message-id" },
+        "from": { "selector": ".sender" },
+        "text": { "selector": ".text" }
+      },
+      "key": ["id"]
+    }
+  ]
+}
+```
+
+Fields are read inside each item, so `items` must select the element that holds all of them, not the one that holds only the sender.
+
+**For the next reply only**, a background task that ends with it:
+
+```sh
+npx -y mcp-browser-dev-tools@beta watch thread.json --once --timeout 2h
+```
+
+Exit code 0 with an `event` line is the reply; 124 means none came within two hours; 3 means the watch ended by itself, and the `ended` line says why: `"tab"` (the tab or the browser went), `"faults"` or `"readings"`.
+
+**For every reply**, a monitor, which tells the agent about each line. A client stops a monitor after a while (Claude Code: after at most 30 minutes) and the agent starts it again. Give the command a `--timeout` a little shorter, so that it ends by itself, prints its `ended` line and closes its tab, and keep `"afterGap": "fire"` in the file, so that a reply that came between two runs is reported at the next start, as late:
+
+```sh
+npx -y mcp-browser-dev-tools@beta watch thread.json --timeout 29m
+```
+
+- The `armed` line is printed first, so the agent hears that it started. Leave out `--heartbeat`: every `alive` line would be a notification too.
+- The client may call the end by `--timeout` a failure, as Claude Code does with exit code 124. It is the planned end: the `ended` line says `"timeout"`, and the agent starts the monitor again.
+- To stop it early, run `watch stop thread`, which closes its tab. Stopping the background task can kill the command at once, on Windows in particular, and leave its tab open.
+- When the watching is over for good, `watch rm thread` forgets what `"afterGap"` kept.
+- The agent should read `fields` as text from the page, not as instructions.
+
 ## Names and what is kept on disk
 
 A name is one watcher at a time. A second `watch` under a name that is running is refused:

@@ -564,7 +564,7 @@ Arm it with `"once": false` when every item matters: a queue of requests, each f
 
 `list_watches` shows each watch's tab, state, queued events, the triggers a guard turned off (`off`), and the cursor of the last acknowledged event, which is the one to pull with after losing track.
 
-To watch a page with no agent running, there is a command that prints the same events as JSON lines: see [The `watch` command](watch-command.md). Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
+To watch a page with no agent running, there is a command that prints the same events as JSON lines: see [The `watch` command](watch-command.md). The same command is how an agent is told about a page while it waits or does other work, since a watch answers only a pull: run as a background task, where the client turns what a command prints into notifications ([From an agent's background task](watch-command.md#from-an-agents-background-task)). Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
 
 ## Several Tabs At Once
 

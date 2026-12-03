@@ -8,6 +8,18 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- `more_tools` names watching a page among the tools it holds, and the
+  `watch` tool's description points to the `watch` command for an agent
+  that should be told about a page between calls: a pull never wakes
+  an agent, and a background command can.
+- The docs and the skill show that use, in
+  [From an agent's background task](docs/watch-command.md#from-an-agents-background-task):
+  the `watch` command under a client's background task, such as Claude
+  Code's `Monitor` tool, with `--once` for one item, and `--timeout`
+  with `"afterGap": "fire"` for a monitor that is started again.
+
 ## [0.6.0-beta.5] - 2026-12-02
 
 The fifth beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
