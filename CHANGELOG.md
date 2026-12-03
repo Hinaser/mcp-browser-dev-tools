@@ -8,6 +8,16 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.6] - 2026-12-03
+
+The sixth beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.6`. What it adds may still
+change before 0.6.0.
+
+It changes no behavior: it makes the `watch` command easier to find for
+an agent that should be told about a page while it waits.
+
 ### Changed
 
 - `more_tools` names watching a page among the tools it holds, and the
