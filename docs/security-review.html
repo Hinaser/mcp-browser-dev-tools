@@ -241,7 +241,8 @@
         on the 0.6.0-beta.4 candidate, found nothing in the code; the README
         gained one sentence it had left out. The tenth, on the 0.6.0-beta.5
         candidate, found nothing in the code either; the README gained two
-        sentences.
+        sentences. The eleventh, on the 0.6.0-beta.6 candidate, found nothing to
+        fix.
       </p>
 
       <div class="prompt">
@@ -261,7 +262,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Ten rounds</h2>
+      <h2>Eleven rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -560,6 +561,27 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.6</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This beta changes no behavior: two tool descriptions now lead an
+                agent to the <code>watch</code> command, to run as a background
+                task. Both agents found the package identical to the release
+                commit, and nothing past a limit the README states.
+              </li>
+              <li>
+                <code>upload_file</code> looks a path up before it checks the
+                folder, so its error for a path outside the folders it may read
+                says whether something is there, though not what it holds. No
+                file reaches the page.
+                <span class="open">for a later release</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -571,8 +593,8 @@
         <li>
           The npm package is byte for byte the source at its signed git tag:
           every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
-          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4 and
-          0.6.0-beta.5). For a candidate, the comparison is with the release
+          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4, 0.6.0-beta.5 and
+          0.6.0-beta.6). For a candidate, the comparison is with the release
           commit.
         </li>
         <li>
@@ -777,8 +799,8 @@
         read in that README sentence alone, which was checked by comparing the
         two packages file by file. The round on 0.6.0-beta.5 was run once the
         same way, and the candidate that followed differs from the one read in
-        the two README sentences alone, checked the same way. The fixes are in
-        the
+        the two README sentences alone, checked the same way. The round on
+        0.6.0-beta.6 was run once the same way. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
