@@ -20,10 +20,16 @@ test("upload paths must be absolute files inside the allowed directories", async
   await writeFile(path.join(allowed, "a.txt"), "a");
   await writeFile(path.join(allowed, "..notes.txt"), "n");
   await writeFile(path.join(outside, "secret.txt"), "s");
+  await mkdir(path.join(allowed, "sub"));
   await symlink(
     path.join(outside, "secret.txt"),
     path.join(allowed, "link.txt"),
   );
+  await symlink(
+    path.join(outside, "missing.txt"),
+    path.join(allowed, "dangling.txt"),
+  );
+  await symlink(outside, path.join(allowed, "out"));
   const dirs = await allowedUploadDirs({ uploadDirs: [allowed] });
   const onlyAllowed = dirs.filter((dir) => dir.endsWith("allowed"));
 
@@ -40,16 +46,44 @@ test("upload paths must be absolute files inside the allowed directories", async
   );
   assert.ok(dotted.endsWith("..notes.txt"));
 
-  for (const [paths, message] of [
-    [["a.txt"], /must be absolute/],
-    [[path.join(allowed, "missing.txt")], /No file at/],
-    [[allowed], /Not a regular file/],
-    [[path.join(outside, "secret.txt")], /outside the directories/],
-    // A link inside an allowed directory cannot reach outside it.
-    [[path.join(allowed, "link.txt")], /outside the directories/],
+  await assert.rejects(
+    resolveUploadPaths(["a.txt"], onlyAllowed),
+    /must be absolute/,
+  );
+
+  // Every other path it will not read gets the same error, whether
+  // nothing is there, a folder, or a file outside the allowed
+  // directories, so the error tells nothing about what is outside them.
+  const climb = (...parts) =>
+    [allowed, "nowhere", "..", "..", ...parts].join(path.sep);
+  const refusals = new Set();
+  for (const file of [
+    path.join(allowed, "missing.txt"),
+    path.join(allowed, "nowhere", "missing.txt"),
+    allowed,
+    path.join(allowed, "sub"),
+    path.join(outside, "secret.txt"),
+    path.join(outside, "missing.txt"),
+    path.join(outside, "nowhere", "missing.txt"),
+    outside,
+    // A link inside an allowed directory cannot reach outside it, nor
+    // tell whether what it points to is there.
+    path.join(allowed, "link.txt"),
+    path.join(allowed, "dangling.txt"),
+    path.join(allowed, "out", "secret.txt"),
+    path.join(allowed, "out", "missing.txt"),
+    // Climbing out of a folder that is not there, spelt so that nothing
+    // tidies the dots away before the path is looked up.
+    climb("outside", "secret.txt"),
+    climb("outside", "missing.txt"),
   ]) {
-    await assert.rejects(resolveUploadPaths(paths, onlyAllowed), message);
+    await assert.rejects(resolveUploadPaths([file], onlyAllowed), (error) => {
+      assert.match(error.message, /is not a file in the directories/, file);
+      refusals.add(error.message.replace(file, "<path>"));
+      return true;
+    });
   }
+  assert.equal(refusals.size, 1);
 });
 
 test("on Windows a path on a share nothing allows is refused before it is looked at", async () => {
@@ -89,7 +123,7 @@ test("on Windows a path on a share nothing allows is refused before it is looked
   ]) {
     await assert.rejects(
       resolveUploadPaths([file], allowed, windows),
-      /outside the directories upload_file may read/,
+      /is not a file in the directories upload_file may read/,
       file,
     );
   }
@@ -104,7 +138,7 @@ test("on Windows a path on a share nothing allows is refused before it is looked
   ]) {
     await assert.rejects(
       resolveUploadPaths([file], allowed, windows),
-      /No file at/,
+      /is not a file in the directories upload_file may read/,
       file,
     );
   }

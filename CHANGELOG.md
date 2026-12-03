@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Security
+
+- `upload_file` gives one error for every absolute path it will not read: one where nothing is there, a folder, or a file outside the folders it may read. Its error used to differ between those, so for a path outside the folders it said whether a file or a folder was there, though not what it held. The error now reads "… is not a file in the directories upload_file may read", with the folders, in place of "No file at …", "Not a regular file: …" and "… is outside the directories …".
+
 ## [0.6.0-beta.6] - 2026-12-03
 
 The sixth beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.

@@ -39,13 +39,17 @@ export function shareRoot(file) {
   return match ? `\\\\${match[1]}\\${match[2]}`.toLowerCase() : null;
 }
 
+// One error for every path upload_file will not read, whether nothing is
+// there, a folder, or a file outside the allowed directories, so an error
+// says nothing about what is outside them.
 const refusal = (file, allowedDirs) =>
   new Error(
-    `${file} is outside the directories upload_file may read (the server's working directory, the temp directory, and MCP_BROWSER_UPLOAD_DIRS): ${allowedDirs.join(", ")}`,
+    `${file} is not a file in the directories upload_file may read (the server's working directory, the temp directory, and MCP_BROWSER_UPLOAD_DIRS): ${allowedDirs.join(", ")}`,
   );
 
 // The real paths of the files to upload; throws for a path that is not
-// absolute, not a regular file, or outside the allowed directories.
+// absolute, and gives the refusal for one that is not a regular file
+// inside the allowed directories.
 export async function resolveUploadPaths(
   paths,
   allowedDirs,
@@ -74,16 +78,9 @@ export async function resolveUploadPaths(
         throw refusal(file, allowedDirs);
       }
     }
-    let real;
-    try {
-      real = await realpathFn(file);
-    } catch {
-      throw new Error(`No file at ${file}`);
-    }
-    if (!(await stat(real)).isFile()) {
-      throw new Error(`Not a regular file: ${file}`);
-    }
-    if (!allowedDirs.some((dir) => inside(dir, real))) {
+    const real = await realpathFn(file).catch(() => null);
+    const stats = real && (await stat(real).catch(() => null));
+    if (!stats?.isFile() || !allowedDirs.some((dir) => inside(dir, real))) {
       throw refusal(file, allowedDirs);
     }
     resolved.push(real);
