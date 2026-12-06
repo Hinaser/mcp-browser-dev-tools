@@ -76,7 +76,7 @@ run of the whole test suite on Windows led to several fixes there.
   one runs at a time. With `"afterGap": "fire"` a program is started at
   most once for one appearance of an item, and an event that did not get
   its program is reported again at the next start. `watch <file>
---dry-run` prints the programs a start would run.
+  --dry-run` prints the programs a start would run.
 - `MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached`: a `watch` armed with
   `"reactions": "act"` and `"tab": "attached"` acts in a tab you attached.
   A reaction acts only while no tool call is on that tab, and a call that
@@ -184,7 +184,7 @@ while it was away. The tools are as in 0.6.0-beta.2.
   for the browser, opens a fresh tab and writes `recovered`, instead of
   ending. It never starts a browser. Five lost tabs in ten minutes end it.
 - `mcp-browser-dev-tools watch ls`, `watch stop <name>` and `watch rm
-<name>` list the watch names with what is kept for each, ask a running
+  <name>` list the watch names with what is kept for each, ask a running
   watcher to stop (the way to stop one on Windows without its console), and
   remove what is kept for a name.
 - `--exit-with-pid <pid>` stops a watcher when that process is gone, and

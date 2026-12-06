@@ -6,7 +6,7 @@
   "author": "Hinaser <rindo.hinase@gmail.com>",
   "license": "MIT",
   "type": "module",
-  "packageManager": "pnpm@10.29.3",
+  "packageManager": "pnpm@12.26.0",
   "homepage": "https://github.com/Hinaser/mcp-browser-dev-tools#readme",
   "main": "./src/index.mjs",
   "bugs": {
@@ -105,10 +105,10 @@
     "start": "node src/cli.mjs serve",
     "dev": "node --watch src/cli.mjs serve",
     "doctor": "node src/cli.mjs doctor",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "format": "prettier --write .",
-    "format:check": "prettier --check .",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --deny-warnings --fix",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
     "check": "node --run lint && node --run format:check && node --run test",
     "prepare": "husky",
     "pack:check": "node scripts/pack-check.mjs",
@@ -119,17 +119,15 @@
   },
   "lint-staged": {
     "*.mjs": [
-      "eslint --fix",
-      "prettier --write"
+      "oxlint --deny-warnings --fix",
+      "oxfmt --no-error-on-unmatched-pattern"
     ],
-    "*.{json,md,yml,yaml}": "prettier --write"
+    "*.{json,md,yml,yaml}": "oxfmt --no-error-on-unmatched-pattern"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "eslint": "^10.15.0",
-    "globals": "^17.14.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.2",
-    "prettier": "^3.10.1"
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0"
   }
 }
