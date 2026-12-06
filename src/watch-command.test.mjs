@@ -13,7 +13,13 @@ import path from "node:path";
 import { Writable } from "node:stream";
 import test from "node:test";
 
-import { runWatchCommand } from "./watch-command.mjs";
+import {
+  FILE_FIELDS,
+  readWatchPlan,
+  runWatchCommand,
+  watchUsage,
+} from "./watch-command.mjs";
+import { createFakeManager } from "./mcp-test-support.mjs";
 import { openWatchStore } from "./watch-state.mjs";
 import { item, tab } from "./watch-test-support.mjs";
 import { WatchRegistry } from "./watches.mjs";
@@ -3068,4 +3074,36 @@ test("--reconnect without kept keys carries a key that left, where its trigger n
   assert.equal(await eventsFor(never), 1);
   // Under onReturn a key that left and came back is a new appearance.
   assert.equal(await eventsFor(returning), 2);
+});
+
+// The package carries no docs folder, so "watch --help" is what an agent
+// or a person can read about the file where the command is installed.
+test("watch --help names every field of the watch file, and its example is one the command takes", async (t) => {
+  const help = watchUsage();
+  const lines = help.split("\n");
+  for (const field of FILE_FIELDS) {
+    assert.ok(
+      lines.some((line) => line.startsWith(`  ${field} `)),
+      `watch --help describes ${field}`,
+    );
+  }
+
+  const start = lines.indexOf("  {");
+  const end = lines.indexOf("  }", start);
+  const example = JSON.parse(lines.slice(start, end + 1).join("\n"));
+  const directory = await mkdtemp(path.join(tmpdir(), "watch-help-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, "thread.json");
+  await writeFile(file, JSON.stringify(example));
+  // Started as the help says: for the next reply, and as a monitor.
+  for (const options of [{ once: true, timeout: "2h" }, { timeout: "29m" }]) {
+    const plan = await readWatchPlan([file], options);
+    assert.equal(plan.name, "thread");
+    assert.equal(plan.afterGap, "fire");
+    new WatchRegistry({
+      browserAdapter: createFakeManager(),
+      getTools: () => new Map(),
+      allowReactions: false,
+    }).prepare(plan.arm, undefined);
+  }
 });

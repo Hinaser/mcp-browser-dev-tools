@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- `mcp-browser-dev-tools watch --help` (or `help watch`) describes the watch file: its fields, an example for the replies in a chat thread, how to start it as a background command for the next item or for every item, what its lines and exit codes say, and its options, with a link to the page of the installed version. The `watch` tool's pointer to the command, the command's usage error and the general `--help` lead to it. The package holds no `docs` folder, so an agent sent to the command from the tool list had nothing to read where it was installed.
+
 ### Security
 
 - `upload_file` gives one error for every absolute path it will not read: one where nothing is there, a folder, or a file outside the folders it may read. Its error used to differ between those, so for a path outside the folders it said whether a file or a folder was there, though not what it held. The error now reads "… is not a file in the directories upload_file may read", with the folders, in place of "No file at …", "Not a regular file: …" and "… is outside the directories …".

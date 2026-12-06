@@ -10,7 +10,11 @@ import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { bootstrapWslRelay } from "./serve-bootstrap.mjs";
 import { resolveRelayOptions, startTcpRelay } from "./tcp-relay.mjs";
 import { launchBrowser } from "./browser-launch-service.mjs";
-import { runWatchCommand } from "./watch-command.mjs";
+import {
+  WATCH_OPTION_LINES,
+  runWatchCommand,
+  watchUsage,
+} from "./watch-command.mjs";
 
 export {
   parseFirefoxBidiServerInfo,
@@ -61,7 +65,7 @@ function printUsage() {
       "  doctor [--url URL]   Check browser endpoint and optional page reachability",
       "  open <url>           Launch a local browser with remote debugging enabled",
       "  relay                Forward TCP traffic across a local machine boundary",
-      "  watch <file>         Watch a page with no agent; print what happens as JSON lines",
+      "  watch <file>         Watch a page in a tab of its own; print what happens as JSON lines",
       "  watch ls             List the watch names and what is kept for each",
       "  watch stop <name>    Ask a running watcher to stop (--now: without waiting for a program it runs)",
       "  watch rm <name>      Remove what is kept for a watch name",
@@ -85,18 +89,8 @@ function printUsage() {
       "  --wait-ms <ms>       wait for the debug endpoint and print doctor output",
       "  --no-doctor          skip the post-launch doctor check",
       "",
-      "Watch options:",
-      "  --name <name>        the watch's name (defaults to the file's name)",
-      "  --once               stop after the first item reported",
-      "  --timeout <time>     stop after this long: seconds, or 30m, 2h",
-      "  --heartbeat <time>   print an alive line when nothing else was printed for this long",
-      "  --allow-steps <sha>  allow the file's steps to act on the page, by the file's SHA-256",
-      "  --allow-exec <sha>   allow the file's on to start programs, by the file's SHA-256",
-      "  --reconnect          when the tab or the browser goes, wait for the browser and open a fresh tab",
-      "  --exit-with-pid <id> stop when the process with that id is gone",
-      "  --exit-on-fault      end after the first fault line",
-      "  --dry-run            read the page once, print what each trigger matches, and stop",
-      "  --verbose            print full error messages, which can quote the page",
+      "Watch options (watch --help: the watch file, and running it in the background):",
+      ...WATCH_OPTION_LINES,
       "",
       "Relay options:",
       "  --listen-host <host> relay bind host (defaults to 127.0.0.1)",
@@ -246,8 +240,14 @@ export async function runCli(argv = process.argv.slice(2)) {
     return;
   }
 
-  if (options.help === true) {
-    printUsage();
+  // --help takes the word after it as its value, which is no reason not to
+  // help: "watch --help thread.json" asks about the watch command.
+  if (options.help !== undefined) {
+    if (command === "watch") {
+      process.stdout.write(watchUsage());
+    } else {
+      printUsage();
+    }
     return;
   }
 
@@ -275,7 +275,11 @@ export async function runCli(argv = process.argv.slice(2)) {
       return;
     case "help":
     case "-h":
-      printUsage();
+      if (positional[0] === "watch") {
+        process.stdout.write(watchUsage());
+      } else {
+        printUsage();
+      }
       return;
     default:
       throw new Error(`Unknown command: ${command}`);
