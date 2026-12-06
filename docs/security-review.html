@@ -242,7 +242,8 @@
         gained one sentence it had left out. The tenth, on the 0.6.0-beta.5
         candidate, found nothing in the code either; the README gained two
         sentences. The eleventh, on the 0.6.0-beta.6 candidate, found nothing to
-        fix.
+        fix. The twelfth, on the 0.6.0-beta.7 candidate, found nothing to fix
+        before the tag, and two notes for a later release.
       </p>
 
       <div class="prompt">
@@ -262,7 +263,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Eleven rounds</h2>
+      <h2>Twelve rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -577,7 +578,38 @@
                 folder, so its error for a path outside the folders it may read
                 says whether something is there, though not what it holds. No
                 file reaches the page.
-                <span class="fixed">fixed for the next release</span>
+                <span class="fixed">fixed in 0.6.0-beta.7</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.6.0-beta.7</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This beta adds <code>watch --help</code>, which describes the
+                watch file, and gives <code>upload_file</code> one error for
+                every path it will not read. Both agents found the package
+                identical to the release commit, and nothing past a limit the
+                README states.
+              </li>
+              <li>
+                On Windows, a profile folder the agent names in
+                <code>launch_browser</code> or <code>ensure_browser</code> is
+                not refused when it is spelt as a network share, as the paths of
+                captures and uploads are, so the server and the browser would
+                contact that host. The README promises no limit for profile
+                folders.
+                <span class="open">for a later release</span>
+              </li>
+              <li>
+                Attaching adds a small script to each new page of the tab, which
+                counts real pointer and keyboard input so that a click or a key
+                that never arrived is noticed. It records no keys and no
+                content, but a page can see it, and the README does not say so.
+                <span class="open">for a later release</span>
               </li>
             </ul>
           </div>
@@ -593,9 +625,8 @@
         <li>
           The npm package is byte for byte the source at its signed git tag:
           every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
-          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4, 0.6.0-beta.5 and
-          0.6.0-beta.6). For a candidate, the comparison is with the release
-          commit.
+          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4 to 0.6.0-beta.7).
+          For a candidate, the comparison is with the release commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -799,8 +830,9 @@
         read in that README sentence alone, which was checked by comparing the
         two packages file by file. The round on 0.6.0-beta.5 was run once the
         same way, and the candidate that followed differs from the one read in
-        the two README sentences alone, checked the same way. The round on
-        0.6.0-beta.6 was run once the same way. The fixes are in the
+        the two README sentences alone, checked the same way. The rounds on
+        0.6.0-beta.6 and 0.6.0-beta.7 were run once the same way. The fixes are
+        in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
