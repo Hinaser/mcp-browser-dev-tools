@@ -105,8 +105,8 @@
     "start": "node src/cli.mjs serve",
     "dev": "node --watch src/cli.mjs serve",
     "doctor": "node src/cli.mjs doctor",
-    "lint": "eslint .",
-    "lint:fix": "eslint . --fix",
+    "lint": "oxlint --deny-warnings",
+    "lint:fix": "oxlint --deny-warnings --fix",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "check": "node --run lint && node --run format:check && node --run test",
@@ -119,17 +119,15 @@
   },
   "lint-staged": {
     "*.mjs": [
-      "eslint --fix",
+      "oxlint --deny-warnings --fix",
       "prettier --write"
     ],
     "*.{json,md,yml,yaml}": "prettier --write"
   },
   "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "eslint": "^10.15.0",
-    "globals": "^17.14.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.2",
+    "oxlint": "^1.96.0",
     "prettier": "^3.10.1"
   }
 }
