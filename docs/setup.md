@@ -195,7 +195,14 @@ Example `~/.codex/config.toml` entry for Chrome or Edge on Windows with a WSL br
 ```toml
 [mcp_servers.browser-devtools]
 command = "npx"
-args = ["-y", "mcp-browser-dev-tools@latest", "serve", "--bootstrap-wsl-relay", "--target-port", "9223"]
+args = [
+  "-y",
+  "mcp-browser-dev-tools@latest",
+  "serve",
+  "--bootstrap-wsl-relay",
+  "--target-port",
+  "9223",
+]
 
 [mcp_servers.browser-devtools.env]
 MCP_BROWSER_FAMILY = "edge"
@@ -209,7 +216,10 @@ Example `~/.codex/config.toml` entry for Firefox on Windows:
 [mcp_servers.browser-devtools]
 startup_timeout_sec = 30
 command = "/mnt/c/nvm4w/nodejs/node.exe"
-args = ["-e", "process.env.MCP_BROWSER_FAMILY='firefox';process.env.FIREFOX_BIDI_WS_URL='ws://127.0.0.1:9222';import('//wsl.localhost/<wsl-distro>/<repo-wsl-path>/src/cli.mjs').then(({ runCli }) => runCli(['serve'])).catch((error) => { console.error(error?.stack || String(error)); process.exit(1); });"]
+args = [
+  "-e",
+  "process.env.MCP_BROWSER_FAMILY='firefox';process.env.FIREFOX_BIDI_WS_URL='ws://127.0.0.1:9222';import('//wsl.localhost/<wsl-distro>/<repo-wsl-path>/src/cli.mjs').then(({ runCli }) => runCli(['serve'])).catch((error) => { console.error(error?.stack || String(error)); process.exit(1); });",
+]
 ```
 
 Example `auto` mode entry for Firefox plus Chrome or Edge:
@@ -218,7 +228,10 @@ Example `auto` mode entry for Firefox plus Chrome or Edge:
 [mcp_servers.browser-devtools]
 startup_timeout_sec = 30
 command = "/mnt/c/nvm4w/nodejs/node.exe"
-args = ["-e", "process.env.MCP_BROWSER_FAMILY='auto';process.env.CDP_BASE_URL='http://127.0.0.1:9223';process.env.FIREFOX_BIDI_WS_URL='ws://127.0.0.1:9222';import('//wsl.localhost/<wsl-distro>/<repo-wsl-path>/src/cli.mjs').then(({ runCli }) => runCli(['serve'])).catch((error) => { console.error(error?.stack || String(error)); process.exit(1); });"]
+args = [
+  "-e",
+  "process.env.MCP_BROWSER_FAMILY='auto';process.env.CDP_BASE_URL='http://127.0.0.1:9223';process.env.FIREFOX_BIDI_WS_URL='ws://127.0.0.1:9222';import('//wsl.localhost/<wsl-distro>/<repo-wsl-path>/src/cli.mjs').then(({ runCli }) => runCli(['serve'])).catch((error) => { console.error(error?.stack || String(error)); process.exit(1); });",
+]
 ```
 
 Replace `<wsl-distro>` and `<repo-wsl-path>` with your own values.

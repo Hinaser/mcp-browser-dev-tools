@@ -1,7 +1,0 @@
-.codex-reviews
-.husky/_
-.npm-pack-cache
-node_modules
-package-lock.json
-pnpm-lock.yaml
-docs/comparison.html
