@@ -8,6 +8,17 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0-beta.7] - 2026-12-06
+
+The seventh beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
+To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.6.0-beta.7`. What it adds may still
+change before 0.6.0.
+
+`watch --help` now describes the watch file where only the package is
+installed, and `upload_file`'s error no longer tells whether something is
+at a path outside the folders it may read.
+
 ### Changed
 
 - `mcp-browser-dev-tools watch --help` (or `help watch`) describes the watch file: its fields, an example for the replies in a chat thread, how to start it as a background command for the next item or for every item, what its lines and exit codes say, and its options, with a link to the page of the installed version. The `watch` tool's pointer to the command, the command's usage error and the general `--help` lead to it. The package holds no `docs` folder, so an agent sent to the command from the tool list had nothing to read where it was installed.
