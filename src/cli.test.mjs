@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -60,6 +61,53 @@ test("runCli prints usage for top-level --help", async () => {
   }
 
   assert.match(output, /Usage: mcp-browser-dev-tools/);
+});
+
+test("runCli prints the watch command's own help, which the package carries in place of its docs", async () => {
+  const printed = async (argv) => {
+    let output = "";
+    const originalWrite = process.stdout.write.bind(process.stdout);
+    process.stdout.write = (chunk) => {
+      output += String(chunk);
+      return true;
+    };
+    try {
+      await runCli(argv);
+    } finally {
+      process.stdout.write = originalWrite;
+    }
+    return output;
+  };
+
+  const help = await printed(["watch", "--help"]);
+  // --help takes the word after it as its value: still a request for help.
+  assert.equal(await printed(["watch", "--help", "thread.json"]), help);
+  assert.equal(await printed(["watch", "thread.json", "--help"]), help);
+  assert.equal(await printed(["help", "watch"]), help);
+  for (const part of [
+    "Usage: mcp-browser-dev-tools watch <file> [options]",
+    "The watch file is a JSON object of at most 64 KB",
+    '"afterGap": "fire"',
+    "mcp-browser-dev-tools watch thread.json --dry-run",
+    "mcp-browser-dev-tools watch thread.json --once --timeout 2h",
+    "mcp-browser-dev-tools watch thread.json --timeout 29m",
+    "never put them in a",
+    "--allow-exec <sha>",
+  ]) {
+    assert.ok(help.includes(part), `watch --help says ${part}`);
+  }
+  // The page it links to is the one of the installed version, and the
+  // repository still has it where the link points.
+  const link = help.match(
+    /https:\/\/github\.com\/Hinaser\/mcp-browser-dev-tools\/blob\/v([^/]+)\/(docs\/watch-command\.md)/,
+  );
+  assert.ok(link, "watch --help links its page");
+  assert.equal(link[1], PACKAGE_VERSION);
+  assert.ok(existsSync(new URL(`../${link[2]}`, import.meta.url)));
+
+  const usage = await printed(["--help"]);
+  assert.match(usage, /watch --help: the watch file/);
+  assert.doesNotMatch(usage, /The watch file is a JSON object/);
 });
 
 test("runCli prints the package version for top-level --version", async () => {

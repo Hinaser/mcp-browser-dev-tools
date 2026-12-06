@@ -224,7 +224,7 @@ Playwright is the better choice for deterministic automation and end-to-end test
 ## Documentation
 
 - [Tools](docs/tools.md): every tool, locator syntax, and `run_steps` in full
-- [The `watch` command](docs/watch-command.md): watch a page with no agent, and get what happens as JSON lines; run as a background task, it is also how an agent hears about a page while it waits ([From an agent's background task](docs/watch-command.md#from-an-agents-background-task))
+- [The `watch` command](docs/watch-command.md): watch a page with no agent, and get what happens as JSON lines; run as a background task, it is also how an agent hears about a page while it waits ([From an agent's background task](docs/watch-command.md#from-an-agents-background-task)). Where only the package is installed, `mcp-browser-dev-tools watch --help` prints the watch file, the ways to start it and its options
 - [A skill for the watcher](skills/browser-watch/SKILL.md): teaches an agent which of handlers, the `watch` step, the `watch` tool and the `watch` command fits a task, and how to write each. It is not in the npm package: copy the `skills/browser-watch` folder into your agent's skills folder (Claude Code: `~/.claude/skills/`)
 - [watch-notify](examples/watch-notify/README.md): an example program for `on` in a watch file. It asks a model (your Claude Code with every tool removed, or the Claude API) which of the watcher's events are worth interrupting you for and sends those to your phone or chat; it only reads, and is not in the npm package
 - [Configuration](docs/configuration.md): MCP clients, browser launching and profiles, environment variables
