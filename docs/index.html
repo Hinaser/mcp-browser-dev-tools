@@ -355,7 +355,8 @@
       }
 
       /* watch */
-      #watch .shot {
+      #watch .shot,
+      #ask .shot {
         margin-top: 18px;
         box-shadow: 0 8px 24px rgba(3, 20, 24, 0.18);
       }
@@ -463,7 +464,7 @@
       /* asking */
       .asks {
         list-style: none;
-        margin: 0;
+        margin: 26px 0 0;
         padding: 0;
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
@@ -1235,7 +1236,33 @@
         <p class="prose">
           You don't need the tool names. Ask your agent for browser work: it
           gets a browser ready first, reusing one that runs with a debugging
-          port or launching one, and then picks its own tools.
+          port or launching one, and then picks its own tools. Here a model is
+          asked to answer a mail.
+        </p>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="images/demo-mail.mp4"
+            poster="images/demo-mail.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="mail-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="mail-cap">
+          Claude Haiku 5.5 in Claude Code, with no tools but this server's,
+          finds Grace's mail and the times she offered, replies that Friday at
+          10:00 works, and checks that it was sent: 7 tool calls, 4 of them
+          <code>run_steps</code>, in 8 turns, 11.2 s and $0.003. The calls on
+          the left are the ones it made. One real run, the second of three
+          takes: in the others it retried a call it had got wrong, or made
+          single calls. Recorded with <code>record_video</code>; the webmail is
+          the demo's own page.
         </p>
         <ul class="asks">
           <li>
