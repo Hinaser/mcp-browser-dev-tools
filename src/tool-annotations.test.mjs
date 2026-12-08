@@ -43,11 +43,24 @@ test("tools that read are read-only, and tools that act may be destructive", asy
   for (const name of ["get_snapshot", "read_text", "get_network_requests"]) {
     assert.deepEqual(byName[name], { readOnlyHint: true }, name);
   }
-  // A condition may run JavaScript, and a capture may write a file.
-  for (const name of ["wait_for", "take_screenshot", "navigate"]) {
+  for (const name of ["new_tab", "scroll", "inspect_element"]) {
     assert.deepEqual(byName[name], { destructiveHint: false }, name);
   }
-  for (const name of ["click", "type", "evaluate_js", "run_steps", "watch"]) {
+  // Besides input and JavaScript: wait_for's conditions may run JavaScript,
+  // leaving a page accepts its beforeunload prompt, attaching accepts the
+  // tab's confirm dialogs, and a capture may replace a file.
+  for (const name of [
+    "click",
+    "type",
+    "evaluate_js",
+    "run_steps",
+    "watch",
+    "wait_for",
+    "navigate",
+    "attach_tab",
+    "take_screenshot",
+    "set_network",
+  ]) {
     assert.deepEqual(byName[name], { destructiveHint: true }, name);
   }
   // more_tools calls the tools it describes.
