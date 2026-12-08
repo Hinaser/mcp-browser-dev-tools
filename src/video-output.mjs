@@ -38,24 +38,29 @@ const STDERR_KEEP = 4096;
 // last frame is listed again half a frame before the end: ffmpeg ends a
 // stream one estimated interval after its last frame, and drops a frame at
 // or past -t, so the copy holds the picture while -t sets the length.
+// Times are rounded to the millisecond from the first frame, and durations
+// taken between them, so that the rounding cannot add up over many frames
+// and push that copy past -t (it would be dropped, and a still ending cut).
+// For the same reason a frame from that last half frame or later is left
+// out: it would not show for a whole frame of the video anyway.
 export function frameDurations(frames, stoppedAt, fps) {
+  if (frames.length === 0) {
+    return [];
+  }
+  const start = frames[0].timestamp;
+  const ms = (time) => Math.round((time - start) * 1000);
+  const end = ms(stoppedAt - 0.5 / fps);
   const kept = [];
   for (const frame of frames) {
-    if (kept.length === 0 || frame.timestamp > kept.at(-1).timestamp) {
-      kept.push(frame);
+    const at = ms(frame.timestamp);
+    if (kept.length === 0 || (at > kept.at(-1).at && at < end)) {
+      kept.push({ file: frame.file, at });
     }
   }
-  return kept.map((frame, index) => {
-    const next = kept[index + 1];
-    const until = next ? next.timestamp : stoppedAt - 0.5 / fps;
-    return {
-      file: frame.file,
-      duration: Math.max(
-        0.001,
-        Math.round((until - frame.timestamp) * 1000) / 1000,
-      ),
-    };
-  });
+  return kept.map((frame, index) => ({
+    file: frame.file,
+    duration: Math.max(1, (kept[index + 1]?.at ?? end) - frame.at) / 1000,
+  }));
 }
 
 // The concat demuxer's script. File names are relative to the script, so

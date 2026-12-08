@@ -44,6 +44,62 @@ test("frameDurations makes each frame last until the next and the last until the
   assert.deepEqual(frameDurations([], 5, 30), []);
 });
 
+test("frameDurations does not let rounding add up over many frames and push the last copy past the end", () => {
+  // 85 frames 1/60 s apart: each gap alone rounds up to 17 ms. Summed one
+  // by one, the rounding came to 28 ms, past the half frame before the end
+  // where the copy of the last frame goes; ffmpeg dropped that copy, and the
+  // 1.6 s the page stayed still at the end were cut from the video.
+  const frames = Array.from({ length: 85 }, (_, index) => ({
+    file: `${String(index).padStart(6, "0")}.jpg`,
+    timestamp: 1000 + index / 60,
+  }));
+  const stoppedAt = 1000 + 84 / 60 + 1.6;
+  const entries = frameDurations(frames, stoppedAt, 30);
+  assert.equal(entries.length, 85);
+  const totalMs = Math.round(
+    entries.reduce((sum, entry) => sum + entry.duration, 0) * 1000,
+  );
+  // The copy starts where the durations end: half a frame before the stop.
+  assert.equal(totalMs, Math.round((stoppedAt - 1 / 60 - 1000) * 1000));
+  assert.ok(totalMs < (stoppedAt - 1000) * 1000);
+  // No duration is off from its real gap by more than the rounding of one time.
+  for (const [index, entry] of entries.slice(0, -1).entries()) {
+    assert.ok(Math.abs(entry.duration - 1 / 60) <= 0.001, `frame ${index}`);
+  }
+  // A frame from the last half frame before the stop, or after it, is left
+  // out, so the copy still comes before the end.
+  for (const late of [101, 100.9996, 100.99, 101.5]) {
+    assert.deepEqual(
+      frameDurations(
+        [
+          { file: "a.jpg", timestamp: 100 },
+          { file: "b.jpg", timestamp: late },
+        ],
+        101,
+        30,
+      ),
+      [{ file: "a.jpg", duration: 0.983 }],
+      `a frame at ${late}`,
+    );
+  }
+  // Two frames within the same millisecond keep the first.
+  assert.deepEqual(
+    frameDurations(
+      [
+        { file: "a.jpg", timestamp: 10 },
+        { file: "b.jpg", timestamp: 10.0004 },
+        { file: "c.jpg", timestamp: 10.5 },
+      ],
+      11,
+      30,
+    ),
+    [
+      { file: "a.jpg", duration: 0.5 },
+      { file: "c.jpg", duration: 0.483 },
+    ],
+  );
+});
+
 test("concatList writes the demuxer script with a 1 ms timebase and the last frame repeated", () => {
   assert.equal(
     concatList([
