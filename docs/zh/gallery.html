@@ -46,6 +46,7 @@
     <script src="../js/lang.js"></script>
     <link rel="stylesheet" href="../css/gallery.css" />
     <link rel="stylesheet" href="../css/lang.css" />
+    <link rel="stylesheet" href="../css/ask.css" />
   </head>
   <body>
     <header class="top">
@@ -82,6 +83,27 @@
           <code>record_video</code>
           录制。左侧面板按发出的顺序显示模型的调用。本页的视频是用中文演示页面和中文提示词录制的，与英文版是不同的运行。
         </p>
+        <div class="ask" id="install">
+          <div class="ask-head">
+            <span id="install-ask-label"
+              >安装时，把这段指示交给你的 AI 智能体即可</span
+            ><button
+              class="copy"
+              type="button"
+              data-done="已复制"
+              data-failed="复制失败"
+              data-copy="install-prompt"
+            >
+              复制
+            </button>
+          </div>
+          <pre
+            class="ask-text"
+            id="install-prompt"
+            aria-labelledby="install-ask-label"
+          >
+请按照 README，把 https://github.com/Hinaser/mcp-browser-dev-tools 的 MCP 服务器安装到你当前运行的客户端中。</pre>
+        </div>
       </div>
     </header>
 
@@ -387,8 +409,9 @@ CI 通过了。流水线 #482（main 分支，提交“添加发布说明”）�
         <section class="more">
           <h2>在你自己的页面上试试</h2>
           <p>
-            用一条命令安装（<a href="./#install">方法</a
-            >），然后用你自己的话请智能体做浏览器相关的工作。<a href="./"
+            把<a href="#install">顶部的指示</a
+            >交给智能体完成安装，然后用你自己的话请智能体做浏览器相关的工作。<a
+              href="./"
               >介绍页面</a
             >讲解了它的工作原理，<a href="../comparison.html" hreflang="en"
               >对比页面</a
@@ -414,6 +437,7 @@ CI 通过了。流水线 #482（main 分支，提交“添加发布说明”）�
       <p id="player-note"></p>
     </dialog>
 
+    <script src="../js/copy.js"></script>
     <script src="../js/gallery.js"></script>
   </body>
 </html>

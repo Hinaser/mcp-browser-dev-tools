@@ -49,6 +49,7 @@
     <script src="js/lang.js"></script>
     <link rel="stylesheet" href="css/intro.css" />
     <link rel="stylesheet" href="css/lang.css" />
+    <link rel="stylesheet" href="css/ask.css" />
   </head>
   <body>
     <header class="band top">
@@ -103,6 +104,27 @@
               ><span>Chrome, Edge, and Firefox, with the same tools</span>
             </div>
           </div>
+        </div>
+        <div class="ask" id="install">
+          <div class="ask-head">
+            <span id="install-ask-label"
+              >To install it, give your AI agent this instruction</span
+            ><button
+              class="copy"
+              type="button"
+              data-done="Copied"
+              data-failed="Copy failed"
+              data-copy="install-prompt"
+            >
+              Copy
+            </button>
+          </div>
+          <pre
+            class="ask-text"
+            id="install-prompt"
+            aria-labelledby="install-ask-label"
+          >
+Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for the client you are running in, as its README says.</pre>
         </div>
         <figure class="shot">
           <video
@@ -771,119 +793,6 @@
       </div>
     </section>
 
-    <section class="band alt" id="install">
-      <div class="wrap grid2">
-        <div>
-          <h2>Install it with one command</h2>
-          <ol class="steps">
-            <li>Have Node.js 24 or later.</li>
-            <li>Register the server with your client, as on the right.</li>
-            <li>
-              Restart the client. In Claude Code, <code>/mcp</code> should show
-              <code>browser-devtools</code> as connected.
-            </li>
-            <li>Ask for some browser work.</li>
-          </ol>
-          <p style="margin-top: 14px">
-            <code>MCP_BROWSER_USER_DATA_DIR</code> is the folder for the agent's
-            own browser profile, apart from your everyday one. Keep it: see
-            <a href="#safety">Safety</a> for why.
-          </p>
-          <p>
-            <code>@latest</code> makes npx check for a new release each time the
-            client starts the server. To run only a version you have checked,
-            pin it, such as <code>mcp-browser-dev-tools@0.6.0</code>.
-          </p>
-          <p>
-            For native Windows, WSL with a Windows browser, and Firefox, see
-            <a
-              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
-              >Configuration</a
-            >
-            and
-            <a
-              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/setup.md"
-              >Setup</a
-            >.
-          </p>
-        </div>
-        <div class="stack">
-          <div>
-            <div class="codehead">
-              <span>Claude Code (macOS, Linux, WSL)</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="Copied"
-                data-failed="Copy failed"
-                data-copy="c1"
-              >
-                Copy
-              </button>
-            </div>
-            <pre class="wrapcode" id="c1">
-claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Claude Code (native Windows)</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="Copied"
-                data-failed="Copy failed"
-                data-copy="c2"
-              >
-                Copy
-              </button>
-            </div>
-            <pre class="wrapcode" id="c2">
-claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- cmd /c npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Codex</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="Copied"
-                data-failed="Copy failed"
-                data-copy="c3"
-              >
-                Copy
-              </button>
-            </div>
-            <pre class="wrapcode" id="c3">
-codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Cursor and other <code>mcpServers</code> clients</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="Copied"
-                data-failed="Copy failed"
-                data-copy="c4"
-              >
-                Copy
-              </button>
-            </div>
-            <pre id="c4">
-{
-  "mcpServers": {
-    "browser-devtools": {
-      "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
-      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
-    }
-  }
-}</pre>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section class="band" id="safety">
       <div class="wrap">
         <h2>The agent acts as whoever the profile is signed in as</h2>
@@ -1106,6 +1015,7 @@ codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-pr
       </div>
     </section>
 
+    <script src="js/copy.js"></script>
     <script src="js/intro.js"></script>
   </body>
 </html>

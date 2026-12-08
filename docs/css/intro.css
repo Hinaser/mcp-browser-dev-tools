@@ -1,5 +1,5 @@
-/* layout: band (claim, numbers, demo) > contents > the round trip >
-   what it does > watch > measured > asking > install > safety >
+/* layout: band (claim, numbers, install instruction, demo) > contents >
+   the round trip > what it does > watch > measured > asking > safety >
    caveats > write-ups and links */
 :root {
   color-scheme: light;
@@ -316,10 +316,6 @@ pre {
   overflow-x: auto;
   white-space: pre;
 }
-pre.wrapcode {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .codehead {
   display: flex;
   justify-content: space-between;
@@ -328,20 +324,6 @@ pre.wrapcode {
   margin: 0 0 6px;
   font-size: 14px;
   color: var(--mut);
-}
-.copy {
-  font: 13px var(--f-body);
-  padding: 6px 14px;
-  min-height: 34px;
-  border-radius: 6px;
-  border: 1px solid var(--line);
-  background: var(--bg);
-  color: var(--ink);
-  cursor: pointer;
-  flex: none;
-}
-.copy:hover {
-  border-color: var(--ours);
 }
 
 /* watch */
@@ -475,14 +457,7 @@ thead th {
   margin-top: 4px;
 }
 
-/* steps, caveats, links */
-ol.steps {
-  padding-left: 1.4em;
-  margin: 0;
-}
-ol.steps li {
-  margin-bottom: 8px;
-}
+/* caveats, links */
 .note {
   background: var(--warn);
   padding: 18px 22px;
