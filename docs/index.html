@@ -366,7 +366,7 @@
       .watch li {
         font-size: 15px;
       }
-      .beta {
+      .badge {
         display: inline-block;
         font: 700 12px/1 var(--f-body);
         letter-spacing: 0.04em;
@@ -1031,15 +1031,15 @@
             <h3>A short tool list</h3>
             <p>
               Every listed tool costs tokens on every turn, so the server lists
-              23 core tools and <code>more_tools</code>, which reaches the rest:
-              50 in the 0.6.0 beta, 47 in 0.5.9. A <code>run_steps</code> step
-              can use any tool that works on a tab.
+              23 core tools and <code>more_tools</code>, which reaches the rest
+              of the 50. A <code>run_steps</code> step can use any tool that
+              works on a tab.
             </p>
           </div>
           <div>
             <h3>Watch a page (<code>watch</code>)</h3>
             <p>
-              In the beta: be told when something appears on a page, such as a
+              New in 0.6.0: be told when something appears on a page, such as a
               reply, a mail, or a finished build, without polling.
               <a href="#watch">See it below</a>.
             </p>
@@ -1052,7 +1052,7 @@
       <div class="wrap">
         <h2>
           Wait for a page to change, without polling
-          <span class="beta">beta</span>
+          <span class="badge">new in 0.6.0</span>
         </h2>
         <figure class="shot">
           <video
@@ -1087,9 +1087,7 @@
               fire, and items that do not pass <code>where</code> are left out.
             </p>
             <p>
-              It is in the 0.6.0 beta: install with
-              <code>mcp-browser-dev-tools@beta</code> in place of
-              <code>@latest</code>. More in the
+              More in the
               <a
                 href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#watching-a-tab-across-calls"
                 >tool docs</a
@@ -1266,7 +1264,7 @@
           </li>
           <li>
             "Tell me when Grace replies in #release"<small
-              ><code>watch</code>, in the beta</small
+              ><code>watch</code></small
             >
           </li>
         </ul>
@@ -1294,8 +1292,7 @@
           <p>
             <code>@latest</code> makes npx check for a new release each time the
             client starts the server. To run only a version you have checked,
-            pin it, such as <code>mcp-browser-dev-tools@0.5.9</code>. For the
-            beta, with <code>watch</code>, use <code>@beta</code>.
+            pin it, such as <code>mcp-browser-dev-tools@0.6.0</code>.
           </p>
           <p>
             For native Windows, WSL with a Windows browser, and Firefox, see

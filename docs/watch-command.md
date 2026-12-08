@@ -10,7 +10,7 @@ done
 
 `mcp-browser-dev-tools watch --help` prints the short form of this page: the watch file, the ways to start it from an agent's background task, what its lines and exit codes say, and the options.
 
-It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is in the beta, `mcp-browser-dev-tools@0.6.0-beta.7`, and not in 0.5.9. 0.6.0-beta.3 has the command without `"on"` and `watch stop --now`; 0.6.0-beta.2 also without `--dry-run`, `--reconnect`, `--exit-with-pid`, `--exit-on-fault`, `"afterGap"`, `watch ls`, `watch stop` and `watch rm`, and lets two watchers share a name.
+It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is new in 0.6.0.
 
 ## The watch file
 
@@ -149,7 +149,7 @@ Fields are read inside each item, so `items` must select the element that holds 
 **For the next reply only**, a background task that ends with it:
 
 ```sh
-npx -y mcp-browser-dev-tools@beta watch thread.json --once --timeout 2h
+npx -y mcp-browser-dev-tools@latest watch thread.json --once --timeout 2h
 ```
 
 Exit code 0 with an `event` line is the reply; 124 means none came within two hours; 3 means the watch ended by itself, and the `ended` line says why: `"tab"` (the tab or the browser went), `"faults"` or `"readings"`.
@@ -157,7 +157,7 @@ Exit code 0 with an `event` line is the reply; 124 means none came within two ho
 **For every reply**, a monitor, which tells the agent about each line. A client stops a monitor after a while (Claude Code: after at most 30 minutes) and the agent starts it again. Give the command a `--timeout` a little shorter, so that it ends by itself, prints its `ended` line and closes its tab, and keep `"afterGap": "fire"` in the file, so that a reply that came between two runs is reported at the next start, as late:
 
 ```sh
-npx -y mcp-browser-dev-tools@beta watch thread.json --timeout 29m
+npx -y mcp-browser-dev-tools@latest watch thread.json --timeout 29m
 ```
 
 - The `armed` line is printed first, so the agent hears that it started. Leave out `--heartbeat`: every `alive` line would be a notification too.
@@ -352,8 +352,6 @@ A program that takes longer than its `timeout` is ended: it and what it started 
 - Then `ended` is printed and the `on.ended` program runs, with that line on its stdin. If it fails, a notice on stderr says so; the exit code stays what it was. It does not run where the watch could not be armed, since there is no `ended` line then, and it cannot start a watcher under the same name, which is still taken until the command exits.
 - `watch stop <name>` waits for all of that: 30 seconds plus the programs' timeouts. `watch stop <name> --now` ends the running program, starts no `on.ended`, and waits 20 seconds.
 - A second Ctrl+C ends the running program and exits at once. A watcher that is killed leaves a running program running.
-
-_From 0.6.0-beta.4. Not in 0.6.0-beta.3._
 
 ## What it does not do
 

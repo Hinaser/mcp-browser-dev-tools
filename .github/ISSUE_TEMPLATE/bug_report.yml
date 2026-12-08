@@ -12,7 +12,7 @@ body:
     attributes:
       label: Version
       description: "`npx mcp-browser-dev-tools@latest --version`, or the version your client config pins"
-      placeholder: "0.5.9"
+      placeholder: "0.6.0"
     validations:
       required: true
   - type: input
