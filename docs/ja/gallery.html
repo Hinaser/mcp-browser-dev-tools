@@ -327,11 +327,10 @@ https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、READM
               を付けずに
               <code>selector</code>
               に渡しました。そういう要素はないので待機が終わらず、5
-              分の上限で打ち切りました。次のリリースの
-              <code>wait_for</code>
-              で録画しています。リポジトリにはありますが、まだ npm
-              にはありません。0.6.0 では、5 s 間隔を指定すると、答えが最大 5 s
-              遅れます。
+              分の上限で打ち切りました。0.6.1 からは、<code>ref=</code> のない
+              <code>e1</code> も参照として読まれます。0.6.1 の
+              <code>wait_for</code> で録画しています。0.6.0 では、5 s
+              間隔を指定すると、答えが最大 5 s 遅れます。
             </p>
             <details>
               <summary>呼び出しと回答をテキストで</summary>
