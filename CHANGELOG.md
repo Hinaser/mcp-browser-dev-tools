@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Fixed
+
+- `record_video` no longer cuts the end off a recording when the page stops changing before `stop`. Each frame's duration was rounded to the millisecond by itself, and over many frames the rounding could add up past the half frame before the end where the last frame is repeated. ffmpeg then dropped the repeat, and the video ended one frame after the page's last change instead of at `stop`. In one recording of 85 frames, 1.6 of the 11.4 seconds were lost. Frame times are now rounded from the first frame, and durations taken between them; a frame painted in the last half frame before `stop`, which would not show for a whole frame of the video, is left out.
+
 ## [0.6.0-beta.7] - 2026-12-06
 
 The seventh beta, under npm's `beta` dist-tag: `@latest` stays on 0.5.9.
