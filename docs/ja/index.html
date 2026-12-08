@@ -22,7 +22,7 @@
     />
     <meta
       property="og:image"
-      content="https://hinaser.github.io/mcp-browser-dev-tools/images/demo-run-steps.jpg"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/images/ja/demo-run-steps.jpg"
     />
     <meta
       property="og:url"
@@ -113,8 +113,8 @@
         <figure class="shot">
           <video
             class="demo"
-            src="../images/demo-run-steps.mp4"
-            poster="../images/demo-run-steps.jpg"
+            src="../images/ja/demo-run-steps.mp4"
+            poster="../images/ja/demo-run-steps.jpg"
             width="1240"
             height="563"
             autoplay
@@ -534,8 +534,8 @@
         <figure class="shot">
           <video
             class="demo"
-            src="../images/demo-watch.mp4"
-            poster="../images/demo-watch.jpg"
+            src="../images/ja/demo-watch.mp4"
+            poster="../images/ja/demo-watch.jpg"
             width="1240"
             height="563"
             autoplay
@@ -547,10 +547,10 @@
           ></video>
         </figure>
         <p class="cap" id="watch-cap">
-          エージェントがチャットのタブに、Grace からのメッセージを探す watch
-          を仕掛けて待ちます。先に bot と Sam
-          からのメッセージが来ますが、これは報告されません。Grace
-          のメッセージから 0.11 s で待機が戻り、その本文が返ります。実際の実行を
+          エージェントがチャットのタブに、佐藤さんからのメッセージを探す watch
+          を仕掛けて待ちます。先に ci-bot
+          と鈴木さんからのメッセージが来ますが、これは報告されません。佐藤さんのメッセージから
+          0.11 s で待機が戻り、その本文が返ります。実際の実行を
           <code>record_video</code>
           で録画しました。メッセージはデモ用のチャットページが流しています。
         </p>
@@ -719,8 +719,8 @@
         <figure class="shot">
           <video
             class="demo"
-            src="../images/demo-mail.mp4"
-            poster="../images/demo-mail.jpg"
+            src="../images/ja/demo-mail.mp4"
+            poster="../images/ja/demo-mail.jpg"
             width="1240"
             height="563"
             autoplay
@@ -732,14 +732,13 @@
           ></video>
         </figure>
         <p class="cap" id="mail-cap">
-          Claude Code の Claude Haiku 5.5 が、このサーバーのツールだけを使って
-          Grace のメールと、そこに書かれた候補の時間を見つけ、金曜 10:00
-          で大丈夫と返信し、送信されたことを確かめます。ツール呼び出し 7 回
-          (うち <code>run_steps</code> が 4 回)、8 ターン、11.2 s、$0.003
+          Claude Code の Claude Haiku 5.5
+          が、このサーバーのツールだけを使って佐藤さんのメールと、そこに書かれた候補の時間を見つけ、金曜
+          10:00 で大丈夫と返信し、送信されたことを確かめます。ツール呼び出し 7
+          回 (うち <code>run_steps</code> が 1 回)、8 ターン、9.1 s、$0.004
           でした。左に出ているのは、モデルが実際に行った呼び出しです。3
-          回録ったうちの 2 回目の実行で、ほかの 2
-          回では、間違えた呼び出しをやり直したり、1
-          つずつ呼び出したりしました。<code>record_video</code>
+          回録ったうちの 1 回目の実行で、2 回目も同じ呼び出しでした。3
+          回目は、入力と送信を別々に呼び出しました。<code>record_video</code>
           で録画し、ウェブメールはデモ用のページです。ほかの 4 つの用事は<a
             href="gallery.html"
             >ギャラリー</a
@@ -773,7 +772,7 @@
             >
           </li>
           <li>
-            「#release で Grace から返信が来たら教えて」<small
+            「#release で佐藤さんから返信が来たら教えて」<small
               ><code>watch</code></small
             >
           </li>

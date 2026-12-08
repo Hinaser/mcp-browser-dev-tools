@@ -248,13 +248,3 @@ dialog p {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-
-/* In Japanese and Chinese, the prompt as given and its translation */
-blockquote p {
-  margin: 0;
-}
-blockquote .tr {
-  margin-top: 6px;
-  color: var(--mut);
-  font-size: 14px;
-}

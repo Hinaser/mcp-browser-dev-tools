@@ -20,7 +20,7 @@
     />
     <meta
       property="og:image"
-      content="https://hinaser.github.io/mcp-browser-dev-tools/images/gallery/compare.jpg"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/images/ja/gallery/compare.jpg"
     />
     <meta name="twitter:card" content="summary_large_image" />
     <link
@@ -82,7 +82,7 @@
           つのブラウザの用事です。どの動画も、そのために作ったデモページでの実際の
           1 回の実行を、編集せずに載せています。録画はサーバー自身の
           <code>record_video</code>
-          です。左のパネルには、モデルが行った呼び出しが、行ったとおりに出ます。プロンプトとエージェントの回答は実行したときの英語のままで、プロンプトには訳を付けています。
+          です。左のパネルには、モデルが行った呼び出しが、行ったとおりに出ます。このページの動画は、日本語のデモページで日本語のプロンプトを渡して録ったもので、英語版とは別の実行です。
         </p>
       </div>
     </header>
@@ -94,71 +94,56 @@
             <button
               class="thumb"
               type="button"
-              data-video="../images/demo-mail.mp4"
+              data-video="../images/ja/demo-mail.mp4"
               aria-label="再生: メールに返信する"
             >
               <img
-                src="../images/gallery/mail.jpg"
+                src="../images/ja/gallery/mail.jpg"
                 width="1240"
                 height="563"
-                alt="左にエージェントの呼び出し、右にウェブメール。Grace への返信に、金曜 10:00 で大丈夫と書かれている"
+                alt="左にエージェントの呼び出し、右にウェブメール。佐藤さんへの返信に、金曜 10:00 で大丈夫と書かれている"
               /><span class="play">再生</span>
             </button>
             <h2>メールに返信する</h2>
             <blockquote>
-              <p lang="en">
-                The browser has my webmail open. Find Grace's mail about the
-                release review and reply to her that the Friday slot she
-                suggested works for me. Keep it short and sign it Ada.
-              </p>
-              <p class="tr">
-                訳:
-                ブラウザで私のウェブメールを開いてあります。リリースレビューについての
-                Grace
-                のメールを探して、提案された金曜の枠で大丈夫だと返信してください。短く、署名は
-                Ada で。
-              </p>
+              ブラウザで私のウェブメールを開いてあります。リリースレビューについての佐藤さんのメールを探して、提案してくれた金曜の枠で大丈夫だと返信してください。短く、署名は高橋で。
             </blockquote>
             <dl>
               <dt>やったこと</dt>
               <dd>
-                受信箱を読み、メールを開き、"Friday at 10:00 works for me"
-                と書いて、送信されたことを確かめました。
+                受信トレイを読み、メールを開き、「金曜 10:00
+                で大丈夫です」と書いて、送信されたことを確かめました。
               </dd>
               <dt>呼び出し</dt>
               <dd>
-                7 回 (うち <code>run_steps</code> 4 回)。8 ターン、11.2
-                s、$0.003
+                7 回 (うち <code>run_steps</code> 1 回)。8 ターン、9.1 s、$0.004
               </dd>
             </dl>
             <p class="take">
-              3 回のうち 2
-              回目の実行です。ほかの回では、間違えた呼び出しをやり直したり、1
-              つずつ呼び出したりしました。
+              3 回のうち 1 回目の実行です。2 回目も同じ呼び出しでした。3
+              回目は、入力と送信を別々に呼び出しました。
             </p>
             <details>
-              <summary>呼び出しと回答をテキストで (回答は英語のまま)</summary>
+              <summary>呼び出しと回答をテキストで</summary>
               <ol>
                 <li><code>list_tabs</code></li>
                 <li><code>attach_tab</code></li>
                 <li><code>read_text</code></li>
-                <li><code>run_steps</code>: click, sleep, get_snapshot</li>
-                <li><code>run_steps</code>: click, sleep, get_snapshot</li>
-                <li><code>run_steps</code>: type, sleep, read_text</li>
-                <li><code>run_steps</code>: click, sleep, get_snapshot</li>
+                <li><code>click</code></li>
+                <li><code>click</code></li>
+                <li><code>read_text</code></li>
+                <li><code>run_steps</code>: type, click</li>
               </ol>
-              <pre class="answer" lang="en">
-I replied to Grace's &quot;Release review: Thursday or Friday?&quot; email, and the page confirmed &quot;Message sent.&quot;
+              <pre class="answer">
+佐藤さんの「リリースレビュー」メールに返信しました。内容は次のとおりです。
 
-The reply reads:
-
-&gt; Hi Grace,
+&gt; 佐藤さん
 &gt;
-&gt; Friday at 10:00 works for me. See you then.
+&gt; ご連絡ありがとうございます。金曜 10:00 で大丈夫です。よろしくお願いします。
 &gt;
-&gt; Ada
+&gt; 高橋
 
-Grace had offered Thursday at 15:00 or Friday at 10:00, so I took &quot;Friday&quot; to mean the 10:00 slot.</pre>
+提案された木曜 15:00 と金曜 10:00 のうち、金曜 10:00 を選びました。送信完了の表示も確認できています。</pre>
             </details>
           </article>
 
@@ -166,35 +151,25 @@ Grace had offered Thursday at 15:00 or Friday at 10:00, so I took &quot;Friday&q
             <button
               class="thumb"
               type="button"
-              data-video="../images/gallery/form.mp4"
+              data-video="../images/ja/gallery/form.mp4"
               aria-label="再生: フォームが保存できない理由を調べる"
             >
               <img
-                src="../images/gallery/form.jpg"
+                src="../images/ja/gallery/form.jpg"
                 width="1240"
                 height="563"
-                alt="左にエージェントの呼び出しと回答、右に Couldn't save your changes というエラーが出た設定フォーム"
+                alt="左にエージェントの呼び出しと回答、右に「変更を保存できませんでした」というエラーが出た設定フォーム"
               /><span class="play">再生</span>
             </button>
             <h2>フォームが保存できない理由を調べる</h2>
             <blockquote>
-              <p lang="en">
-                Saving my profile on the settings page in the browser fails with
-                "Couldn't save your changes". Find out why. You can press Save
-                to see it fail, but don't edit any field: just tell me the
-                cause.
-              </p>
-              <p class="tr">
-                訳: ブラウザで開いている設定ページでプロフィールを保存すると
-                "Couldn't save your changes"
-                と出て失敗します。理由を調べてください。失敗するところを見るために保存を押すのはかまいませんが、項目は編集せず、原因だけ教えてください。
-              </p>
+              ブラウザで開いている設定ページでプロフィールを保存すると「変更を保存できませんでした」と出て失敗します。理由を調べてください。失敗するところを見るために保存を押すのはかまいませんが、項目は編集せず、原因だけ教えてください。
             </blockquote>
             <dl>
               <dt>やったこと</dt>
               <dd>
-                保存を押し、ネットワークリクエストとコンソールを読んで、サーバーがタイムゾーン
-                "Tokyo (GMT+9)" を拒否していること、それが IANA
+                保存を押し、ネットワークリクエストとコンソールを読んで、サーバーがタイムゾーン「東京
+                (GMT+9)」を拒否していること、それが IANA
                 の名前ではないことを突き止めました。
               </dd>
               <dt>呼び出し</dt>
@@ -203,15 +178,15 @@ Grace had offered Thursday at 15:00 or Friday at 10:00, so I took &quot;Friday&q
                 (<code>click</code>、<code>get_network_requests</code>、<code
                   >get_console_messages</code
                 >
-                など)。7 ターン、5.2 s、$0.002
+                など)。7 ターン、7.4 s、$0.002
               </dd>
             </dl>
             <p class="take">
-              このプロンプトで 2 回のうち 1
-              回目の実行です。どちらも原因を見つけました。何も変えないように、と書いた最初のプロンプトでは、保存を押さず、原因がわかりませんでした。
+              3 回のうち 1 回目の実行です。3 回とも原因を見つけました。2
+              回目はコンソールを読まず、ネットワークリクエストだけで突き止めました。
             </p>
             <details>
-              <summary>呼び出しと回答をテキストで (回答は英語のまま)</summary>
+              <summary>呼び出しと回答をテキストで</summary>
               <ol>
                 <li><code>list_tabs</code></li>
                 <li><code>attach_tab</code></li>
@@ -220,16 +195,16 @@ Grace had offered Thursday at 15:00 or Friday at 10:00, so I took &quot;Friday&q
                 <li><code>get_network_requests</code></li>
                 <li><code>get_console_messages</code></li>
               </ol>
-              <pre class="answer" lang="en">
-The save fails because the Time zone field contains the display label `&quot;Tokyo (GMT+9)&quot;` instead of an IANA time zone name, and the server rejects it.
+              <pre class="answer">
+保存に失敗する原因は、**タイムゾーン欄の値が API の想定と違うこと**です。
 
-When I pressed Save, `PUT /api/profile` returned **422 Unprocessable Entity**. The server's error message was:
+- 保存時に `PUT /api/profile` が **422 (Unprocessable Entity)** を返しています。
+- サーバーのエラーメッセージは次のとおりです: `timeZone must be an IANA time zone name, such as Asia/Tokyo; got &quot;東京 (GMT+9)&quot;`
+- タイムゾーン欄には `東京 (GMT+9)` という表示用の文字列が入っています。サーバーは IANA 形式(例: `Asia/Tokyo`)を要求しているため、検証で弾かれています。
 
-&gt; timeZone must be an IANA time zone name, such as Asia/Tokyo; got &quot;Tokyo (GMT+9)&quot;
+フォームは表示名などの他の項目を問題なく受け付けていて、失敗の原因はこのタイムゾーンの値だけです。画面側がラベル文字列をそのまま送っているのか、サーバー側の検証が厳しすぎるのかは、このページのコードを見ていないので断定できません。修正するなら、フロントエンドで選択値を IANA 名に変換して送るか、タイムゾーンのプルダウンを IANA 名を値に持つ形に変える必要があります。
 
-The page shows the generic &quot;Couldn't save your changes. Please try again.&quot; message, which hides this detail. The other fields (display name, email, notification hours) aren't the problem.
-
-The fix is probably on the frontend: the form appears to send the human-readable label rather than the IANA ID (e.g. `Asia/Tokyo`). The save path should map the selected label to its IANA ID before the request. I didn't check the source code, since this isn't a git repo and I was asked only to find the cause. I also didn't edit any fields.</pre>
+項目は編集していません。保存ボタンを 1 回押しただけです。`/favicon.ico` の 404 はこの問題とは無関係です。</pre>
             </details>
           </article>
 
@@ -237,62 +212,55 @@ The fix is probably on the frontend: the form appears to send the human-readable
             <button
               class="thumb"
               type="button"
-              data-video="../images/gallery/compare.mp4"
+              data-video="../images/ja/gallery/compare.mp4"
               aria-label="再生: 5 つのページを一度に比べる"
             >
               <img
-                src="../images/gallery/compare.jpg"
+                src="../images/ja/gallery/compare.jpg"
                 width="1240"
                 height="563"
-                alt="左にエージェントの呼び出しと、5 台のノート PC を価格順に並べた表、右に 5 つのリンクがある候補リストのページ"
+                alt="左にエージェントの呼び出しと、安い順に並んだノート PC 5 台の表、右に 5 つのリンクがある候補リストのページ"
               /><span class="play">再生</span>
             </button>
             <h2>5 つのページを一度に比べる</h2>
             <blockquote>
-              <p lang="en">
-                The browser has my shortlist of five laptops open. Open all five
-                pages and give me a table of each one's price, battery life and
-                weight, cheapest first.
-              </p>
-              <p class="tr">
-                訳: ブラウザで、ノート PC 5 台の候補リストを開いてあります。5
-                つのページをすべて開いて、それぞれの価格、バッテリー駆動時間、重さを、安い順に表にしてください。
-              </p>
+              ブラウザで、ノート PC 5 台の候補リストを開いてあります。5
+              つのページをすべて開いて、それぞれの価格、バッテリー駆動時間、重さを、安い順に表にしてください。
             </blockquote>
             <dl>
               <dt>やったこと</dt>
               <dd>
-                5 つのリンクを読み、5 つのページを 1 回の
+                リンクを読み、5 つのページを 1 回の
                 <code>run_tabs</code> 呼び出しですべて開いて (どれも読み込みに
                 1.5 s かかりますが、同時に読み込まれました)、表を書きました。
               </dd>
               <dt>呼び出し</dt>
-              <dd>4 回。5 ターン、7.3 s、$0.002</dd>
+              <dd>4 回。5 ターン、8.3 s、$0.002</dd>
             </dl>
             <p class="take">
-              2 回のうち 1 回目の実行です。どちらも
+              3 回のうち 1 回目の実行です。3 回とも
               <code>run_tabs</code> を使いました。
             </p>
             <details>
-              <summary>呼び出しと回答をテキストで (回答は英語のまま)</summary>
+              <summary>呼び出しと回答をテキストで</summary>
               <ol>
                 <li><code>list_tabs</code></li>
                 <li><code>attach_tab</code></li>
                 <li><code>read_text</code></li>
                 <li><code>run_tabs</code>: 5 タブ、それぞれで read_text</li>
               </ol>
-              <pre class="answer" lang="en">
-All five pages are read. Sorted by price, cheapest first:
+              <pre class="answer">
+5 台すべてのページを開いて読み取りました。安い順に並べると次のとおりです。
 
-| Laptop | Price | Battery life (up to) | Weight |
-|---|---|---|---|
-| Pico 12 | $849 | 12 hours | 0.98 kg |
-| Nimbus 13 | $999 | 14 hours | 1.10 kg |
-| Slate 15 | $1,149 | 16 hours | 1.55 kg |
-| Aero 14 | $1,299 | 18 hours | 1.24 kg |
-| Forge 16 | $1,849 | 9 hours | 2.05 kg |
+| 順位 | モデル | 価格 | バッテリー駆動時間 | 重さ |
+|---|---|---|---|---|
+| 1 | Pico 12 | ¥129,800 | 最大 12 時間 | 0.98 kg |
+| 2 | Nimbus 13 | ¥149,800 | 最大 14 時間 | 1.10 kg |
+| 3 | Slate 15 | ¥174,800 | 最大 16 時間 | 1.55 kg |
+| 4 | Aero 14 | ¥198,000 | 最大 18 時間 | 1.24 kg |
+| 5 | Forge 16 | ¥279,800 | 最大 9 時間 | 2.05 kg |
 
-I opened each page in a background tab to read it, and those tabs closed after reading. Your shortlist tab is still open.</pre>
+ブラウザで開いていた候補リストのタブは変更していません。各製品ページは確認のため開いて読み取ったあと閉じました。</pre>
             </details>
           </article>
 
@@ -300,52 +268,51 @@ I opened each page in a background tab to read it, and those tabs closed after r
             <button
               class="thumb"
               type="button"
-              data-video="../images/gallery/ci.mp4"
+              data-video="../images/ja/gallery/ci.mp4"
               aria-label="再生: CI の実行を待って報告する"
             >
               <img
-                src="../images/gallery/ci.jpg"
+                src="../images/ja/gallery/ci.jpg"
                 width="1240"
                 height="563"
-                alt="左にエージェントの呼び出しと回答、右に Passed と表示された CI パイプラインのページ"
+                alt="左にエージェントの呼び出しと回答、右に「成功」と表示された CI パイプラインのページ"
               /><span class="play">再生</span>
             </button>
             <h2>CI の実行を待って報告する</h2>
             <blockquote>
-              <p lang="en">
-                The browser shows my CI pipeline. Wait until it finishes and
-                tell me whether it passed.
-              </p>
-              <p class="tr">
-                訳: ブラウザに私の CI
-                パイプラインが表示されています。終わるまで待って、成功したかどうか教えてください。
-              </p>
+              ブラウザに私の CI
+              パイプラインが表示されています。終わるまで待って、成功したかどうか教えてください。
             </blockquote>
             <dl>
               <dt>やったこと</dt>
               <dd>
-                ページを読み、パイプラインの表示が "Running" でなくなるまで 1
-                回の
+                ページを読み、見出しから「実行中」が消えるまで 1 回の
                 <code>wait_for</code>
                 呼び出しで待って、各ステージを報告しました。確認の間隔には 5 s
                 (<code>pollIntervalMs</code> 5000) を指定していましたが、<code
                   >wait_for</code
                 >
                 はページが変わったときにも確認するので、パイプラインが成功してから
-                0.1 s で答えました。
+                0.4 s で答えました。
               </dd>
               <dt>呼び出し</dt>
-              <dd>5 回。6 ターン、17.0 s、$0.003</dd>
+              <dd>5 回。6 ターン、17.6 s、$0.002</dd>
             </dl>
             <p class="take">
-              2 回のうち 1 回目の実行です。どちらも、変化から 0.5 s
-              以内に答えました。次のリリースの
+              3 回のうち 3 回目の実行です。2 回目も同じ待ち方で、変化から 0.4 s
+              で答えました。1 回目は、<code>attach_tab</code>
+              が返した見出しの参照 <code>e1</code> を、<code>ref=</code>
+              を付けずに
+              <code>selector</code>
+              に渡しました。そういう要素はないので待機が終わらず、5
+              分の上限で打ち切りました。次のリリースの
               <code>wait_for</code>
               で録画しています。リポジトリにはありますが、まだ npm
-              にはありません。0.6.0 では、同じ待機の答えが約 3 s 遅れました。
+              にはありません。0.6.0 では、5 s 間隔を指定すると、答えが最大 5 s
+              遅れます。
             </p>
             <details>
-              <summary>呼び出しと回答をテキストで (回答は英語のまま)</summary>
+              <summary>呼び出しと回答をテキストで</summary>
               <ol>
                 <li><code>list_tabs</code></li>
                 <li><code>attach_tab</code></li>
@@ -353,12 +320,14 @@ I opened each page in a background tab to read it, and those tabs closed after r
                 <li><code>wait_for</code></li>
                 <li><code>read_text</code></li>
               </ol>
-              <pre class="answer" lang="en">
-Pipeline #482 on `main` passed. All three stages finished green:
+              <pre class="answer">
+パイプライン #482 は**成功**しました。
 
-- **Build:** passed in 1m 12s
-- **Test:** passed in 3m 40s
-- **Deploy to staging:** passed in 48s</pre>
+- ビルド: 1分12秒で成功
+- テスト: 3分40秒で成功
+- ステージングへのデプロイ: 48秒で成功
+
+対象は main ブランチ（「リリースノートを追加」、13:02 開始）です。</pre>
             </details>
           </article>
 
@@ -366,82 +335,78 @@ Pipeline #482 on `main` passed. All three stages finished green:
             <button
               class="thumb"
               type="button"
-              data-video="../images/gallery/register.mp4"
+              data-video="../images/ja/gallery/register.mp4"
               aria-label="再生: 3 人分のフォームを入力する"
             >
               <img
-                src="../images/gallery/register.jpg"
+                src="../images/ja/gallery/register.jpg"
                 width="1240"
                 height="563"
-                alt="左にエージェントの呼び出し、右に 3 人が登録された申し込みフォーム"
+                alt="左にエージェントの呼び出しと回答、右に 3 人が登録された登録フォーム"
               /><span class="play">再生</span>
             </button>
             <h2>3 人分のフォームを入力する</h2>
             <blockquote>
-              <p lang="en">
-                Register these three people for the meetup on the open page.
-                They all agree to the code of conduct.<br />- Ada Lovelace,
-                ada@example.com, Analytical Engines, workshop ticket,
-                vegetarian<br />- Alan Turing, alan@example.com, Bletchley Labs,
-                general ticket, no dietary needs<br />- Grace Hopper,
-                grace@example.com, Navy Systems, workshop ticket, vegan
-              </p>
-              <p class="tr">
-                訳: 開いているページで、この 3
-                人をミートアップに登録してください。3
-                人とも行動規範に同意しています。<br />- Ada
-                Lovelace、ada@example.com、Analytical
-                Engines、ワークショップのチケット、ベジタリアン<br />- Alan
-                Turing、alan@example.com、Bletchley
-                Labs、一般チケット、食事の制限なし<br />- Grace
-                Hopper、grace@example.com、Navy
-                Systems、ワークショップのチケット、ヴィーガン
-              </p>
+              開いているページで、この 3 人をミートアップに登録してください。3
+              人とも行動規範に同意しています。<br />- 山田 花子、hanako@example.com、青葉ラボ、ワークショップのチケット、ベジタリアン<br />-
+              佐藤 健、ken@example.com、港システム、一般チケット、食事の制限なし<br />-
+              鈴木 恵、megumi@example.com、北斗工業、ワークショップのチケット、ヴィーガン
             </blockquote>
             <dl>
               <dt>やったこと</dt>
               <dd>
-                Ada を 8 ステップの <code>run_steps</code> 1 回で、Alan と Grace
-                を 16 ステップの 1
-                回で登録しました。どの項目も指示のとおりです。
+                選択肢の値を <code>evaluate_js</code> で確かめてから、1 人ずつ 7
+                ステップの
+                <code>run_steps</code>
+                で登録しました。どの項目も指示のとおりです。最初の
+                <code>get_snapshot</code>
+                は、まだタブにつないでいなかったので失敗しました。
               </dd>
               <dt>呼び出し</dt>
               <dd>
-                7 回 (うち <code>run_steps</code> 2 回)。8 ターン、10.9
+                10 回 (うち <code>run_steps</code> 3 回)。11 ターン、13.7
                 s、$0.004
               </dd>
             </dl>
             <p class="take">
-              2 回のうち 2 回目の実行です。1 回目は 1
-              人分ずつまとめて送り、Register を別の呼び出しで押したので、17
-              ターン、13.8 s かかりました。
+              3 回のうち 1 回目の実行です。ほかの 2 回も 1 人ずつ
+              <code>run_steps</code>
+              で登録しましたが、モデルが入力する文字を書き違え、2 回目は「鈴木 恵」を「鈴木 愥」と、3
+              回目は「北斗工業」を「北斤工業」と登録しました。どちらの回も、回答でその誤りを報告しました。
             </p>
             <details>
-              <summary>呼び出しと回答をテキストで (回答は英語のまま)</summary>
+              <summary>呼び出しと回答をテキストで</summary>
               <ol>
+                <li><code>get_snapshot</code> (失敗: タブにつなぐ前)</li>
                 <li><code>list_tabs</code></li>
                 <li><code>attach_tab</code></li>
                 <li><code>get_snapshot</code></li>
                 <li><code>evaluate_js</code></li>
                 <li>
                   <code>run_steps</code>: type, type, type, select, select,
-                  click, click, wait_for
+                  click, click
                 </li>
+                <li><code>read_text</code></li>
                 <li><code>get_snapshot</code></li>
                 <li>
                   <code>run_steps</code>: type, type, type, select, select,
-                  click, click, wait_for, type, type, type, select, select,
-                  click, click, wait_for
+                  click, click
+                </li>
+                <li>
+                  <code>run_steps</code>: type, type, type, select, select,
+                  click, click
                 </li>
               </ol>
-              <pre class="answer" lang="en">
-All three are registered for JS Night (December 12). The page now shows &quot;Registered (3)&quot;.
+              <pre class="answer">
+3 人の登録が完了しました。ページ上の「登録済み (3)」にも表示されています。
 
-- **Ada Lovelace**: ada@example.com, Analytical Engines, Workshop ticket, Vegetarian
-- **Alan Turing**: alan@example.com, Bletchley Labs, General ticket, Dietary needs: None
-- **Grace Hopper**: grace@example.com, Navy Systems, Workshop ticket, Vegan
+| 氏名 | チケット | 食事の制限 |
+|---|---|---|
+| 山田 花子 | ワークショップ | ベジタリアン |
+| 佐藤 健 | 一般 | なし |
+| 鈴木 恵 | ワークショップ | ヴィーガン |
 
-Each one had the code of conduct box checked before submitting. The page's own count and the entries it showed after each submit matched what I entered. I didn't reload the page to re-check the list afterward.</pre>
+それぞれのメールアドレス・会社名を入力し、行動規範に同意のチェックを入れてから登録しました。</pre>
             </details>
           </article>
         </div>
