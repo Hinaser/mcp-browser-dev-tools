@@ -34,7 +34,7 @@ This repository's canonical agent memory is in `AGENTS.md`. Keep both files alig
 
 - Repo memory and conventions: `AGENTS.md`
 - Public usage docs: `README.md` (overview), `docs/tools.md` (tool reference), `docs/configuration.md` (clients and settings)
-- Benchmark method, scenarios, and earlier runs: `PERFORMANCE.md`; latest results and the comparison with other browser MCP servers: `docs/comparison.html` (built by `bench/site.mjs` from `docs/data/`); GitHub Pages index: `docs/index.html`
+- Benchmark method, scenarios, and earlier runs: `PERFORMANCE.md`; latest results and the comparison with other browser MCP servers: `docs/comparison.html` (built by `bench/site.mjs` from `docs/data/`); GitHub Pages index: `docs/index.html` (the introduction, with the demos, and the list of pages)
 - Agent skill for the watcher: `skills/browser-watch/` (not in the npm package; `src/skill.test.mjs` gives every example in it to the server's own checks, so change the skill with the feature)
 - Example program for `on` in a watch file: `examples/watch-notify/` (not in the npm package; it asks Claude Code with no tools by default; Anthropic's SDK, for its `"decide": "api"`, is installed in that folder by whoever uses that, never by the root install; `src/watch-command.browser.test.mjs` runs it through the real `watch` command)
 - GitHub protection model: `docs/repository-settings.md`
