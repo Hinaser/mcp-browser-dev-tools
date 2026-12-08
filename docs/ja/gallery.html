@@ -46,6 +46,7 @@
     <script src="../js/lang.js"></script>
     <link rel="stylesheet" href="../css/gallery.css" />
     <link rel="stylesheet" href="../css/lang.css" />
+    <link rel="stylesheet" href="../css/ask.css" />
   </head>
   <body>
     <header class="top">
@@ -84,6 +85,27 @@
           <code>record_video</code>
           です。左のパネルには、モデルが行った呼び出しが、行ったとおりに出ます。このページの動画は、日本語のデモページで日本語のプロンプトを渡して録ったもので、英語版とは別の実行です。
         </p>
+        <div class="ask" id="install">
+          <div class="ask-head">
+            <span id="install-ask-label"
+              >インストールは、この指示を AI エージェントに渡すだけです</span
+            ><button
+              class="copy"
+              type="button"
+              data-done="コピーしました"
+              data-failed="コピーできませんでした"
+              data-copy="install-prompt"
+            >
+              コピー
+            </button>
+          </div>
+          <pre
+            class="ask-text"
+            id="install-prompt"
+            aria-labelledby="install-ask-label"
+          >
+https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、README に従って、いま動いているクライアントにインストールしてください。</pre>
+        </div>
       </div>
     </header>
 
@@ -414,8 +436,8 @@
         <section class="more">
           <h2>自分のページで試す</h2>
           <p>
-            コマンド 1 つでインストールし (<a href="./#install">方法</a
-            >)、ブラウザでの作業を自分の言葉でエージェントに頼んでみてください。しくみは<a
+            <a href="#install">上の指示</a
+            >をエージェントに渡してインストールし、ブラウザでの作業を自分の言葉でエージェントに頼んでみてください。しくみは<a
               href="./"
               >紹介ページ</a
             >で、ほかのブラウザ MCP サーバーとの比較は<a
@@ -445,6 +467,7 @@
       <p id="player-note"></p>
     </dialog>
 
+    <script src="../js/copy.js"></script>
     <script src="../js/gallery.js"></script>
   </body>
 </html>

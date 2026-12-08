@@ -52,6 +52,7 @@
     <script src="../js/lang.js"></script>
     <link rel="stylesheet" href="../css/intro.css" />
     <link rel="stylesheet" href="../css/lang.css" />
+    <link rel="stylesheet" href="../css/ask.css" />
   </head>
   <body>
     <header class="band top">
@@ -109,6 +110,27 @@
               ><span>Chrome、Edge、Firefox を同じツールで</span>
             </div>
           </div>
+        </div>
+        <div class="ask" id="install">
+          <div class="ask-head">
+            <span id="install-ask-label"
+              >インストールは、この指示を AI エージェントに渡すだけです</span
+            ><button
+              class="copy"
+              type="button"
+              data-done="コピーしました"
+              data-failed="コピーできませんでした"
+              data-copy="install-prompt"
+            >
+              コピー
+            </button>
+          </div>
+          <pre
+            class="ask-text"
+            id="install-prompt"
+            aria-labelledby="install-ask-label"
+          >
+https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、README に従って、いま動いているクライアントにインストールしてください。</pre>
         </div>
         <figure class="shot">
           <video
@@ -780,122 +802,6 @@
       </div>
     </section>
 
-    <section class="band alt" id="install">
-      <div class="wrap grid2">
-        <div>
-          <h2>コマンド 1 つでインストール</h2>
-          <ol class="steps">
-            <li>Node.js 24 以降を用意します。</li>
-            <li>右のように、クライアントにサーバーを登録します。</li>
-            <li>
-              クライアントを再起動します。Claude Code なら、<code>/mcp</code> で
-              <code>browser-devtools</code> が connected と表示されるはずです。
-            </li>
-            <li>ブラウザでの作業を頼んでみます。</li>
-          </ol>
-          <p style="margin-top: 14px">
-            <code>MCP_BROWSER_USER_DATA_DIR</code>
-            は、エージェント専用のブラウザプロファイルを置くフォルダーで、普段使いのプロファイルとは別にします。この設定は残してください。理由は<a
-              href="#safety"
-              >安全性</a
-            >にあります。
-          </p>
-          <p>
-            <code>@latest</code>
-            を付けると、クライアントがサーバーを起動するたびに npx
-            が新しいリリースを確認します。確かめたバージョンだけを使うなら、<code
-              >mcp-browser-dev-tools@0.6.0</code
-            >
-            のように固定します。
-          </p>
-          <p>
-            Windows ネイティブ、Windows のブラウザを使う WSL、Firefox
-            については、<a
-              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
-              >設定</a
-            >と<a
-              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/setup.md"
-              >セットアップ</a
-            >の説明 (英語) をご覧ください。
-          </p>
-        </div>
-        <div class="stack">
-          <div>
-            <div class="codehead">
-              <span>Claude Code (macOS、Linux、WSL)</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="コピーしました"
-                data-failed="コピーできませんでした"
-                data-copy="c1"
-              >
-                コピー
-              </button>
-            </div>
-            <pre class="wrapcode" id="c1">
-claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Claude Code (Windows ネイティブ)</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="コピーしました"
-                data-failed="コピーできませんでした"
-                data-copy="c2"
-              >
-                コピー
-              </button>
-            </div>
-            <pre class="wrapcode" id="c2">
-claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- cmd /c npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Codex</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="コピーしました"
-                data-failed="コピーできませんでした"
-                data-copy="c3"
-              >
-                コピー
-              </button>
-            </div>
-            <pre class="wrapcode" id="c3">
-codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Cursor など <code>mcpServers</code> 形式のクライアント</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="コピーしました"
-                data-failed="コピーできませんでした"
-                data-copy="c4"
-              >
-                コピー
-              </button>
-            </div>
-            <pre id="c4">
-{
-  "mcpServers": {
-    "browser-devtools": {
-      "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
-      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
-    }
-  }
-}</pre>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section class="band" id="safety">
       <div class="wrap">
         <h2>
@@ -1131,6 +1037,7 @@ codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-pr
       </div>
     </section>
 
+    <script src="../js/copy.js"></script>
     <script src="../js/intro.js"></script>
   </body>
 </html>

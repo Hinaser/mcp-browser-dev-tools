@@ -1,0 +1,40 @@
+/* The install instruction to give an agent, on the top band of the
+   introduction and the gallery in every language. */
+.ask {
+  margin: 26px 0 0;
+  padding: 12px 14px 14px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--bandink) 10%, transparent);
+}
+.ask-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.ask-text {
+  margin: 0;
+  padding: 0;
+  background: none;
+  color: inherit;
+  font: 14px/1.65 var(--f-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask .copy {
+  flex: none;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bandink);
+  color: var(--band);
+  font: 700 13px var(--f-body);
+  cursor: pointer;
+}
+.ask .copy:hover {
+  background: #fff;
+}

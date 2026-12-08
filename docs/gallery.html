@@ -45,6 +45,7 @@
     <script src="js/lang.js"></script>
     <link rel="stylesheet" href="css/gallery.css" />
     <link rel="stylesheet" href="css/lang.css" />
+    <link rel="stylesheet" href="css/ask.css" />
   </head>
   <body>
     <header class="top">
@@ -82,6 +83,27 @@
           own <code>record_video</code>. The panel on the left shows the calls
           the model made, as it made them.
         </p>
+        <div class="ask" id="install">
+          <div class="ask-head">
+            <span id="install-ask-label"
+              >To install it, give your AI agent this instruction</span
+            ><button
+              class="copy"
+              type="button"
+              data-done="Copied"
+              data-failed="Copy failed"
+              data-copy="install-prompt"
+            >
+              Copy
+            </button>
+          </div>
+          <pre
+            class="ask-text"
+            id="install-prompt"
+            aria-labelledby="install-ask-label"
+          >
+Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for the client you are running in, as its README says.</pre>
+        </div>
       </div>
     </header>
 
@@ -393,8 +415,9 @@ Each one had the code of conduct box checked before submitting. The page's own c
         <section class="more">
           <h2>Try it on your own pages</h2>
           <p>
-            Install it with one command (<a href="./#install">how</a>), then ask
-            your agent for browser work in your own words. The
+            Give your agent the
+            <a href="#install">instruction at the top</a> to install it, then
+            ask it for browser work in your own words. The
             <a href="./">introduction</a> explains how it works, and the
             <a href="comparison.html">comparison</a> measures it against other
             browser MCP servers.
@@ -419,6 +442,7 @@ Each one had the code of conduct box checked before submitting. The page's own c
       <p id="player-note"></p>
     </dialog>
 
+    <script src="js/copy.js"></script>
     <script src="js/gallery.js"></script>
   </body>
 </html>

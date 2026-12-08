@@ -50,6 +50,7 @@
     <script src="../js/lang.js"></script>
     <link rel="stylesheet" href="../css/intro.css" />
     <link rel="stylesheet" href="../css/lang.css" />
+    <link rel="stylesheet" href="../css/ask.css" />
   </head>
   <body>
     <header class="band top">
@@ -98,6 +99,27 @@
               ><span>Chrome、Edge 和 Firefox，同一套工具</span>
             </div>
           </div>
+        </div>
+        <div class="ask" id="install">
+          <div class="ask-head">
+            <span id="install-ask-label"
+              >安装时，把这段指示交给你的 AI 智能体即可</span
+            ><button
+              class="copy"
+              type="button"
+              data-done="已复制"
+              data-failed="复制失败"
+              data-copy="install-prompt"
+            >
+              复制
+            </button>
+          </div>
+          <pre
+            class="ask-text"
+            id="install-prompt"
+            aria-labelledby="install-ask-label"
+          >
+请按照 README，把 https://github.com/Hinaser/mcp-browser-dev-tools 的 MCP 服务器安装到你当前运行的客户端中。</pre>
         </div>
         <figure class="shot">
           <video
@@ -736,118 +758,6 @@
       </div>
     </section>
 
-    <section class="band alt" id="install">
-      <div class="wrap grid2">
-        <div>
-          <h2>一条命令即可安装</h2>
-          <ol class="steps">
-            <li>准备 Node.js 24 或更高版本。</li>
-            <li>按右侧所示，在客户端中注册服务器。</li>
-            <li>
-              重启客户端。在 Claude Code 中，<code>/mcp</code> 应显示
-              <code>browser-devtools</code> 已连接（connected）。
-            </li>
-            <li>请它做一些浏览器相关的工作。</li>
-          </ol>
-          <p style="margin-top: 14px">
-            <code>MCP_BROWSER_USER_DATA_DIR</code>
-            是智能体专用浏览器配置文件所在的文件夹，与你日常使用的配置文件分开。请保留这个设置，原因见<a
-              href="#safety"
-              >安全</a
-            >。
-          </p>
-          <p>
-            <code>@latest</code> 让 npx
-            在客户端每次启动服务器时检查新版本。如果只想运行你检查过的版本，可以固定版本，例如
-            <code>mcp-browser-dev-tools@0.6.0</code>。
-          </p>
-          <p>
-            原生 Windows、使用 Windows 浏览器的 WSL，以及 Firefox，请参阅<a
-              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
-              >配置</a
-            >和<a
-              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/setup.md"
-              >安装设置</a
-            >（英文）。
-          </p>
-        </div>
-        <div class="stack">
-          <div>
-            <div class="codehead">
-              <span>Claude Code（macOS、Linux、WSL）</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="已复制"
-                data-failed="复制失败"
-                data-copy="c1"
-              >
-                复制
-              </button>
-            </div>
-            <pre class="wrapcode" id="c1">
-claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Claude Code（原生 Windows）</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="已复制"
-                data-failed="复制失败"
-                data-copy="c2"
-              >
-                复制
-              </button>
-            </div>
-            <pre class="wrapcode" id="c2">
-claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- cmd /c npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Codex</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="已复制"
-                data-failed="复制失败"
-                data-copy="c3"
-              >
-                复制
-              </button>
-            </div>
-            <pre class="wrapcode" id="c3">
-codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
-          </div>
-          <div>
-            <div class="codehead">
-              <span>Cursor 及其他使用 <code>mcpServers</code> 的客户端</span
-              ><button
-                class="copy"
-                type="button"
-                data-done="已复制"
-                data-failed="复制失败"
-                data-copy="c4"
-              >
-                复制
-              </button>
-            </div>
-            <pre id="c4">
-{
-  "mcpServers": {
-    "browser-devtools": {
-      "command": "npx",
-      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
-      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
-    }
-  }
-}</pre>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section class="band" id="safety">
       <div class="wrap">
         <h2>智能体以配置文件中已登录的身份行事</h2>
@@ -1058,6 +968,7 @@ codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-pr
       </div>
     </section>
 
+    <script src="../js/copy.js"></script>
     <script src="../js/intro.js"></script>
   </body>
 </html>
