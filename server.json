@@ -8,12 +8,12 @@
     "url": "https://github.com/Hinaser/mcp-browser-dev-tools",
     "source": "github"
   },
-  "version": "0.6.0",
+  "version": "0.6.1",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "mcp-browser-dev-tools",
-      "version": "0.6.0",
+      "version": "0.6.1",
       "transport": {
         "type": "stdio"
       }
