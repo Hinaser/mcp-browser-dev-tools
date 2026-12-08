@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents five times, four on the published npm package and one on a release candidate, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.5.8, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents in thirteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.0, and what your agent will still report."
     />
     <style>
       :root {
@@ -243,7 +243,9 @@
         candidate, found nothing in the code either; the README gained two
         sentences. The eleventh, on the 0.6.0-beta.6 candidate, found nothing to
         fix. The twelfth, on the 0.6.0-beta.7 candidate, found nothing to fix
-        before the tag, and two notes for a later release.
+        before the tag, and two notes for a later release, both fixed in 0.6.0.
+        The thirteenth, on the 0.6.0 candidate, found nothing in the code; the
+        README gained three sentences.
       </p>
 
       <div class="prompt">
@@ -263,7 +265,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Twelve rounds</h2>
+      <h2>Thirteen rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -602,14 +604,49 @@
                 captures and uploads are, so the server and the browser would
                 contact that host. The README promises no limit for profile
                 folders.
-                <span class="open">for a later release</span>
+                <span class="fixed">fixed in 0.6.0</span>
               </li>
               <li>
                 Attaching adds a small script to each new page of the tab, which
                 counts real pointer and keyboard input so that a click or a key
                 that never arrived is noticed. It records no keys and no
                 content, but a page can see it, and the README does not say so.
-                <span class="open">for a later release</span>
+                <span class="fixed">README says so in 0.6.0</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.6.0</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This release holds the betas and two fixes: a profile folder
+                spelt as a Windows network share is refused, and
+                <code>record_video</code> keeps a still ending. Both agents
+                found the package identical to the release commit, and nothing
+                past a limit the README states.
+              </li>
+              <li>
+                <code>mcp-browser-dev-tools relay --wsl</code>, run on Windows,
+                listens on the WSL network adapter without authentication, as
+                the bootstrap relay does, but the README named only the
+                bootstrap relay.
+                <span class="fixed">README says so</span>
+              </li>
+              <li>
+                A screenshot, trace, or video saved without a path stays in a
+                private temp folder the server does not delete, and so do a
+                recording's frames when encoding fails.
+                <span class="fixed">README says so</span>
+              </li>
+              <li>
+                To tell whether a browser is already running, a launch lists the
+                machine's processes, and on macOS and Linux reads their command
+                lines to find the profile. Only the browsers it found are
+                reported.
+                <span class="fixed">README says so</span>
               </li>
             </ul>
           </div>
@@ -625,8 +662,8 @@
         <li>
           The npm package is byte for byte the source at its signed git tag:
           every file, every round (49 files, 50 in 0.6.0-beta.1, 54 in
-          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4 to 0.6.0-beta.7).
-          For a candidate, the comparison is with the release commit.
+          0.6.0-beta.2, 57 in 0.6.0-beta.3, 59 in 0.6.0-beta.4 to 0.6.0). For a
+          candidate, the comparison is with the release commit.
         </li>
         <li>
           The tarball's checksum matches the registry, npm's registry signatures
@@ -831,8 +868,9 @@
         two packages file by file. The round on 0.6.0-beta.5 was run once the
         same way, and the candidate that followed differs from the one read in
         the two README sentences alone, checked the same way. The rounds on
-        0.6.0-beta.6 and 0.6.0-beta.7 were run once the same way. The fixes are
-        in the
+        0.6.0-beta.6, 0.6.0-beta.7 and 0.6.0 were run once the same way; the
+        0.6.0 candidate that followed differs from the one read in its three
+        README sentences alone, checked the same way. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
