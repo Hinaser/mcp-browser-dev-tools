@@ -1,11 +1,5 @@
 import { stoppedError } from "./action-retry.mjs";
 
-function sleep(ms) {
-  return new Promise((resolve) => {
-    setTimeout(resolve, ms);
-  });
-}
-
 const READY_STATE_ORDER = {
   loading: 0,
   interactive: 1,
@@ -532,8 +526,24 @@ function describeCondition(condition) {
   };
 }
 
+// On the page's word a condition is checked at most this often, however
+// fast the page changes: as often as the default interval checks anyway.
+export const WAIT_CHANGE_MIN_GAP_MS = 100;
+// How long a change watch outlives the wait's own timeout, as the watch
+// step's does (see run-steps.mjs), for a wait that a check holds up.
+const WAIT_CHANGE_SLACK_MS = 5000;
+
 // onPoll runs after each check that did not match, before the next one:
 // run_steps handlers use it to clear what is in the way meanwhile.
+//
+// watchChanges(onChange, { lifeMs, signal }), where the browser has it,
+// tells when the page may have changed (see the adapter's watchChanges).
+// It is installed once a check has not matched, without holding up the
+// next one, and from then on a change ends the pause before the next check
+// early, so a long pollIntervalMs does not make the wait late. The interval
+// stays as the fallback: some changes cause no signal (a frame's, or state
+// an expression reads outside the page's elements), and some browsers give
+// none.
 export async function waitForPageCondition({
   getPageState,
   inspectElement,
@@ -541,6 +551,8 @@ export async function waitForPageCondition({
   options,
   onPoll = null,
   signal = null,
+  watchChanges = null,
+  changeSlackMs = WAIT_CHANGE_SLACK_MS,
 }) {
   const normalized = normalizeWaitForOptions(options);
   const startedAt = Date.now();
@@ -549,75 +561,213 @@ export async function waitForPageCondition({
   // Time spent in onPoll is not time spent waiting for the condition.
   let hookMs = 0;
 
-  while (true) {
-    if (signal?.aborted) {
-      throw stoppedError(signal);
+  // The change signal: whether the page changed since the last check
+  // began, the pause it ends early, and the watch that gives it.
+  let changed = false;
+  let wake = null;
+  let changeWatch = null;
+  // Each asking has a number: a watch that arrives after a later asking, or
+  // after the wait, is taken out again.
+  let generation = 0;
+  // When the watch asked for last ends by itself (its lifeMs).
+  let watchUntil = 0;
+  // A browser that cannot give the signal is not asked again.
+  let unavailable = false;
+  let over = false;
+  const installation = new AbortController();
+  const onChange = () => {
+    changed = true;
+    wake?.();
+  };
+  // Asks for the watch, and asks again when run_steps handlers (onPoll)
+  // have moved the wait's end past what the watch was asked to last.
+  const watchForChanges = () => {
+    if (!watchChanges || unavailable) {
+      return;
     }
-    attempts += 1;
-
-    let check;
-    try {
-      check = await checkPageCondition({
-        getPageState,
-        inspectElement,
-        evaluate,
-        normalized,
-        deadline: startedAt + hookMs + normalized.timeoutMs,
+    const deadline = startedAt + hookMs + normalized.timeoutMs;
+    if (generation > 0 && deadline + changeSlackMs / 2 <= watchUntil) {
+      return;
+    }
+    const old = changeWatch;
+    changeWatch = null;
+    void old?.stop().catch(() => {});
+    generation += 1;
+    const mine = generation;
+    const lifeMs = Math.max(0, deadline - Date.now()) + changeSlackMs;
+    watchUntil = Date.now() + lifeMs;
+    void Promise.resolve()
+      .then(() =>
+        watchChanges(onChange, { lifeMs, signal: installation.signal }),
+      )
+      .catch(() => null)
+      .then((installed) => {
+        const watch = typeof installed?.stop === "function" ? installed : null;
+        if (over || mine !== generation) {
+          void watch?.stop().catch(() => {});
+          return;
+        }
+        if (!watch) {
+          unavailable = true;
+          return;
+        }
+        changeWatch = watch;
+        // What changed before it was in place was not signalled.
+        onChange();
       });
-    } catch (error) {
-      // An expression cut off by the deadline after earlier polls completed
-      // is an ordinary timeout; report what those polls observed.
-      if (error.code === EXPRESSION_TIMEOUT && lastCheck) {
-        throw new Error(buildTimeoutMessage(normalized, lastCheck), {
-          cause: error,
-        });
-      }
-      throw error;
+  };
+  // Waits ms, or, with untilChange, until the page says it changed first.
+  // Returns whether it was the page. An abort ends it at once.
+  const rest = (ms, untilChange) => {
+    if (untilChange && changed) {
+      return Promise.resolve(true);
     }
-    lastCheck = check;
-
-    if (check.matched) {
-      const matchedCondition = normalized.anyOf
-        ? normalized.anyOf[check.matchedIndex]
-        : normalized;
-      const lastPage = check.page;
-      const lastElement = check.element;
-      const browserFamily =
-        lastPage?.browserFamily ?? lastElement?.browserFamily ?? null;
-
-      return {
-        browserFamily,
-        matched: true,
-        ...(normalized.anyOf ? { matchedIndex: check.matchedIndex } : {}),
-        waitedMs: Date.now() - startedAt,
-        attempts,
-        timeoutMs: normalized.timeoutMs,
-        pollIntervalMs: normalized.pollIntervalMs,
-        condition: normalized.anyOf
-          ? { anyOf: normalized.anyOf.map(describeCondition) }
-          : describeCondition(normalized),
-        page: lastPage,
-        element: matchedCondition.selector
-          ? {
-              selector: matchedCondition.selector,
-              found: Boolean(lastElement?.found),
-              locator:
-                lastElement?.locator ?? lastElement?.node?.locator ?? null,
-              node: lastElement?.found ? lastElement.node : null,
-            }
-          : null,
+    return new Promise((resolve) => {
+      const done = (value) => {
+        clearTimeout(timer);
+        if (untilChange) {
+          wake = null;
+        }
+        signal?.removeEventListener("abort", onAbort);
+        resolve(value);
       };
+      const onAbort = () => done(false);
+      const timer = setTimeout(() => done(false), Math.max(0, ms));
+      if (untilChange) {
+        wake = () => done(true);
+      }
+      if (signal?.aborted) {
+        done(false);
+      } else {
+        signal?.addEventListener("abort", onAbort, { once: true });
+      }
+    });
+  };
+  // The interval keeps its own beat, from when each of its checks was due:
+  // a check the page asked for does not put the next one off, and the wait
+  // times out when it did before. A check the page asks for is not started
+  // when it would likely still run when the interval's falls due, judged by
+  // the last check's length: the interval's is waited for instead. Checks
+  // run one at a time, so one of the page's that takes much longer than the
+  // last can still hold the interval's back by the difference; checks take
+  // a few milliseconds, against a pollIntervalMs that made the wait seconds
+  // late.
+  let nextTickAt = 0;
+  let tick = true;
+  let lastCheckMs = 0;
+  // Waits for the interval's next check, or for the page's word and then
+  // the least gap after the check that began at checkedAt. Returns whether
+  // the next check is the page's.
+  const pause = async (checkedAt) => {
+    if (!(await rest(nextTickAt - Date.now(), true))) {
+      return false;
     }
+    const startAt = Math.max(checkedAt + WAIT_CHANGE_MIN_GAP_MS, Date.now());
+    if (startAt + lastCheckMs >= nextTickAt) {
+      await rest(nextTickAt - Date.now(), false);
+      return false;
+    }
+    await rest(startAt - Date.now(), false);
+    return !signal?.aborted;
+  };
 
-    if (Date.now() - startedAt - hookMs >= normalized.timeoutMs) {
-      throw new Error(buildTimeoutMessage(normalized, check));
-    }
+  try {
+    return await pollUntilMatched();
+  } finally {
+    over = true;
+    installation.abort();
+    void changeWatch?.stop().catch(() => {});
+  }
 
-    if (onPoll) {
-      const hookStartedAt = Date.now();
-      await onPoll();
-      hookMs += Date.now() - hookStartedAt;
+  async function pollUntilMatched() {
+    while (true) {
+      if (signal?.aborted) {
+        throw stoppedError(signal);
+      }
+      attempts += 1;
+      // What changes from here on is for the next check.
+      changed = false;
+      const checkedAt = Date.now();
+      // A check that starts when the interval's is due is the interval's,
+      // whatever set it off, and moves the beat on.
+      tick ||= checkedAt >= nextTickAt;
+      // How late the interval's check began, by a timer or a check of the
+      // page's that ran over: the beat goes on from when it was due.
+      const late = tick && nextTickAt > 0 ? checkedAt - nextTickAt : 0;
+
+      let check;
+      try {
+        check = await checkPageCondition({
+          getPageState,
+          inspectElement,
+          evaluate,
+          normalized,
+          deadline: startedAt + hookMs + normalized.timeoutMs,
+        });
+      } catch (error) {
+        // An expression cut off by the deadline after earlier polls completed
+        // is an ordinary timeout; report what those polls observed.
+        if (error.code === EXPRESSION_TIMEOUT && lastCheck) {
+          throw new Error(buildTimeoutMessage(normalized, lastCheck), {
+            cause: error,
+          });
+        }
+        throw error;
+      }
+      lastCheck = check;
+
+      if (check.matched) {
+        const matchedCondition = normalized.anyOf
+          ? normalized.anyOf[check.matchedIndex]
+          : normalized;
+        const lastPage = check.page;
+        const lastElement = check.element;
+        const browserFamily =
+          lastPage?.browserFamily ?? lastElement?.browserFamily ?? null;
+
+        return {
+          browserFamily,
+          matched: true,
+          ...(normalized.anyOf ? { matchedIndex: check.matchedIndex } : {}),
+          waitedMs: Date.now() - startedAt,
+          attempts,
+          timeoutMs: normalized.timeoutMs,
+          pollIntervalMs: normalized.pollIntervalMs,
+          condition: normalized.anyOf
+            ? { anyOf: normalized.anyOf.map(describeCondition) }
+            : describeCondition(normalized),
+          page: lastPage,
+          element: matchedCondition.selector
+            ? {
+                selector: matchedCondition.selector,
+                found: Boolean(lastElement?.found),
+                locator:
+                  lastElement?.locator ?? lastElement?.node?.locator ?? null,
+                node: lastElement?.found ? lastElement.node : null,
+              }
+            : null,
+        };
+      }
+
+      if (Date.now() - startedAt - hookMs >= normalized.timeoutMs) {
+        throw new Error(buildTimeoutMessage(normalized, check));
+      }
+
+      lastCheckMs = Date.now() - checkedAt;
+      // Handlers run after the interval's checks only, as without the
+      // signal: their time moves the wait's end on, and checks the page
+      // asked for must not make the wait end later than it did.
+      if (onPoll && tick) {
+        const hookStartedAt = Date.now();
+        await onPoll();
+        hookMs += Date.now() - hookStartedAt;
+      }
+      if (tick) {
+        nextTickAt = Date.now() - Math.max(0, late) + normalized.pollIntervalMs;
+      }
+      watchForChanges();
+      const byPage = await pause(checkedAt);
+      tick = !byPage;
     }
-    await sleep(normalized.pollIntervalMs);
   }
 }
