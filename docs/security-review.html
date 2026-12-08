@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents in thirteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.0, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents in fourteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.0, and what your agent will still report."
     />
     <style>
       :root {
@@ -245,7 +245,8 @@
         fix. The twelfth, on the 0.6.0-beta.7 candidate, found nothing to fix
         before the tag, and two notes for a later release, both fixed in 0.6.0.
         The thirteenth, on the 0.6.0 candidate, found nothing in the code; the
-        README gained three sentences.
+        README gained three sentences. The fourteenth, on the 0.6.1 candidate,
+        found nothing to fix.
       </p>
 
       <div class="prompt">
@@ -647,6 +648,22 @@
                 lines to find the profile. Only the browsers it found are
                 reported.
                 <span class="fixed">README says so</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.6.1</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This release changes how <code>wait_for</code> waits and reads a
+                bare ref such as <code>e12</code> as the ref it names. Both
+                agents found the package identical to the release commit,
+                nothing the server does that the user did not ask for, and
+                nothing past a limit the README states. Neither found anything
+                new to fix.
               </li>
             </ul>
           </div>
