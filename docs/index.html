@@ -92,11 +92,11 @@
           </div>
           <div class="figs">
             <div>
-              <b>16.8<small>s</small></b
-              ><span>per task on average. Playwright MCP: 23.4 s</span>
+              <b>15.4<small>s</small></b
+              ><span>per task on average. Playwright MCP: 20.4 s</span>
             </div>
             <div>
-              <b>5.5<small>turns</small></b
+              <b>5.1<small>turns</small></b
               ><span>of the model per task. Playwright MCP: 7.6</span>
             </div>
             <div>
@@ -388,8 +388,8 @@ Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for t
           <figcaption class="cap">
             Solid arrows are calls, dashed arrows replies, and dots the model's
             turns. The same five steps take five round trips on the left and one
-            on the right. Measured, a sign-up through a form took 3.8 turns on
-            average over six models, against 6.5 with Playwright MCP and 8.2
+            on the right. Measured, a sign-up through a form took 3.5 turns on
+            average over six models, against 6.3 with Playwright MCP and 7.8
             with Chrome DevTools MCP.
           </figcaption>
         </figure>
@@ -641,44 +641,44 @@ Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for t
             </thead>
             <tbody>
               <tr class="ours">
-                <th scope="row">mcp-browser-dev-tools<small>0.5.8</small></th>
+                <th scope="row">mcp-browser-dev-tools<small>0.6.2</small></th>
                 <td data-l="Time">
-                  <span class="bar" style="--v: 0.718"
-                    ><i></i><b>16.8 s</b></span
+                  <span class="bar" style="--v: 0.755"
+                    ><i></i><b>15.4 s</b></span
                   >
                 </td>
                 <td data-l="Turns">
-                  <span class="bar" style="--v: 0.663"><i></i><b>5.5</b></span>
+                  <span class="bar" style="--v: 0.662"><i></i><b>5.1</b></span>
                 </td>
                 <td data-l="Cost">
-                  <span class="bar" style="--v: 0.792"
-                    ><i></i><b>$0.042</b></span
+                  <span class="bar" style="--v: 0.83"
+                    ><i></i><b>$0.044</b></span
                   >
                 </td>
               </tr>
               <tr>
                 <th scope="row">Playwright MCP<small>0.0.86</small></th>
                 <td data-l="Time">
-                  <span class="bar" style="--v: 1"><i></i><b>23.4 s</b></span>
+                  <span class="bar" style="--v: 1"><i></i><b>20.4 s</b></span>
                 </td>
                 <td data-l="Turns">
-                  <span class="bar" style="--v: 0.916"><i></i><b>7.6</b></span>
+                  <span class="bar" style="--v: 0.987"><i></i><b>7.6</b></span>
                 </td>
                 <td data-l="Cost">
-                  <span class="bar" style="--v: 0.887"
-                    ><i></i><b>$0.047</b></span
+                  <span class="bar" style="--v: 0.906"
+                    ><i></i><b>$0.048</b></span
                   >
                 </td>
               </tr>
               <tr>
-                <th scope="row">Chrome DevTools MCP<small>1.14.0</small></th>
+                <th scope="row">Chrome DevTools MCP<small>1.15.0</small></th>
                 <td data-l="Time">
-                  <span class="bar" style="--v: 0.957"
-                    ><i></i><b>22.4 s</b></span
+                  <span class="bar" style="--v: 0.966"
+                    ><i></i><b>19.7 s</b></span
                   >
                 </td>
                 <td data-l="Turns">
-                  <span class="bar" style="--v: 1"><i></i><b>8.3</b></span>
+                  <span class="bar" style="--v: 1"><i></i><b>7.7</b></span>
                 </td>
                 <td data-l="Cost">
                   <span class="bar" style="--v: 1"><i></i><b>$0.053</b></span>
@@ -691,18 +691,18 @@ Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for t
           <div>
             <h3>The lead is in the multi-step tasks</h3>
             <p>
-              A sign-up through a form took 3.8 turns on average (Playwright MCP
-              6.5, Chrome DevTools MCP 8.2). Reading five slow pages took 16.2 s
-              and 5.5 turns (Playwright MCP 34.6 s and 8.8 turns).
+              A sign-up through a form took 3.5 turns on average (Playwright MCP
+              6.3, Chrome DevTools MCP 7.8). Reading five slow pages took 14.9 s
+              and 4.0 turns (Playwright MCP 29.7 s and 10.3 turns).
             </p>
           </div>
           <div>
             <h3>Where it is level</h3>
             <p>
-              It took the least time with all six models, the fewest turns with
-              five of them, and cost the least on average and with four. On the
-              two shortest tasks the turns are level, and with Opus 5.5 and
-              Sonnet 5.5 Playwright MCP cost slightly less.
+              It took the least time and the fewest turns with all six models,
+              and cost the least on average and with three of them. On the two
+              shortest tasks the turns are level, and with Opus 5.5 and the two
+              GPT models Playwright MCP cost slightly less.
             </p>
           </div>
           <div>
@@ -933,7 +933,7 @@ Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for t
             </li>
             <li>
               <strong>The benchmark is ours.</strong> Six tasks, measured on
-              0.5.8. Your own work may show a different gap.
+              0.6.2. Your own work may show a different gap.
             </li>
           </ul>
         </div>
@@ -961,7 +961,7 @@ Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for t
             >
             <p>
               The README's safety-check prompt, given to two coding agents in
-              fourteen rounds on our releases and release candidates: what they
+              fifteen rounds on our releases and release candidates: what they
               found, what was fixed, and what they will still report.
             </p>
             <p class="meta">Security review · updated 2026-12-09</p>
@@ -985,7 +985,7 @@ Install the MCP server at https://github.com/Hinaser/mcp-browser-dev-tools for t
               plus browser-use with the Claude models. Time, turns, and cost,
               with every run's record.
             </p>
-            <p class="meta">Benchmark · runs of 2026-11-29</p>
+            <p class="meta">Benchmark · runs of 2026-12-08</p>
           </li>
         </ul>
         <ul class="links">

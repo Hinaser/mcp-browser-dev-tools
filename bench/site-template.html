@@ -686,12 +686,12 @@
         </summary>
         <p>
           For each model the three servers ran at the same time, each with its
-          own Chrome on its own port, on one Mac with nothing else running.
-          Chrome has dropped input to a tab when other browsers were busy on the
-          same machine, and side by side such a slowdown hits all three at once
-          instead of whichever ran at the time. Each model ran each scenario
-          {{repeats}} times with each server. One model's runs, from a checkout
-          of this repository:
+          own Chrome on its own port, on one Mac; other programs were open, as
+          on a working machine. Chrome has dropped input to a tab when other
+          browsers were busy on the same machine, and side by side such a
+          slowdown hits all three at once instead of whichever ran at the time.
+          Each model ran each scenario {{repeats}} times with each server. One
+          model's runs, from a checkout of this repository:
         </p>
         <pre><code>node bench/run.mjs --model claude-sonnet-5-5 --modes batch --cdp-port 9333
 node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server playwright-mcp --cdp-port 9334
@@ -711,29 +711,23 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
       </p>
       {{legend}}
 
-      <h3>Least time with every model, fewest turns with five of six</h3>
+      <h3>Least time and fewest turns with every model</h3>
       {{findings-models}}
       <details>
-        <summary>Details, and why Haiku 5.5 took more turns</summary>
+        <summary>Details</summary>
         <p>
-          Averaged over the models, a task took 16.8 s and 5.5 turns here,
-          against 23.4 s and 7.6 turns with Playwright MCP and 22.4 s and 8.3
+          Averaged over the models, a task took 15.4 s and 5.1 turns here,
+          against 20.4 s and 7.6 turns with Playwright MCP and 19.7 s and 7.7
           turns with Chrome DevTools MCP. The gap is widest for the slowest
-          model: Gemini 4 Neon took 32.1 s against 54.5 s and 46.5 s. It is
-          narrowest for Sonnet 5.5: 9.6 s against 11.5 s and 10.8 s. Each bar is
+          model: Gemini 4 Neon took 27.7 s against 41.6 s and 35.9 s. It is
+          narrowest for Opus 5.5: 9.8 s against 11.3 s and 11.0 s. Each bar is
           the average over the six scenarios of each scenario's median run.
         </p>
         <p>
-          Haiku 5.5 took 9.7 turns here against 9.5 with Playwright MCP. In all
-          three of its <code>settings-login</code> runs, Chrome delivered no
-          input to the page after the login redirect. This server reported it,
-          and Haiku fell back to JavaScript: 10, 13, and 13 turns. In an earlier
-          run of this benchmark the same Chrome behavior hit two Opus 5.5 runs
-          of that task. In <code>research</code>, two of Haiku's three runs
-          opened the five articles one by one instead of with
-          <code>run_tabs</code>: 13 turns against 4. Playwright MCP and Chrome
-          DevTools MCP do not check whether input arrives, so their records
-          cannot show whether the same happened there.
+          Haiku 5.5 took the most turns with every server: 7.5 here, against
+          10.0 and 10.3. One of its three <code>research</code> runs here opened
+          the five articles one by one instead of with <code>run_tabs</code>: 13
+          turns against 4.
         </p>
       </details>
 
@@ -747,19 +741,19 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
         <summary>Details</summary>
         <p>
           Each bar is the average over the six models of the scenario's median
-          run. <code>research</code> took 16.2 s and 5.5 turns here, against
-          34.6 s and 8.8 turns with Playwright MCP and 27.2 s and 9.3 turns with
-          Chrome DevTools MCP, because agents opened the five articles together
-          with <code>run_tabs</code>. <code>signup</code> took 3.8 turns against
-          6.5 and 8.2, <code>payment-retry</code> 6.7 against 9.0 and 9.3, and
-          <code>settings-login</code> 6.5 against 11.0 and 11.7.
+          run. <code>research</code> took 14.9 s and 4.0 turns here, against
+          29.7 s and 10.3 turns with Playwright MCP and 23.5 s and 9.0 turns
+          with Chrome DevTools MCP, because agents opened the five articles
+          together with <code>run_tabs</code>. <code>signup</code> took 3.5
+          turns against 6.3 and 7.8, <code>payment-retry</code> 7.0 against 9.7
+          and 9.2, and <code>settings-login</code> 5.7 against 9.0 and 9.7.
         </p>
         <p>
           On the two shortest tasks the turns are level:
-          <code>board-archive</code> took 6.2 turns and 16.7 s here, against 6.0
-          turns and 18.0 s and 5.8 turns and 17.3 s;
-          <code>compact-layout</code> 4.2 turns and 13.8 s, against 4.3 turns
-          and 17.2 s and 5.2 turns and 17.8 s. The
+          <code>board-archive</code> took 6.2 turns and 14.9 s here, against 6.0
+          turns and 14.6 s and 5.8 turns and 15.2 s;
+          <code>compact-layout</code> 4.2 turns and 13.8 s, against 4.5 turns
+          and 14.2 s and 4.8 turns and 14.3 s. The
           <a href="#by-scenario">tables by scenario</a> below have every model.
         </p>
       </details>
@@ -776,14 +770,14 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
         <p>
           No task prompt mentions batching; the server's instructions suggest
           <code>run_steps</code>, and the agents chose when to use it. They used
-          it in 57 of 108 runs, and opened the five
+          it in 52 of 108 runs, and opened the five
           <code>research</code> articles together with <code>run_tabs</code> in
-          16 of 18 runs. With the other servers, agents filled forms in one call
+          17 of 18 runs. With the other servers, agents filled forms in one call
           in 36 of 108 runs each, with Playwright MCP's
           <code>browser_fill_form</code> and Chrome DevTools MCP's
           <code>fill_form</code>. They used Playwright MCP's
           <code>browser_run_code_unsafe</code>, which runs any Playwright code
-          and could batch anything, in only 4.
+          and could batch anything, in only 1.
         </p>
       </details>
 
@@ -799,13 +793,13 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
           Every task starts on a page that is already open. With this server,
           the first call of every run was <code>attach_tab</code> with the tab's
           URL, without listing the tabs first. With Playwright MCP the first
-          call was <code>browser_snapshot</code> in 104 of 108 runs. With Chrome
-          DevTools MCP, agents listed the pages first in 75 of 108 runs and then
+          call was <code>browser_snapshot</code> in 105 of 108 runs. With Chrome
+          DevTools MCP, agents listed the pages first in 73 of 108 runs and then
           took a snapshot, one call more before the first action.
         </p>
       </details>
 
-      <h3>Cheapest on average and with four of the six models</h3>
+      <h3>Cheapest on average and with three of the six models</h3>
       {{findings-cost}}
       <p class="note">
         A bar left of the line costs less than mcp-browser-dev-tools with that
@@ -814,16 +808,17 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
       <details>
         <summary>Details</summary>
         <p>
-          A task costs about forty times as much with Gemini 4 Neon as with
+          A task costs about forty-five times as much with Gemini 4 Neon as with
           Haiku 5.5, so the chart compares each server with this one for the
-          same model. Averaged over the models, a task cost $0.042 here, $0.047
+          same model. Averaged over the models, a task cost $0.044 here, $0.048
           with Playwright MCP, and $0.053 with Chrome DevTools MCP. Against
-          Playwright MCP, Gemini 4 Neon cost 23% less here ($0.100 against
-          $0.129), GPT-6.1 Terra $0.015 against $0.016, GPT-6.2 Sol $0.0445
-          against $0.0451, and Haiku 5.5 $0.00256 against $0.00262. Playwright
-          MCP cost a little less with Opus 5.5 ($0.059 against $0.060) and
-          Sonnet 5.5 ($0.0278 against $0.0281). Costs for the GPT and Gemini
-          models are estimated from list prices.
+          Playwright MCP, Gemini 4 Neon cost 21% less here ($0.100 against
+          $0.127), Sonnet 5.5 $0.0273 against $0.0285, and Haiku 5.5 $0.0022
+          against $0.0026. Playwright MCP cost a little less with Opus 5.5
+          ($0.057 against $0.059), GPT-6.2 Sol ($0.0562 against $0.0573), and
+          GPT-6.1 Terra ($0.0154 against $0.0164). Chrome DevTools MCP cost more
+          than this server with every model. Costs for the GPT and Gemini models
+          are estimated from list prices.
         </p>
       </details>
 
@@ -839,37 +834,35 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
       </p>
       {{extra-legend}}
 
-      <h3>This server took less time and cost less with all three models</h3>
+      <h3>
+        This server took less time, fewer turns, and cost less with all three
+        models
+      </h3>
       {{extra-models}} {{extra-cost}}
       <details>
         <summary>Details</summary>
         <p>
-          Averaged over the three models, a task took 10.7 s and 6.7 turns here,
-          against 17.5 s and 7.4 turns with browser-use, and cost $0.029 against
-          $0.038. Opus 5.5 and Sonnet 5.5 took fewer turns here. Haiku 5.5 took
-          10.5 turns here against 9.8 with browser-use: as in the main round,
-          its three <code>research</code> runs read the five articles one at a
-          time instead of with <code>run_tabs</code>, and in its three
-          <code>settings-login</code> runs Chrome delivered no input after the
-          login redirect, which this server reported.
+          Averaged over the three models, a task took 10.1 s and 5.9 turns here,
+          against 15.2 s and 7.1 turns with browser-use, and cost $0.030 against
+          $0.038. Each model took fewer turns here: Opus 5.5 4.8 against 5.5,
+          Sonnet 5.5 5.3 against 6.5, and Haiku 5.5 7.5 against 9.3.
         </p>
         <p>
           The extra time is both the model's and the server's. Per run, the
-          model's own time averaged 11.3 s with browser-use against 7.3 s here,
-          as it wrote Python, with 48% more output tokens; the server's time
-          averaged 5.2 s against 2.8 s. browser-use also starts in a blank tab
-          of its own, so agents first looked around and switched to the task's
-          tab. To fill forms and press buttons, agents often went through
-          JavaScript, setting a field's value or calling
-          <code>click()</code>, instead of the real mouse and keyboard input
-          that this server uses; these test pages accept either.
+          model's own time averaged 9.1 s with browser-use against 7.1 s here,
+          as it wrote Python, with 39% more output tokens; the server's time
+          averaged 4.9 s against 2.4 s. browser-use also starts in a blank tab
+          of its own, so agents first look around and switch to the task's tab.
+          In the transcripts of the first round, on 2026-11-29, agents often
+          filled forms and pressed buttons through JavaScript, setting a field's
+          value or calling <code>click()</code>, instead of the real mouse and
+          keyboard input that this server uses; these test pages accept either.
         </p>
         <p>
-          browser-use took fewer turns on two tasks, because one call can run a
-          loop: <code>payment-retry</code> took 6.7 turns against 8.3 here, and
-          <code>research</code> 5.7 against 7.0. Each loop ran one step after
-          another, so both still took longer: 23.3 s against 13.1 s, and 19.7 s
-          against 11.0 s.
+          browser-use took fewer turns on one task, because one call can run a
+          loop: <code>payment-retry</code> took 6.7 turns against 8.0 here. The
+          loop ran one step after another, so it still took longer: 21.6 s
+          against 13.0 s.
         </p>
       </details>
       <details>
@@ -884,9 +877,8 @@ node bench/run.mjs --model claude-sonnet-5-5 --modes batch --server chrome-devto
           <li>
             browser-use {{extra-version}} from PyPI, in a virtual environment of
             its own, attached to the runner's Chrome with
-            <code>BU_CDP_URL</code>, as the other servers attach to it. 1.0.9
-            was three days old; the round used the newest release at least a
-            week old.
+            <code>BU_CDP_URL</code>, as the other servers attach to it. It was
+            browser-use's newest release, 13 days old.
           </li>
           <li>
             Claude models only. browser-use's MCP server also has a tool that

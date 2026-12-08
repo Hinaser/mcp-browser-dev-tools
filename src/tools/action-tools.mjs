@@ -36,7 +36,8 @@ export function actionTools(server) {
       {
         definition: {
           name: "navigate",
-          description: "Load a URL.",
+          description:
+            "Load a URL in the tab and wait until it has loaded (waitUntil); returns the page's url, title, and readyState. Refs from before stop resolving: take a new get_snapshot. file: and javascript: URLs are refused.",
           inputSchema: sessionSchema(
             {
               url: {
@@ -59,7 +60,8 @@ export function actionTools(server) {
       {
         definition: {
           name: "reload",
-          description: "Reload the tab.",
+          description:
+            "Reload the tab and wait until it has loaded (waitUntil); ignoreCache skips the cache. Refs from before stop resolving: take a new get_snapshot.",
           inputSchema: sessionSchema(
             {
               ignoreCache: {
@@ -339,7 +341,7 @@ export function actionTools(server) {
         definition: {
           name: "press_key",
           description:
-            "Press a key or combination with real keyboard input on selector (focused first) or the focused element. Returns changes.",
+            "Press a key or combination with real keyboard input on selector (focused first) or the focused element, such as Enter to submit or Escape to close; type enters text. Returns changes: what appeared, disappeared, or changed.",
           inputSchema: sessionSchema(
             {
               key: {
@@ -377,7 +379,7 @@ export function actionTools(server) {
         definition: {
           name: "scroll",
           description:
-            "Scroll the page by deltas, an element into view, or with a real wheel at x, y or over selector with deltas (scrolls what is under the pointer).",
+            "Scroll the page by deltas, an element into view, or with a real wheel at x, y or over selector with deltas (scrolls what is under the pointer). Returns the new offsets or the element. Actions scroll their target into view themselves; this is for revealing more, such as a feed's next items.",
           inputSchema: sessionSchema(
             {
               selector: selectorProperty(),

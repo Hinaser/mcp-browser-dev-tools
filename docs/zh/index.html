@@ -87,11 +87,11 @@
           </div>
           <div class="figs">
             <div>
-              <b>16.8<small>s</small></b
-              ><span>每个任务的平均用时。Playwright MCP：23.4 s</span>
+              <b>15.4<small>s</small></b
+              ><span>每个任务的平均用时。Playwright MCP：20.4 s</span>
             </div>
             <div>
-              <b>5.5<small>轮</small></b
+              <b>5.1<small>轮</small></b
               ><span>每个任务的模型轮数。Playwright MCP：7.6</span>
             </div>
             <div>
@@ -377,7 +377,7 @@
           </div>
           <figcaption class="cap">
             实线箭头是调用，虚线箭头是回复，圆点是模型的轮次。同样的五个步骤，左边需要五次往返，右边只需一次。实测中，通过表单注册在六个模型上平均用了
-            3.8 轮，而 Playwright MCP 为 6.5 轮，Chrome DevTools MCP 为 8.2 轮。
+            3.5 轮，而 Playwright MCP 为 6.3 轮，Chrome DevTools MCP 为 7.8 轮。
           </figcaption>
         </figure>
       </div>
@@ -616,44 +616,44 @@
             </thead>
             <tbody>
               <tr class="ours">
-                <th scope="row">mcp-browser-dev-tools<small>0.5.8</small></th>
+                <th scope="row">mcp-browser-dev-tools<small>0.6.2</small></th>
                 <td data-l="用时">
-                  <span class="bar" style="--v: 0.718"
-                    ><i></i><b>16.8 s</b></span
+                  <span class="bar" style="--v: 0.755"
+                    ><i></i><b>15.4 s</b></span
                   >
                 </td>
                 <td data-l="轮数">
-                  <span class="bar" style="--v: 0.663"><i></i><b>5.5</b></span>
+                  <span class="bar" style="--v: 0.662"><i></i><b>5.1</b></span>
                 </td>
                 <td data-l="成本">
-                  <span class="bar" style="--v: 0.792"
-                    ><i></i><b>$0.042</b></span
+                  <span class="bar" style="--v: 0.83"
+                    ><i></i><b>$0.044</b></span
                   >
                 </td>
               </tr>
               <tr>
                 <th scope="row">Playwright MCP<small>0.0.86</small></th>
                 <td data-l="用时">
-                  <span class="bar" style="--v: 1"><i></i><b>23.4 s</b></span>
+                  <span class="bar" style="--v: 1"><i></i><b>20.4 s</b></span>
                 </td>
                 <td data-l="轮数">
-                  <span class="bar" style="--v: 0.916"><i></i><b>7.6</b></span>
+                  <span class="bar" style="--v: 0.987"><i></i><b>7.6</b></span>
                 </td>
                 <td data-l="成本">
-                  <span class="bar" style="--v: 0.887"
-                    ><i></i><b>$0.047</b></span
+                  <span class="bar" style="--v: 0.906"
+                    ><i></i><b>$0.048</b></span
                   >
                 </td>
               </tr>
               <tr>
-                <th scope="row">Chrome DevTools MCP<small>1.14.0</small></th>
+                <th scope="row">Chrome DevTools MCP<small>1.15.0</small></th>
                 <td data-l="用时">
-                  <span class="bar" style="--v: 0.957"
-                    ><i></i><b>22.4 s</b></span
+                  <span class="bar" style="--v: 0.966"
+                    ><i></i><b>19.7 s</b></span
                   >
                 </td>
                 <td data-l="轮数">
-                  <span class="bar" style="--v: 1"><i></i><b>8.3</b></span>
+                  <span class="bar" style="--v: 1"><i></i><b>7.7</b></span>
                 </td>
                 <td data-l="成本">
                   <span class="bar" style="--v: 1"><i></i><b>$0.053</b></span>
@@ -666,16 +666,16 @@
           <div>
             <h3>优势在多步骤任务中</h3>
             <p>
-              通过表单注册平均用了 3.8 轮（Playwright MCP 6.5，Chrome DevTools
-              MCP 8.2）。读取五个慢速页面用了 16.2 s、5.5 轮（Playwright MCP
-              34.6 s、8.8 轮）。
+              通过表单注册平均用了 3.5 轮（Playwright MCP 6.3，Chrome DevTools
+              MCP 7.8）。读取五个慢速页面用了 14.9 s、4.0 轮（Playwright MCP
+              29.7 s、10.3 轮）。
             </p>
           </div>
           <div>
             <h3>不相上下的地方</h3>
             <p>
-              它在全部六个模型上用时最短，在其中五个上轮数最少，平均成本最低，在四个模型上成本也最低。在最短的两个任务上轮数持平；使用
-              Opus 5.5 和 Sonnet 5.5 时，Playwright MCP 的成本略低。
+              它在全部六个模型上用时最短、轮数最少，平均成本最低，在其中三个模型上成本也最低。在最短的两个任务上轮数持平；使用
+              Opus 5.5 和两个 GPT 模型时，Playwright MCP 的成本略低。
             </p>
           </div>
           <div>
@@ -886,7 +886,7 @@
               s）。更晚发生的变化请用 <code>wait_for</code> 等待。
             </li>
             <li>
-              <strong>基准测试是我们自己做的。</strong>六个任务，在 0.5.8
+              <strong>基准测试是我们自己做的。</strong>六个任务，在 0.6.2
               上测得。在你自己的工作中，差距可能不同。
             </li>
           </ul>
@@ -915,7 +915,7 @@
             >
             <p>
               把 README
-              中的安全检查提示词交给两个编程智能体，在我们的正式版本和候选版本上进行了十四轮：它们发现了什么、修复了什么，以及它们仍会报告什么。
+              中的安全检查提示词交给两个编程智能体，在我们的正式版本和候选版本上进行了十五轮：它们发现了什么、修复了什么，以及它们仍会报告什么。
             </p>
             <p class="meta">安全审查 · 2026-12-09 更新 · 英文</p>
           </li>
@@ -937,7 +937,7 @@
               MCP，外加使用 Claude 模型的
               browser-use。用时、轮数和成本，附每次运行的记录。
             </p>
-            <p class="meta">基准测试 · 2026-11-29 的运行 · 英文</p>
+            <p class="meta">基准测试 · 2026-12-08 的运行 · 英文</p>
           </li>
         </ul>
         <ul class="links">

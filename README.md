@@ -179,11 +179,11 @@ Six models ran six browser tasks three times each with this server, Playwright M
 
 | Per task, average over the six models | Time       | Turns   | Cost       |
 | ------------------------------------- | ---------- | ------- | ---------- |
-| mcp-browser-dev-tools 0.5.8           | **16.8 s** | **5.5** | **$0.042** |
-| Playwright MCP 0.0.86                 | 23.4 s     | 7.6     | $0.047     |
-| Chrome DevTools MCP 1.14.0            | 22.4 s     | 8.3     | $0.053     |
+| mcp-browser-dev-tools 0.6.2           | **15.4 s** | **5.1** | **$0.044** |
+| Playwright MCP 0.0.86                 | 20.4 s     | 7.6     | $0.048     |
+| Chrome DevTools MCP 1.15.0            | 19.7 s     | 7.7     | $0.053     |
 
-It took the least time with every model and the fewest turns with five of the six. The lead comes from multi-step tasks; on the two shortest the turns are level, and Playwright MCP cost slightly less with Opus 5.5 and Sonnet 5.5. With the three Claude models, browser-use's MCP server took 17.5 s per task against 10.7 s here.
+It took the least time and the fewest turns with every model. The lead comes from multi-step tasks; on the two shortest the turns are level, and Playwright MCP cost slightly less with Opus 5.5 and the two GPT models. With the three Claude models, browser-use's MCP server took 15.2 s per task against 10.1 s here.
 
 The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has every model and task, how each run works, and every run's record. [PERFORMANCE.md](PERFORMANCE.md) has the method, earlier runs, and a run with one action per call against batching.
 
@@ -227,7 +227,7 @@ Every setting, per-client examples, and how the server reuses or launches browse
 - Attaching to a tab adds a script to each document in it that counts the trusted pointer and keyboard events the page receives, so that `click`, `type`, and `press_key` can tell whether their input arrived. It keeps only how many events of each kind arrived, and when the page came back from the back/forward cache, with no keys, positions, or content. It sends nothing anywhere, but the page's own scripts can see it.
 - `get_events` returns the browser's protocol events: console, network and page events cut down to a few fields, and the rest as the browser sent them, without anything named for headers, cookies, or a request's body. The messages of a WebSocket or an EventSource are among the rest, as the page's own script sends and receives them. `get_cookies` returns the cookies a page's script can read; a session snapshot holds the same.
 - `MCP_BROWSER_TOOLS` changes which tools are listed, not which can run: the others stay callable through `more_tools`.
-- The install commands use `@latest`, so a new release runs on the next start. To run only a version you have checked, pin it, such as `mcp-browser-dev-tools@0.6.0`.
+- The install commands use `@latest`, so a new release runs on the next start. To run only a version you have checked, pin it, such as `mcp-browser-dev-tools@0.6.2`.
 
 The server has no runtime dependencies and no install scripts (`prepare` sets up the repository's git hooks and does not run when you install from npm), and npm releases are built by GitHub Actions from signed tags, with [provenance](https://docs.npmjs.com/generating-provenance-statements). We ran this check on our own releases and fixed what it found: see the [security review](https://hinaser.github.io/mcp-browser-dev-tools/security-review.html). To check it yourself before installing, give your coding agent this prompt:
 

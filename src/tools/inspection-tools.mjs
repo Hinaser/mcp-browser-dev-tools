@@ -70,7 +70,8 @@ export function inspectionTools(server) {
       {
         definition: {
           name: "get_console_messages",
-          description: "Buffered console messages and exceptions.",
+          description:
+            "Console messages and uncaught exceptions logged since attach_tab, oldest first, with level, text, and source location or stack; reading does not clear them. Check it when the page fails silently.",
           inputSchema: sessionWithLimitSchema(),
         },
         handler: async (args) => ({
@@ -86,7 +87,8 @@ export function inspectionTools(server) {
       {
         definition: {
           name: "get_network_requests",
-          description: "Buffered network requests.",
+          description:
+            "Requests the tab made, including those before attach_tab, oldest first: url, method, status, type, timing, sizes, and failed with errorText; no headers or bodies, and reading does not clear them. Check it when a save or load fails.",
           inputSchema: sessionWithLimitSchema(),
         },
         handler: async (args) => ({
@@ -359,7 +361,7 @@ export function inspectionTools(server) {
         definition: {
           name: "evaluate_js",
           description:
-            "Run JavaScript in the page; top-level await works, and the last expression's value is returned.",
+            "Run JavaScript in the page and return the last expression's value as JSON; top-level await works, and a thrown error comes back in exceptionDetails. It can change the page; to read it, read_text and get_snapshot are cheaper.",
           inputSchema: {
             type: "object",
             properties: {
