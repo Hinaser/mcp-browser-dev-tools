@@ -19,6 +19,7 @@ import {
 } from "./browser-launcher.mjs";
 import { assertPageUrlAllowed, isLoopbackHost } from "./config.mjs";
 import { collectDoctorReport } from "./doctor.mjs";
+import { namesShare } from "./screenshot-output.mjs";
 
 const FIREFOX_BIDI_SERVER_FILENAME = "WebDriverBiDiServer.json";
 const execFileAsync = promisify(execFile);
@@ -598,6 +599,7 @@ export async function launchBrowser(
     resolveFirefoxDoctorEndpointFn = resolveFirefoxDoctorEndpoint,
     findProfileProcessesFn = findProfileProcesses,
     sleepFn = sleep,
+    platform = detectRuntimePlatform(env),
   } = {},
 ) {
   const family = resolveLaunchFamily(config.browserFamily, browserFamily);
@@ -627,16 +629,38 @@ export async function launchBrowser(
     );
   }
 
+  // A Windows browser opens its profile folder where it is told, and the
+  // server looks for the profile's lock file there first: on a network
+  // share, either makes Windows sign in to that host, and the agent can be
+  // talked into naming a host a page chose. A folder named in the call that
+  // is spelt as a share or a device is refused before anything looks at
+  // it, as for captures. The folder the user set (MCP_BROWSER_USER_DATA_DIR)
+  // is theirs to choose, and so is a drive letter they mapped to a share.
+  // From WSL the browser launched is a Windows one. The folder is checked
+  // as named and as expanded: on WSL, ~/ followed by enough ../ and
+  // \\host\share joins to /\host\share, which Windows reads as a share.
+  const namedUserDataDir = normalizeStringValue(userDataDir);
+  const expandedUserDataDir = expandHomeDir(namedUserDataDir);
+  if (
+    namedUserDataDir &&
+    (platform === "win32" || platform === "wsl") &&
+    (namesShare(namedUserDataDir, "win32") ||
+      namesShare(expandedUserDataDir, "win32"))
+  ) {
+    throw new Error(
+      "userDataDir must be on a drive, not on a network share or a device: opening a profile there makes Windows sign in to that host (map the share to a drive letter to keep a profile on it)",
+    );
+  }
+
   const executable = await findBrowserExecutableFn(family, env);
   if (!executable) {
     throw new Error(`No local ${family} browser executable found`);
   }
 
   const providedUserDataDir =
-    expandHomeDir(
-      normalizeStringValue(userDataDir) ??
-        normalizeStringValue(config.userDataDir),
-    ) ?? undefined;
+    expandedUserDataDir ??
+    expandHomeDir(normalizeStringValue(config.userDataDir)) ??
+    undefined;
   const {
     userDataDir: normalizedUserDataDir,
     profileStrategy,

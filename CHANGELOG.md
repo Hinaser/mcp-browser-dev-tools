@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Security
+
+- On Windows, and from WSL, `launch_browser`, `ensure_browser` and `mcp-browser-dev-tools open --user-data-dir` refuse a profile folder spelt as a network share (`\\host\share\…`) or as a device, as named or once a leading `~/` is expanded, before anything looks at it. The server looked for the profile's lock file there and the browser opened the profile there, and either made Windows sign in to that host, which a page could have talked the agent into naming. Captures and uploads already refused that spelling. A drive letter mapped to a share, and the folder set in `MCP_BROWSER_USER_DATA_DIR`, are used as given.
+
 ### Fixed
 
 - `record_video` no longer cuts the end off a recording when the page stops changing before `stop`. Each frame's duration was rounded to the millisecond by itself, and over many frames the rounding could add up past the half frame before the end where the last frame is repeated. ffmpeg then dropped the repeat, and the video ended one frame after the page's last change instead of at `stop`. In one recording of 85 frames, 1.6 of the 11.4 seconds were lost. Frame times are now rounded from the first frame, and durations taken between them; a frame painted in the last half frame before `stop`, which would not show for a whole frame of the video, is left out.

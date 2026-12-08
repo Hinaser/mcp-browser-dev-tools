@@ -399,6 +399,73 @@ test("launchBrowser uses MCP_BROWSER_USER_DATA_DIR when no userDataDir is passed
   assert.ok(spawned[0].includes("--user-data-dir=/profiles/debug"));
 });
 
+test("launchBrowser refuses a profile folder named as a Windows network share before looking at it", async () => {
+  const touched = [];
+  const watched = (name, value) => async () => {
+    touched.push(name);
+    return value;
+  };
+  const deps = (platform) => ({
+    ...launchDeps({ available: true, spawned: [] }),
+    platform,
+    findBrowserExecutableFn: watched("executable", "C:\\chrome.exe"),
+    findProfileProcessesFn: watched("profile", []),
+    mkdirFn: watched("mkdir"),
+  });
+  const launch = (userDataDir, platform, env = {}) =>
+    launchBrowser(
+      {
+        config: loadConfig(env),
+        browserFamily: "chromium",
+        userDataDir,
+        waitMs: 0,
+        skipDoctor: true,
+      },
+      deps(platform),
+    );
+
+  for (const userDataDir of [
+    "\\\\host\\share\\profile",
+    "//host/share/profile",
+    "\\\\?\\UNC\\host\\share\\profile",
+    "\\\\.\\GLOBALROOT\\Device\\Mup\\host\\share",
+  ]) {
+    for (const platform of ["win32", "wsl"]) {
+      await assert.rejects(
+        launch(userDataDir, platform),
+        /userDataDir must be on a drive, not on a network share or a device/,
+        `${userDataDir} on ${platform}`,
+      );
+    }
+  }
+  // On WSL, ~/ and enough ../ join to /\\host\\share, a share to Windows.
+  // (On a Windows host the same join stays on the home drive.)
+  if (process.platform !== "win32") {
+    await assert.rejects(
+      launch(`~/${"../".repeat(12)}\\host\\share\\profile`, "wsl"),
+      /userDataDir must be on a drive/,
+    );
+  }
+  assert.deepEqual(touched, []);
+
+  // A drive, a drive in its long form, and the WSL file system are this
+  // machine; elsewhere such a name is no share.
+  for (const [userDataDir, platform] of [
+    ["C:\\profiles\\agent", "win32"],
+    ["\\\\?\\C:\\profiles\\agent", "win32"],
+    ["\\\\wsl.localhost\\Ubuntu\\home\\me\\p", "win32"],
+    ["//host/share/profile", "darwin"],
+  ]) {
+    const result = await launch(userDataDir, platform);
+    assert.equal(result.launched, true, `${userDataDir} on ${platform}`);
+  }
+  // The folder the user set is used as given.
+  const configured = await launch(undefined, "win32", {
+    MCP_BROWSER_USER_DATA_DIR: "\\\\host\\share\\profile",
+  });
+  assert.equal(configured.launched, true);
+});
+
 test(
   "launchBrowser reuses a running browser on the same profile instead of opening another window",
   { skip: READS_PS },
