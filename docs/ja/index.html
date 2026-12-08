@@ -1,0 +1,1136 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>
+      mcp-browser-dev-tools: ブラウザ作業をまるごと 1 回のツール呼び出しで
+    </title>
+    <meta
+      name="description"
+      content="ブラウザ操作のための MCP サーバー。AI エージェントがクリック、入力、待機、確認をひと続きにして 1 回のツール呼び出しで送り、Chrome、Edge、Firefox で実行します。ページの変化もポーリングなしで待てます。デモ、ベンチマーク、インストール方法。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="ja_JP" />
+    <meta
+      property="og:title"
+      content="mcp-browser-dev-tools: ブラウザ作業をまるごと 1 回のツール呼び出しで"
+    />
+    <meta
+      property="og:description"
+      content="Claude Code や Codex などのエージェントが、少ない往復で本物のブラウザを使うための MCP サーバー。"
+    />
+    <meta
+      property="og:image"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/images/ja/demo-run-steps.jpg"
+    />
+    <meta
+      property="og:url"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/ja/"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="alternate"
+      hreflang="en"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/"
+    />
+    <link
+      rel="alternate"
+      hreflang="ja"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/ja/"
+    />
+    <link
+      rel="alternate"
+      hreflang="zh-Hans"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/zh/"
+    />
+    <link
+      rel="alternate"
+      hreflang="x-default"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/"
+    />
+    <script src="../js/lang.js"></script>
+    <link rel="stylesheet" href="../css/intro.css" />
+    <link rel="stylesheet" href="../css/lang.css" />
+  </head>
+  <body>
+    <header class="band top">
+      <div class="wrap">
+        <div class="topbar">
+          <p class="eyebrow">mcp-browser-dev-tools</p>
+          <nav class="langs" aria-label="言語">
+            <a href="../?lang=en" lang="en" hreflang="en" data-lang="en"
+              >English</a
+            ><a
+              href="./?lang=ja"
+              lang="ja"
+              hreflang="ja"
+              data-lang="ja"
+              aria-current="page"
+              >日本語</a
+            ><a
+              href="../zh/?lang=zh"
+              lang="zh-Hans"
+              hreflang="zh-Hans"
+              data-lang="zh"
+              >中文</a
+            >
+          </nav>
+        </div>
+        <div class="hero">
+          <div>
+            <h1>ブラウザ作業を、まるごと 1 回のツール呼び出しで</h1>
+            <p class="lead">
+              Claude Code や Codex などの AI エージェントが、本物のブラウザ
+              (Chrome、Edge、Firefox) で作業するための MCP
+              サーバーです。エージェントはクリック、入力、待機、確認をひと続きにして送り、すべての結果を
+              1
+              つの応答で受け取ります。モデルとの往復が減るので、作業が早く終わります。特定のサイト専用ではありません。自分の
+              Web
+              アプリにも、調べものにも、おかしな動きをするページにも使えます。
+            </p>
+            <p class="cta">
+              <a href="gallery.html">エージェントに頼んだ 5 つの用事を見る</a>
+            </p>
+          </div>
+          <div class="figs">
+            <div>
+              <b>16.8<small>s</small></b
+              ><span>タスクあたりの平均。Playwright MCP は 23.4 s</span>
+            </div>
+            <div>
+              <b>5.5<small>ターン</small></b
+              ><span
+                >タスクあたりのモデルのターン数。Playwright MCP は 7.6</span
+              >
+            </div>
+            <div>
+              <b>3<small>ブラウザ</small></b
+              ><span>Chrome、Edge、Firefox を同じツールで</span>
+            </div>
+          </div>
+        </div>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="../images/ja/demo-run-steps.mp4"
+            poster="../images/ja/demo-run-steps.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="demo-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="demo-cap">
+          1 回の
+          <code>run_steps</code>
+          呼び出しで会員登録をします。遅れて出るクッキーバナーを閉じ、フォームに入力して送信し、確認コードが出るのを待ちます。各ステップは実行に合わせて左側に印が付き、すべての結果が
+          1 つの応答で返ります。動きを追えるように、操作の間に 650 ms の
+          <code>sleep</code>
+          ステップを入れています。入れなければ、同じ呼び出しは約 1.1 s
+          で終わります。実際の実行を、サーバー自身の
+          <code>record_video</code> で録画しました。
+        </p>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="目次">
+      <a href="gallery.html">ギャラリー</a><a href="#flow">しくみ</a
+      ><a href="#features">できること</a><a href="#watch">ページを見張る</a
+      ><a href="#speed">計測</a><a href="#ask">頼み方</a
+      ><a href="#install">インストール</a><a href="#safety">安全性</a
+      ><a href="#caveats">使う前に</a><a href="#more">記事</a>
+    </nav>
+
+    <section class="band flow" id="flow">
+      <div class="wrap">
+        <h2>1 ステップずつではなく、作業をまるごと送る</h2>
+        <p class="prose">
+          エージェントがブラウザを使うとき、時間の大半はブラウザではなく往復にかかります。ステップのたびにモデルが結果を読んで次を決め、そのターンごとに考える時間とトークンがかかるからです。<code
+            >run_steps</code
+          >
+          なら、分岐や待機も含めた一連の手順をサーバーが受け取り、ブラウザで実行して、1
+          回で応答します。
+        </p>
+        <figure>
+          <div class="scroller">
+            <svg
+              viewBox="0 0 1000 404"
+              role="img"
+              aria-label="左は 1 呼び出しに 1 ステップの場合: click、type、click、wait_for、inspect_element に、エージェントとブラウザの間で 5 往復かかり、応答のたびにモデルが考えます。右は run_steps の場合: 同じ 5 ステップを 1 回の呼び出しで送り、ブラウザで順に実行して、1 つの応答で返します。モデルが考えるのは 1 回です。"
+            >
+              <defs>
+                <marker
+                  id="ah"
+                  viewBox="0 0 10 10"
+                  refX="9"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M0 0L10 5L0 10z" fill="currentColor" />
+                </marker>
+              </defs>
+              <g font-size="14" font-weight="700" fill="currentColor">
+                <text x="20" y="22">1 回の呼び出しで 1 ステップ</text>
+                <text x="550" y="22">
+                  <tspan class="mono">run_steps</tspan> で作業をまるごと
+                </text>
+              </g>
+              <path d="M500 8V396" stroke="currentColor" stroke-opacity=".18" />
+              <g fill="none" stroke="currentColor" stroke-width="1.4">
+                <rect x="20" y="40" width="150" height="44" rx="8" />
+                <rect x="300" y="40" width="150" height="44" rx="8" />
+                <rect x="550" y="40" width="150" height="44" rx="8" />
+                <rect x="830" y="40" width="150" height="44" rx="8" />
+              </g>
+              <path
+                d="M95 84V372M375 84V372M625 84V372M905 84V372"
+                fill="none"
+                stroke="currentColor"
+                stroke-opacity=".4"
+                stroke-dasharray="2 5"
+              />
+              <g
+                font-size="13"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                <text x="95" y="67">エージェント</text>
+                <text x="375" y="67">ブラウザ</text>
+                <text x="625" y="67">エージェント</text>
+                <text x="905" y="67">ブラウザ</text>
+              </g>
+
+              <!-- left: five round trips -->
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                marker-end="url(#ah)"
+              >
+                <path d="M95 112H373" />
+                <path d="M95 164H373" />
+                <path d="M95 216H373" />
+                <path d="M95 268H373" />
+                <path d="M95 320H373" />
+              </g>
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-dasharray="5 4"
+                marker-end="url(#ah)"
+              >
+                <path d="M375 132H97" />
+                <path d="M375 184H97" />
+                <path d="M375 236H97" />
+                <path d="M375 288H97" />
+                <path d="M375 340H97" />
+              </g>
+              <g font-size="12" fill="currentColor" text-anchor="middle">
+                <text x="235" y="105">
+                  <tspan class="mono">click</tspan> バナーを閉じる
+                </text>
+                <text x="235" y="157">
+                  <tspan class="mono">type</tspan> メールアドレスを入力
+                </text>
+                <text x="235" y="209">
+                  <tspan class="mono">click</tspan> 登録ボタンを押す
+                </text>
+                <text x="235" y="261">
+                  <tspan class="mono">wait_for</tspan> 結果を待つ
+                </text>
+                <text x="235" y="313">
+                  <tspan class="mono">inspect_element</tspan> メッセージを読む
+                </text>
+              </g>
+              <g>
+                <circle cx="95" cy="148" r="5" class="think" />
+                <circle cx="95" cy="200" r="5" class="think" />
+                <circle cx="95" cy="252" r="5" class="think" />
+                <circle cx="95" cy="304" r="5" class="think" />
+                <circle cx="95" cy="356" r="5" class="think" />
+              </g>
+              <g
+                font-size="11"
+                fill="currentColor"
+                fill-opacity=".8"
+                text-anchor="end"
+              >
+                <text x="83" y="152">考える</text>
+                <text x="83" y="204">考える</text>
+                <text x="83" y="256">考える</text>
+                <text x="83" y="308">考える</text>
+                <text x="83" y="360">考える</text>
+              </g>
+              <text
+                x="235"
+                y="396"
+                font-size="14"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                5 ステップで 5 往復
+              </text>
+
+              <!-- right: one round trip -->
+              <rect
+                x="898"
+                y="104"
+                width="14"
+                height="244"
+                rx="3"
+                class="act"
+              />
+              <path
+                d="M625 112H896"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                marker-end="url(#ah)"
+              />
+              <path
+                d="M898 340H627"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-dasharray="5 4"
+                marker-end="url(#ah)"
+              />
+              <g font-size="12" fill="currentColor" text-anchor="middle">
+                <text x="762" y="105">
+                  <tspan class="mono">run_steps</tspan> に 5 ステップすべて
+                </text>
+                <text x="762" y="333">
+                  全ステップの結果と <tspan class="mono">changes</tspan>
+                </text>
+              </g>
+              <g font-size="12" fill="currentColor" text-anchor="end">
+                <text x="886" y="152">
+                  <tspan class="mono">if</tspan> バナーが出たら
+                  <tspan class="mono">click</tspan>
+                </text>
+                <text x="886" y="188">
+                  <tspan class="mono">type</tspan> メールアドレスを入力
+                </text>
+                <text x="886" y="224">
+                  <tspan class="mono">click</tspan> 登録ボタンを押す
+                </text>
+                <text x="886" y="260">
+                  <tspan class="mono">wait_for</tspan> 成功かエラーを待つ
+                </text>
+                <text x="886" y="296">
+                  <tspan class="mono">inspect_element</tspan> メッセージを読む
+                </text>
+              </g>
+              <circle cx="625" cy="356" r="5" class="think" />
+              <text
+                x="613"
+                y="360"
+                font-size="11"
+                fill="currentColor"
+                fill-opacity=".8"
+                text-anchor="end"
+              >
+                考える
+              </text>
+              <text
+                x="765"
+                y="396"
+                font-size="14"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                5 ステップで 1 往復
+              </text>
+
+              <circle
+                r="6"
+                class="tok a"
+                style="
+                  offset-path: path(
+                    &quot;M95 112H375V132H95V164H375V184H95V216H375V236H95V268H375V288H95V320H375V340H95&quot;
+                  );
+                "
+              />
+              <circle
+                r="6"
+                class="tok b"
+                style="offset-path: path(&quot;M625 112H905V340H625&quot;)"
+              />
+            </svg>
+          </div>
+          <figcaption class="cap">
+            実線の矢印が呼び出し、破線の矢印が応答、点がモデルのターンです。同じ
+            5 ステップが、左では 5 往復、右では 1
+            往復になります。実測では、フォームからの会員登録が 6 モデルの平均で
+            3.8 ターンでした (Playwright MCP は 6.5、Chrome DevTools MCP は
+            8.2)。
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band alt" id="features">
+      <div class="wrap">
+        <h2>手順を渡し、起きたことを受け取る</h2>
+        <div class="grid2">
+          <div class="stack">
+            <div>
+              <div class="codehead">
+                <span>1 回の呼び出し (<code>run_steps</code>)</span>
+              </div>
+              <pre>
+{ "sessionId": "chromium:1f0c…",
+  "steps": [
+    { "tool": "if", "arguments": {
+        "condition": { "selector": "text=Accept cookies" },
+        "then": [{ "tool": "click", "arguments": {
+            "selector": "text=Accept cookies" } }] } },
+    { "tool": "type", "arguments": {
+        "selector": "role=textbox[name=\"Email\"]",
+        "text": "ada@example.com" } },
+    { "tool": "click", "arguments": {
+        "selector": "role=button[name=\"Sign up\"]" } },
+    { "tool": "wait_for", "arguments": { "anyOf": [
+      { "selector": "#message", "textIncludes": "Welcome" },
+      { "selector": "#message", "textIncludes": "error" }
+    ] } },
+    { "tool": "inspect_element", "arguments": {
+        "selector": "#message" } }
+  ] }</pre>
+            </div>
+            <div>
+              <div class="codehead">
+                <span>応答の <code>changes</code></span>
+              </div>
+              <pre>
+"changes": {
+  "updated": [
+    "e7 checkbox \"Weekly digest\" checked",
+    "e8 combobox \"Language\" value=\"fr\""
+  ],
+  "text": [
+    "Settings revision: 1",
+    "Settings saved (revision 1)"
+  ]
+}</pre>
+              <p class="cap">
+                チェックボックスをオンにし、言語を選んで保存する操作を 1
+                回の呼び出しで行ったときの応答です (<a
+                  href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#what-an-action-changed"
+                  >ツールのドキュメント</a
+                >の例、英語)。
+              </p>
+            </div>
+          </div>
+          <div class="stack feat">
+            <div>
+              <h3>手順をまとめて送る (<code>run_steps</code>)</h3>
+              <p>
+                「バナーが出たら閉じる」のような分岐 (<code>if</code>)、繰り返し
+                (<code>repeat</code>)、待機 (<code>wait_for</code>)
+                もステップに入れられます。待機は、成功とエラーのうち先に来たほうで終えることもできます
+                (<code>anyOf</code>)。判断の前に様子を見るためだけの往復はいりません。
+              </p>
+            </div>
+            <div>
+              <h3>何が変わったかがわかる (<code>changes</code>)</h3>
+              <p>
+                クリックや入力のあと、ページが落ち着いたところで、現れた・消えた・変わったボタンや入力欄、エラーやトーストのような新しいテキスト、コンソールのエラー、画面遷移のあとなら新しいページの操作要素を、応答が一覧にします。確かめるためにもう一度見る必要はありません。
+              </p>
+            </div>
+            <div>
+              <h3>実際のページでも落ち着いて動く</h3>
+              <p>
+                覆いかぶさるバナーや、まだ押せないボタンは、操作の側で待ちます。ステップが失敗したときは応答にページの操作要素が並ぶので、次の試みは当て推量になりません。
+              </p>
+            </div>
+            <div>
+              <h3>要素の指定は 4 通り</h3>
+              <p>
+                CSS セレクター、<code>text=</code> (見えている文字)、<code
+                  >role=</code
+                >
+                (ロールとアクセシブルな名前)、<code>name=</code>、または
+                <code>get_snapshot</code> の ref で指定します。
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="grid3 feat">
+          <div>
+            <h3>たくさんのページを一度に読む (<code>run_tabs</code>)</h3>
+            <p>
+              調べものでは、<code>read_text</code> で結果のリンクを集め、<code
+                >run_tabs</code
+              >
+              でそれらを一度に開いて読みます。かかる時間はいちばん遅いページとほぼ同じで、失敗したタブがあってもほかのタブは止まりません。
+            </p>
+          </div>
+          <div>
+            <h3>いつものブラウザで作業する</h3>
+            <p>
+              ブラウザを起動するだけでなく、デバッグポート付きで動いているブラウザのタブにもつなげる
+              (<code>attach_tab</code>)
+              ので、ログイン済みのページをエージェントに見せられます。Chrome、Edge、Firefox
+              を同じツールで扱えます。
+            </p>
+          </div>
+          <div>
+            <h3>デバッガーがすぐそばに</h3>
+            <p>
+              スタックトレース付きのコンソールメッセージ、ネットワークリクエストと
+              HAR の書き出し、Cookie とストレージ、リクエストのブロックとモック
+              (<code>set_network</code>)、そして 1 回で取れるデバッグレポート。
+            </p>
+          </div>
+          <div>
+            <h3>やったことを録画する (<code>record_video</code>)</h3>
+            <p>
+              エージェントが操作するタブを MP4 で残せます (Chrome と
+              Edge、ffmpeg でエンコード)。このページの動画もこれで録りました。
+            </p>
+          </div>
+          <div>
+            <h3>短いツール一覧</h3>
+            <p>
+              一覧に載るツールは毎ターンのトークンを使うので、サーバーが一覧に出すのは主要な
+              23 個と
+              <code>more_tools</code> だけです。全 50 個の残りには
+              <code>more_tools</code> から届きます。<code>run_steps</code>
+              のステップには、タブに対して使えるツールなら何でも使えます。
+            </p>
+          </div>
+          <div>
+            <h3>ページを見張る (<code>watch</code>)</h3>
+            <p>
+              0.6.0
+              の新機能です。返信、メール、終わったビルドなど、ページに何かが現れたときに、ポーリングなしで知らせを受けられます。<a
+                href="#watch"
+                >下で紹介します</a
+              >。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="watch">
+      <div class="wrap">
+        <h2>
+          ページの変化を、ポーリングなしで待つ
+          <span class="badge">0.6.0 の新機能</span>
+        </h2>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="../images/ja/demo-watch.mp4"
+            poster="../images/ja/demo-watch.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="watch-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="watch-cap">
+          エージェントがチャットのタブに、佐藤さんからのメッセージを探す watch
+          を仕掛けて待ちます。先に ci-bot
+          と鈴木さんからのメッセージが来ますが、これは報告されません。佐藤さんのメッセージから
+          0.11 s で待機が戻り、その本文が返ります。実際の実行を
+          <code>record_video</code>
+          で録画しました。メッセージはデモ用のチャットページが流しています。
+        </p>
+        <div class="grid2 watch">
+          <div>
+            <p>
+              watch
+              は、ページが変わるたびにタブを読み、新しく出てきたものをイベントとして取っておきます。エージェントは探すもの
+              (ここでは送り主と本文付きのチャットメッセージ) を指定して watch
+              を仕掛け、次のイベントを 1
+              回の呼び出しで待ちます。イベントが来ればすぐに戻ります。仕掛けた時点でページに出ているものは基準として扱われて発火せず、<code
+                >where</code
+              >
+              を満たさない項目は除かれます。
+            </p>
+            <p>
+              詳しくは<a
+                href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#watching-a-tab-across-calls"
+                >ツールのドキュメント</a
+              >と<a
+                href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/watch-command.md"
+                ><code>watch</code> コマンド</a
+              >の説明 (英語) をご覧ください。
+            </p>
+          </div>
+          <ul class="plain">
+            <li>
+              読むだけです。操作するように仕掛けた watch
+              がクリックや入力をするのは、サーバーが許したときだけです。<code
+                >MCP_BROWSER_ENABLE_WATCH_REACTIONS=1</code
+              >
+              なら自分専用のバックグラウンドタブで、<code>=attached</code>
+              ならつないだタブでも操作します。
+            </li>
+            <li>
+              <code>"tab": "own"</code> と
+              <code>url</code>
+              を指定すると、自分用のバックグラウンドタブを開くので、エージェントはほかのタブで作業を続けられます。
+            </li>
+            <li>
+              エージェントがいなくても、<code>mcp-browser-dev-tools watch</code>
+              でターミナルから同じことができ、イベントごとに JSON を 1
+              行出力します。バックグラウンドタスクとして動かせば、エージェントが別の作業をしている間に届いた返信を知らせられます。
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="speed">
+      <div class="wrap">
+        <h2>同じタスクを 3 つのサーバーで</h2>
+        <p class="prose">
+          6 つのモデル (うち 3 つは Claude) が、6 つのブラウザタスクをそれぞれ 3
+          回ずつ、このサーバー、Playwright MCP、Chrome DevTools MCP
+          で実行しました。サーバーごとに専用のヘッドレス Chrome を使い、324
+          回の実行はすべて成功しています。
+        </p>
+        <div class="tablescroll">
+          <table class="bench stackable">
+            <caption>
+              タスクあたり、6
+              モデルの平均。どの列も小さいほど良い値です。バーは列ごとに、その列の最大値を基準にしています。
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">サーバー</th>
+                <th scope="col">時間</th>
+                <th scope="col">ターン</th>
+                <th scope="col">コスト</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="ours">
+                <th scope="row">mcp-browser-dev-tools<small>0.5.8</small></th>
+                <td data-l="時間">
+                  <span class="bar" style="--v: 0.718"
+                    ><i></i><b>16.8 s</b></span
+                  >
+                </td>
+                <td data-l="ターン">
+                  <span class="bar" style="--v: 0.663"><i></i><b>5.5</b></span>
+                </td>
+                <td data-l="コスト">
+                  <span class="bar" style="--v: 0.792"
+                    ><i></i><b>$0.042</b></span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Playwright MCP<small>0.0.86</small></th>
+                <td data-l="時間">
+                  <span class="bar" style="--v: 1"><i></i><b>23.4 s</b></span>
+                </td>
+                <td data-l="ターン">
+                  <span class="bar" style="--v: 0.916"><i></i><b>7.6</b></span>
+                </td>
+                <td data-l="コスト">
+                  <span class="bar" style="--v: 0.887"
+                    ><i></i><b>$0.047</b></span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Chrome DevTools MCP<small>1.14.0</small></th>
+                <td data-l="時間">
+                  <span class="bar" style="--v: 0.957"
+                    ><i></i><b>22.4 s</b></span
+                  >
+                </td>
+                <td data-l="ターン">
+                  <span class="bar" style="--v: 1"><i></i><b>8.3</b></span>
+                </td>
+                <td data-l="コスト">
+                  <span class="bar" style="--v: 1"><i></i><b>$0.053</b></span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="grid3 feat">
+          <div>
+            <h3>差がつくのは複数ステップのタスク</h3>
+            <p>
+              フォームからの会員登録は平均 3.8 ターン (Playwright MCP
+              6.5、Chrome DevTools MCP 8.2)。遅い 5 ページの読み取りは 16.2
+              s、5.5 ターンでした (Playwright MCP は 34.6 s、8.8 ターン)。
+            </p>
+          </div>
+          <div>
+            <h3>差がないところ</h3>
+            <p>
+              時間は 6 モデルすべてで最短、ターン数は 5
+              モデルで最少、コストは平均でも 4
+              モデルでも最安でした。いちばん短い 2
+              つのタスクではターン数が同じで、Opus 5.5 と Sonnet 5.5 では
+              Playwright MCP のほうがわずかに安く済みました。
+            </p>
+          </div>
+          <div>
+            <h3>6 つのタスク</h3>
+            <p>
+              遅れて出るクッキーバナーの奥にある会員登録、再試行するまで失敗する支払い、ログインのリダイレクトの先にある設定、遅い
+              5 ページの読み取り、同じボタンが並ぶ中の 1
+              行のアーカイブ、表示切り替え後のレイアウトの計測です。ページが正しい結果を記録し、エージェントの応答にページの表示内容が入っていたときだけ成功としています。
+            </p>
+          </div>
+        </div>
+        <p class="cap">
+          モデルごと、タスクごとの結果と、全実行の記録は<a
+            href="../comparison.html"
+            >比較ページ</a
+          >
+          (英語) にあります。
+        </p>
+      </div>
+    </section>
+
+    <section class="band" id="ask">
+      <div class="wrap">
+        <h2>ふつうの言葉で頼む</h2>
+        <p class="prose">
+          ツール名を知らなくてもかまいません。ブラウザでの作業をエージェントに頼むと、まずブラウザを用意し
+          (デバッグポート付きで動いているものがあればそれを使い、なければ起動します)、あとは自分でツールを選びます。ここではモデルにメールの返信を頼んでいます。
+        </p>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="../images/ja/demo-mail.mp4"
+            poster="../images/ja/demo-mail.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="mail-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="mail-cap">
+          Claude Code の Claude Haiku 5.5
+          が、このサーバーのツールだけを使って佐藤さんのメールと、そこに書かれた候補の時間を見つけ、金曜
+          10:00 で大丈夫と返信し、送信されたことを確かめます。ツール呼び出し 7
+          回 (うち <code>run_steps</code> が 1 回)、8 ターン、9.1 s、$0.004
+          でした。左に出ているのは、モデルが実際に行った呼び出しです。3
+          回録ったうちの 1 回目の実行で、2 回目も同じ呼び出しでした。3
+          回目は、入力と送信を別々に呼び出しました。<code>record_video</code>
+          で録画し、ウェブメールはデモ用のページです。ほかの 4 つの用事は<a
+            href="gallery.html"
+            >ギャラリー</a
+          >にあります。
+        </p>
+        <ul class="asks">
+          <li>
+            「example.com
+            を開いて、コンソールにエラーが出ていないか確認して」<small
+              >コンソールとネットワーク</small
+            >
+          </li>
+          <li>
+            「いま開いているタブにつないで、このフォームが送信できない理由を調べて」<small
+              >いつものブラウザでデバッグ</small
+            >
+          </li>
+          <li>
+            「この 5 つの URL を一度に開いて、要点を表にまとめて」<small
+              ><code>run_tabs</code> が並べて読む</small
+            >
+          </li>
+          <li>
+            「ステージングの会員登録フォームを最後まで進めて、確認ページに何と出るか教えて」<small
+              ><code>run_steps</code> でひと続きに</small
+            >
+          </li>
+          <li>
+            「この流れを 1920×1080 の MP4 で録画して」<small
+              ><code>set_viewport</code> と <code>record_video</code></small
+            >
+          </li>
+          <li>
+            「#release で佐藤さんから返信が来たら教えて」<small
+              ><code>watch</code></small
+            >
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="band alt" id="install">
+      <div class="wrap grid2">
+        <div>
+          <h2>コマンド 1 つでインストール</h2>
+          <ol class="steps">
+            <li>Node.js 24 以降を用意します。</li>
+            <li>右のように、クライアントにサーバーを登録します。</li>
+            <li>
+              クライアントを再起動します。Claude Code なら、<code>/mcp</code> で
+              <code>browser-devtools</code> が connected と表示されるはずです。
+            </li>
+            <li>ブラウザでの作業を頼んでみます。</li>
+          </ol>
+          <p style="margin-top: 14px">
+            <code>MCP_BROWSER_USER_DATA_DIR</code>
+            は、エージェント専用のブラウザプロファイルを置くフォルダーで、普段使いのプロファイルとは別にします。この設定は残してください。理由は<a
+              href="#safety"
+              >安全性</a
+            >にあります。
+          </p>
+          <p>
+            <code>@latest</code>
+            を付けると、クライアントがサーバーを起動するたびに npx
+            が新しいリリースを確認します。確かめたバージョンだけを使うなら、<code
+              >mcp-browser-dev-tools@0.6.0</code
+            >
+            のように固定します。
+          </p>
+          <p>
+            Windows ネイティブ、Windows のブラウザを使う WSL、Firefox
+            については、<a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
+              >設定</a
+            >と<a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/setup.md"
+              >セットアップ</a
+            >の説明 (英語) をご覧ください。
+          </p>
+        </div>
+        <div class="stack">
+          <div>
+            <div class="codehead">
+              <span>Claude Code (macOS、Linux、WSL)</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="コピーしました"
+                data-failed="コピーできませんでした"
+                data-copy="c1"
+              >
+                コピー
+              </button>
+            </div>
+            <pre class="wrapcode" id="c1">
+claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Claude Code (Windows ネイティブ)</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="コピーしました"
+                data-failed="コピーできませんでした"
+                data-copy="c2"
+              >
+                コピー
+              </button>
+            </div>
+            <pre class="wrapcode" id="c2">
+claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- cmd /c npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Codex</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="コピーしました"
+                data-failed="コピーできませんでした"
+                data-copy="c3"
+              >
+                コピー
+              </button>
+            </div>
+            <pre class="wrapcode" id="c3">
+codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Cursor など <code>mcpServers</code> 形式のクライアント</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="コピーしました"
+                data-failed="コピーできませんでした"
+                data-copy="c4"
+              >
+                コピー
+              </button>
+            </div>
+            <pre id="c4">
+{
+  "mcpServers": {
+    "browser-devtools": {
+      "command": "npx",
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
+      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
+    }
+  }
+}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="safety">
+      <div class="wrap">
+        <h2>
+          エージェントは、プロファイルでログインしている本人として動きます
+        </h2>
+        <p class="prose">
+          読み取り専用のツールではありません。ページでクリックし、入力し、JavaScript
+          を実行します。インストールの前に確かめておきたいこと:
+        </p>
+        <div class="tablescroll">
+          <table class="qa stackable">
+            <thead>
+              <tr>
+                <th scope="col">質問</th>
+                <th scope="col">答え</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>普段のログイン状態を使いますか?</td>
+                <td>
+                  <code>MCP_BROWSER_USER_DATA_DIR</code>
+                  に専用のプロファイルを指定すれば、エージェントが起動するブラウザはそのプロファイルを使います。そこでは、エージェントに使わせたいサイトにだけログインしてください。指定がないと、動いていないブラウザを起動するときに、普段のプロファイルがデバッグポート付きで開くことがあります。そのポートは、このマシンのどのプログラムからでも使えます。これは既定値であって制限ではありません。エージェントは呼び出しの中で別のプロファイルフォルダーを指定できます。
+                </td>
+              </tr>
+              <tr>
+                <td>別のマシンのブラウザにつなぎますか?</td>
+                <td>
+                  このマシンで待ち受けているブラウザ (ループバック)
+                  にだけつなぎます。<code
+                    >MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1</code
+                  >
+                  を設定したときと、WSL リレーで起動したときは別です。
+                </td>
+              </tr>
+              <tr>
+                <td>ページでスクリプトを実行させないようにできますか?</td>
+                <td>
+                  <code>MCP_BROWSER_ENABLE_EVAL=0</code> で、<code
+                    >evaluate_js</code
+                  >
+                  と条件の中のスクリプトがなくなります。ただし、これはツールを絞るもので、セキュリティの境界にはなりません。ほかのツールでも
+                  Cookie
+                  やストレージを読めますし、どこへでも移動できます。呼び出しを 1
+                  つずつ承認するには、クライアントのツール許可を使ってください。
+                </td>
+              </tr>
+              <tr>
+                <td>ファイルをアップロードされませんか?</td>
+                <td>
+                  <code>upload_file</code>
+                  がページに渡せるのは、サーバーの作業ディレクトリ、一時ディレクトリ、<code
+                    >MCP_BROWSER_UPLOAD_DIRS</code
+                  >
+                  で加えたフォルダーにあるファイルだけです。作業ディレクトリはクライアントが決めるので、ホームフォルダーではなくプロジェクトのフォルダーでサーバーを起動させてください。
+                </td>
+              </tr>
+              <tr>
+                <td>ファイルはどこに書かれますか?</td>
+                <td>
+                  スクリーンショット、トレース、動画は、エージェントが指定した絶対パスに保存され、既存のファイルを置き換えるのは
+                  <code>overwrite: true</code> のときだけです。Windows
+                  では、ネットワーク共有の形 (<code>\\host\share\…</code>)
+                  で書かれたパスは拒否します。
+                </td>
+              </tr>
+              <tr>
+                <td>手元のファイルを開けますか?</td>
+                <td>
+                  <code>MCP_BROWSER_ALLOW_FILE_URLS=1</code>
+                  を設定しない限り、<code>file://</code>
+                  のページは開かず、ローカルファイルを表示しているタブにもつなぎません。ガードレールであって、サンドボックスではありません。
+                </td>
+              </tr>
+              <tr>
+                <td>ダイアログはどうなりますか?</td>
+                <td>
+                  タブにつないでいる間は、ページが止まらないように、サーバーがダイアログに答えます。<code
+                    >alert</code
+                  >
+                  と <code>confirm</code> は受け入れ、<code>prompt</code>
+                  は閉じます。そのタブで自分で出したダイアログも同じで、<code
+                    >set_dialog_answers</code
+                  >
+                  で変えるまで続きます。watch 専用のタブは
+                  <code>confirm</code>
+                  を閉じます。つないだタブでも、そこで操作するように仕掛けた
+                  watch がある間は同じです。
+                </td>
+              </tr>
+              <tr>
+                <td>watch がページを操作することはありますか?</td>
+                <td>
+                  watch
+                  が操作するように仕掛けられ、しかもサーバーが許したときだけです。<code
+                    >MCP_BROWSER_ENABLE_WATCH_REACTIONS=1</code
+                  >
+                  なら、呼び出しが実行されていない間に、自分専用のバックグラウンドタブでクリックや入力をすることがあります。つないだタブ
+                  (使用中のタブかもしれません) でも操作させられるのは
+                  <code>=attached</code>
+                  のときだけで、そのタブへの呼び出しの合間に限ります。それ以外は読むだけです。
+                </td>
+              </tr>
+              <tr>
+                <td>パッケージは信頼できますか?</td>
+                <td>
+                  実行時の依存パッケージも、インストールスクリプトもありません。npm
+                  のリリースは、署名付きのタグから GitHub Actions
+                  がビルドし、provenance 付きで公開しています。ソースは MIT
+                  ライセンスで公開しており、自分たちで行った<a
+                    href="../security-review.html"
+                    >セキュリティレビュー</a
+                  >
+                  (英語)
+                  も載せています。名前は正確に入力してください。似た名前のパッケージがあります。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="caveats">
+      <div class="wrap">
+        <h2>使う前に</h2>
+        <div class="note">
+          <ul>
+            <li>
+              <strong>自動テストの代わりにはなりません。</strong>決まった手順の
+              E2E テストや CI には、Playwright
+              のほうが向いています。これは、動いているブラウザをエージェントに調べさせ、操作させるためのものです。
+            </li>
+            <li>
+              <strong>操作したタブは表示中として扱われます。</strong>Chrome と
+              Edge
+              では、ツールがクリックや入力をしたタブは、切り離すまでブラウザからフォーカスがあるものとして扱われます。そのため、バックグラウンドのタブが、表示している内容を既読にすることがあります。
+            </li>
+            <li>
+              <strong
+                >遅れて起きた変化は <code>changes</code> に入りません。</strong
+              >操作のあと、サーバーがページが落ち着くのを待つのは最大 2 s
+              (画面遷移なら 10 s) です。それより後に起きることは
+              <code>wait_for</code> で待ってください。
+            </li>
+            <li>
+              <strong>ベンチマークは自前のものです。</strong>6 つのタスクを
+              0.5.8 で計測しました。実際の作業では、差が変わることがあります。
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="more">
+      <div class="wrap">
+        <h2>記事</h2>
+        <!-- Newest first. Add a page as one more <li> at the top, in all three languages. -->
+        <ul class="pages">
+          <li>
+            <a href="gallery.html">エージェントに頼めること</a>
+            <p>
+              ふつうの言葉で頼んだ 5 つのブラウザの用事です。どれも、Claude Code
+              の Claude Haiku 5.5 がこのサーバーで実際に実行した 1
+              回の記録です。メール、保存できないフォーム、一度に 5 ページ、CI
+              の実行、3 人分のフォーム。
+            </p>
+            <p class="meta">ギャラリー · 2026-12-08</p>
+          </li>
+          <li>
+            <a href="../security-review.html" hreflang="en"
+              >インストールしても安全? エージェントが見つけること</a
+            >
+            <p>
+              README の安全確認プロンプトを、2
+              つのコーディングエージェントに、私たちのリリースとリリース候補で
+              13
+              回渡した記録です。見つかったこと、直したこと、今も報告されること。
+            </p>
+            <p class="meta">セキュリティレビュー · 2026-12-08 更新 · 英語</p>
+          </li>
+          <li>
+            <a href="../codex-instructions.html" hreflang="en"
+              >Codex は MCP サーバーの instructions
+              を、ツールごとにモデルへ見せる</a
+            >
+            <p>
+              長い MCP サーバーの instructions が Codex
+              の利用者に余計なコストをかける理由、Claude Code
+              はどう違うか、自分のサーバーの確かめ方。
+            </p>
+            <p class="meta">解説 · 2026-11-29 · 英語</p>
+          </li>
+          <li>
+            <a href="../comparison.html" hreflang="en"
+              >ブラウザ MCP サーバーを計測する</a
+            >
+            <p>
+              6 つのブラウザタスク、6 つのモデル、3 つの MCP サーバー
+              (mcp-browser-dev-tools、Playwright MCP、Chrome DevTools MCP)
+              に、Claude のモデルで動かした browser-use
+              を加えた比較です。時間、ターン、コストを、全実行の記録とともに。
+            </p>
+            <p class="meta">ベンチマーク · 2026-11-29 の実行 · 英語</p>
+          </li>
+        </ul>
+        <ul class="links">
+          <li>
+            <a href="https://github.com/Hinaser/mcp-browser-dev-tools">GitHub</a
+            ><small>ソース、issue、README</small>
+          </li>
+          <li>
+            <a href="https://www.npmjs.com/package/mcp-browser-dev-tools">npm</a
+            ><small>npmjs.com/package/mcp-browser-dev-tools</small>
+          </li>
+          <li>
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md"
+              >ツール</a
+            ><small
+              >全ツール、ロケーター、<code>run_steps</code> の詳細 (英語)</small
+            >
+          </li>
+          <li>
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
+              >設定</a
+            ><small
+              >クライアント、ブラウザとプロファイル、設定項目 (英語)</small
+            >
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <script src="../js/intro.js"></script>
+  </body>
+</html>

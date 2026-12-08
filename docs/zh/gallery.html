@@ -1,0 +1,419 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>你可以让它做什么 · mcp-browser-dev-tools</title>
+    <meta
+      name="description"
+      content="用平常的话交给 Claude Code 中的 Claude Haiku 5.5（配合 mcp-browser-dev-tools）的五个浏览器任务：回复邮件、查出表单为什么保存不了、同时比较五个页面、等待 CI 运行，以及为三个人填写表单。每个都是未经剪辑的真实运行。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta
+      property="og:title"
+      content="你可以让它做什么 · mcp-browser-dev-tools"
+    />
+    <meta
+      property="og:description"
+      content="五个浏览器任务，每个都是 AI 智能体使用 mcp-browser-dev-tools 的一次真实运行。"
+    />
+    <meta
+      property="og:image"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/images/zh/gallery/compare.jpg"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="alternate"
+      hreflang="en"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html"
+    />
+    <link
+      rel="alternate"
+      hreflang="ja"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/ja/gallery.html"
+    />
+    <link
+      rel="alternate"
+      hreflang="zh-Hans"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/zh/gallery.html"
+    />
+    <link
+      rel="alternate"
+      hreflang="x-default"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html"
+    />
+    <script src="../js/lang.js"></script>
+    <link rel="stylesheet" href="../css/gallery.css" />
+    <link rel="stylesheet" href="../css/lang.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <div class="topbar">
+          <p class="eyebrow"><a href="./">mcp-browser-dev-tools</a></p>
+          <nav class="langs" aria-label="语言">
+            <a
+              href="../gallery.html?lang=en"
+              lang="en"
+              hreflang="en"
+              data-lang="en"
+              >English</a
+            ><a
+              href="../ja/gallery.html?lang=ja"
+              lang="ja"
+              hreflang="ja"
+              data-lang="ja"
+              >日本語</a
+            ><a
+              href="gallery.html?lang=zh"
+              lang="zh-Hans"
+              hreflang="zh-Hans"
+              data-lang="zh"
+              aria-current="page"
+              >中文</a
+            >
+          </nav>
+        </div>
+        <h1>你可以让它做什么</h1>
+        <p class="lead">
+          五个浏览器任务，每个都用平常的话交给 Claude Code 中的 Claude Haiku
+          5.5，除了本服务器的工具之外不给它任何工具。每个视频都是在专门制作的演示页面上的一次真实运行，未经剪辑，由服务器自带的
+          <code>record_video</code>
+          录制。左侧面板按发出的顺序显示模型的调用。本页的视频是用中文演示页面和中文提示词录制的，与英文版是不同的运行。
+        </p>
+      </div>
+    </header>
+
+    <main>
+      <div class="wrap">
+        <div class="grid">
+          <article id="mail">
+            <button
+              class="thumb"
+              type="button"
+              data-video="../images/zh/demo-mail.mp4"
+              aria-label="播放：回复一封邮件"
+            >
+              <img
+                src="../images/zh/gallery/mail.jpg"
+                width="1240"
+                height="563"
+                alt="左侧是智能体的调用；右侧是网页邮箱，给王丽的回复中写着周五 10:00 可以"
+              /><span class="play">播放</span>
+            </button>
+            <h2>回复一封邮件</h2>
+            <blockquote>
+              浏览器里打开了我的网页邮箱。找到王丽关于发布评审的邮件，回复她说她提议的周五时段我可以。简短一些，署名李明。
+            </blockquote>
+            <dl>
+              <dt>做了什么</dt>
+              <dd>
+                读取收件箱，打开邮件，写下“周五 10:00
+                我可以”，并确认邮件已发送。
+              </dd>
+              <dt>调用</dt>
+              <dd>
+                7 次（其中 1 次是 <code>run_steps</code>）：8 轮，7.7 s，$0.002
+              </dd>
+            </dl>
+            <p class="take">
+              三次运行中的第 3 次。第 2 次的调用与此相同；第 1
+              次在打开邮件后多读了一次页面。三次都用一次
+              <code>run_steps</code> 输入并发送了回复。
+            </p>
+            <details>
+              <summary>调用和回答的文本</summary>
+              <ol>
+                <li><code>list_tabs</code></li>
+                <li><code>attach_tab</code></li>
+                <li><code>read_text</code></li>
+                <li><code>click</code></li>
+                <li><code>click</code></li>
+                <li><code>get_snapshot</code></li>
+                <li><code>run_steps</code>: type, click</li>
+              </ol>
+              <pre class="answer">
+已回复王丽的“发布评审”邮件，内容如下，已发送：
+
+&gt; 王丽你好：
+&gt; 周五 10:00 我可以。
+&gt;
+&gt; 李明
+
+我选的是她提议的周五 10:00 那个时段。</pre>
+            </details>
+          </article>
+
+          <article id="form">
+            <button
+              class="thumb"
+              type="button"
+              data-video="../images/zh/gallery/form.mp4"
+              aria-label="播放：查出表单为什么保存不了"
+            >
+              <img
+                src="../images/zh/gallery/form.jpg"
+                width="1240"
+                height="563"
+                alt="左侧是智能体的调用和回答；右侧是显示“无法保存您的更改”错误的设置表单"
+              /><span class="play">播放</span>
+            </button>
+            <h2>查出表单为什么保存不了</h2>
+            <blockquote>
+              在浏览器中打开的设置页面上保存我的个人资料时失败，提示“无法保存您的更改”。查一下原因。你可以点保存看它失败，但不要编辑任何字段：只需告诉我原因。
+            </blockquote>
+            <dl>
+              <dt>做了什么</dt>
+              <dd>
+                点击保存，读取网络请求和控制台，查出服务器拒绝了时区“北京
+                (GMT+8)”，因为它不是 IANA 时区名。
+              </dd>
+              <dt>调用</dt>
+              <dd>
+                6
+                次（<code>click</code>、<code>get_network_requests</code>、<code
+                  >get_console_messages</code
+                >
+                等）：7 轮，6.2 s，$0.002
+              </dd>
+            </dl>
+            <p class="take">三次运行中的第 3 次；三次都找到了原因。</p>
+            <details>
+              <summary>调用和回答的文本</summary>
+              <ol>
+                <li><code>list_tabs</code></li>
+                <li><code>attach_tab</code></li>
+                <li><code>get_snapshot</code></li>
+                <li><code>click</code></li>
+                <li><code>get_network_requests</code></li>
+                <li><code>get_console_messages</code></li>
+              </ol>
+              <pre class="answer">
+原因是时区字段的值不合法。我点了一次“保存更改”，没有编辑任何字段。
+
+- **请求**：`PUT /api/profile` 返回 **422 Unprocessable Entity**。
+- **服务端报错**：`timeZone must be an IANA time zone name, such as Asia/Shanghai; got &quot;北京 (GMT+8)&quot;`。
+- **页面原因**：时区输入框的值是中文显示文本“北京 (GMT+8)”，而后端要求 IANA 时区名，例如 `Asia/Shanghai`。
+
+这是前端把显示用的标签直接提交给了接口，而不是提交 IANA 标识符。修复方向是让前端在提交时把时区转换为 `Asia/Shanghai` 这类值，或者让接口接受显示文本。修改前端代码需要你确认具体位置，我还没有查看项目源码。</pre>
+            </details>
+          </article>
+
+          <article id="compare">
+            <button
+              class="thumb"
+              type="button"
+              data-video="../images/zh/gallery/compare.mp4"
+              aria-label="播放：同时比较五个页面"
+            >
+              <img
+                src="../images/zh/gallery/compare.jpg"
+                width="1240"
+                height="563"
+                alt="左侧是智能体的调用和按价格排列的五款笔记本电脑表格；右侧是带五个链接的候选清单页面"
+              /><span class="play">播放</span>
+            </button>
+            <h2>同时比较五个页面</h2>
+            <blockquote>
+              浏览器里打开了我的五款笔记本电脑候选清单。打开全部五个页面，给我一张表格，列出每款的价格、续航时间和重量，从便宜到贵排列。
+            </blockquote>
+            <dl>
+              <dt>做了什么</dt>
+              <dd>
+                用 <code>evaluate_js</code> 读出五个链接，用一次
+                <code>run_tabs</code> 调用同时打开五个页面（每个页面加载需要 1.5
+                s，但它们是同时加载的），然后写出表格。
+              </dd>
+              <dt>调用</dt>
+              <dd>4 次：5 轮，7.9 s，$0.002</dd>
+            </dl>
+            <p class="take">
+              三次运行中的第 3 次。另外两次逐个打开页面：第 1 次用
+              <code>navigate</code> 和
+              <code>read_text</code> 依次读取五个页面（14 轮，14.2 s）；第 2
+              次先逐个打开，再用 <code>run_tabs</code> 重新读取全部五个页面（10
+              轮，17.6 s）。
+            </p>
+            <details>
+              <summary>调用和回答的文本</summary>
+              <ol>
+                <li><code>list_tabs</code></li>
+                <li><code>attach_tab</code></li>
+                <li><code>evaluate_js</code></li>
+                <li><code>run_tabs</code>: 5 个标签页，每个都 read_text</li>
+              </ol>
+              <pre class="answer">
+以下是五款笔记本电脑按价格从低到高排列的对比（数据来自各自的详情页）：
+
+| 型号 | 价格 | 续航时间（最长） | 重量 |
+|---|---|---|---|
+| Pico 12 | ¥5,999 | 12 小时 | 0.98 kg |
+| Nimbus 13 | ¥6,999 | 14 小时 | 1.10 kg |
+| Slate 15 | ¥7,999 | 16 小时 | 1.55 kg |
+| Aero 14 | ¥8,999 | 18 小时 | 1.24 kg |
+| Forge 16 | ¥12,999 | 9 小时 | 2.05 kg |
+
+我打开的是五个详情页（候选清单里的每个链接），没有修改页面内容。</pre>
+            </details>
+          </article>
+
+          <article id="ci">
+            <button
+              class="thumb"
+              type="button"
+              data-video="../images/zh/gallery/ci.mp4"
+              aria-label="播放：等待 CI 运行结束后报告"
+            >
+              <img
+                src="../images/zh/gallery/ci.jpg"
+                width="1240"
+                height="563"
+                alt="左侧是智能体的调用和回答；右侧是显示“已通过”的 CI 流水线页面"
+              /><span class="play">播放</span>
+            </button>
+            <h2>等待 CI 运行结束后报告</h2>
+            <blockquote>
+              浏览器里显示着我的 CI 流水线。等它结束，告诉我是否通过。
+            </blockquote>
+            <dl>
+              <dt>做了什么</dt>
+              <dd>
+                读取页面，然后用一次
+                <code>wait_for</code>
+                调用等待，直到标题中不再出现“运行中”，再报告每个阶段。它没有指定检查间隔，按默认每
+                100 ms 检查一次，在流水线通过 0.1 s 后给出了回答。
+              </dd>
+              <dt>调用</dt>
+              <dd>5 次：6 轮，17.7 s，$0.002</dd>
+            </dl>
+            <p class="take">
+              三次运行中的第 1 次。另外两次要求每 5 s 检查一次（<code
+                >pollIntervalMs</code
+              >
+              5000），但
+              <code>wait_for</code> 在页面变化时也会检查，所以都在变化后 0.4 s
+              内回答。录制时使用的是下一个版本的
+              <code>wait_for</code>，已在代码仓库中，但还没有发布到 npm：在
+              0.6.0 中，指定 5 s 间隔时，回答最多会晚 5 s。
+            </p>
+            <details>
+              <summary>调用和回答的文本</summary>
+              <ol>
+                <li><code>list_tabs</code></li>
+                <li><code>attach_tab</code></li>
+                <li><code>read_text</code></li>
+                <li><code>wait_for</code></li>
+                <li><code>read_text</code></li>
+              </ol>
+              <pre class="answer">
+CI 通过了。流水线 #482（main 分支，提交“添加发布说明”）三个阶段都已通过：
+
+- 构建：1分12秒，已通过
+- 测试：3分40秒，已通过
+- 部署到预发布环境：48秒，已通过</pre>
+            </details>
+          </article>
+
+          <article id="register">
+            <button
+              class="thumb"
+              type="button"
+              data-video="../images/zh/gallery/register.mp4"
+              aria-label="播放：为三个人填写表单"
+            >
+              <img
+                src="../images/zh/gallery/register.jpg"
+                width="1240"
+                height="563"
+                alt="左侧是智能体的调用和回答；右侧是已为三个人报名的报名表单"
+              /><span class="play">播放</span>
+            </button>
+            <h2>为三个人填写表单</h2>
+            <blockquote>
+              在打开的页面上为这三个人报名参加聚会。他们都同意行为准则。<br />-
+              王小明，xiaoming@example.com，星河科技，工作坊票，素食<br />-
+              李华，lihua@example.com，东方实验室，普通票，无饮食要求<br />-
+              张丽，zhangli@example.com，北辰系统，工作坊票，纯素
+            </blockquote>
+            <dl>
+              <dt>做了什么</dt>
+              <dd>
+                先用 <code>evaluate_js</code> 查看选项的值，再用一次 9 个步骤的
+                <code>run_steps</code> 为王小明报名，用一次 18 个步骤的
+                <code>run_steps</code> 为李华和张丽报名，每个字段都按要求填写。
+              </dd>
+              <dt>调用</dt>
+              <dd>
+                7 次（其中 2 次是 <code>run_steps</code>）：8 轮，14.3 s，$0.004
+              </dd>
+            </dl>
+            <p class="take">
+              三次运行中的第 2 次。另外两次为每个人分别发送一批步骤：第 1 次 7
+              轮，15.3 s；第 3
+              次为第一个人报名时，把点击“报名”放在了单独的调用中，10 轮，14.5
+              s。三次都正确报名了三个人。
+            </p>
+            <details>
+              <summary>调用和回答的文本</summary>
+              <ol>
+                <li><code>list_tabs</code></li>
+                <li><code>attach_tab</code></li>
+                <li><code>get_snapshot</code></li>
+                <li><code>evaluate_js</code></li>
+                <li>
+                  <code>run_steps</code>: type, type, type, select, select,
+                  click, click, sleep, get_snapshot
+                </li>
+                <li>
+                  <code>run_steps</code>: type, type, type, select, select,
+                  click, click, sleep, get_snapshot, type, type, type, select,
+                  select, click, click, sleep, get_snapshot
+                </li>
+                <li><code>read_text</code></li>
+              </ol>
+              <pre class="answer">
+三个人都已在 JS Night（12 月 12 日）报名成功，页面显示“已报名（3）”：
+
+- 王小明 · 工作坊票 · 素食（星河科技，xiaoming@example.com）
+- 李华 · 普通票 · 无饮食要求（东方实验室，lihua@example.com）
+- 张丽 · 工作坊票 · 纯素（北辰系统，zhangli@example.com）
+
+每次报名前都勾选了“同意行为准则”。</pre>
+            </details>
+          </article>
+        </div>
+
+        <section class="more">
+          <h2>在你自己的页面上试试</h2>
+          <p>
+            用一条命令安装（<a href="./#install">方法</a
+            >），然后用你自己的话请智能体做浏览器相关的工作。<a href="./"
+              >介绍页面</a
+            >讲解了它的工作原理，<a href="../comparison.html" hreflang="en"
+              >对比页面</a
+            >（英文）把它与其他浏览器 MCP 服务器做了比较。
+          </p>
+        </section>
+      </div>
+    </main>
+
+    <dialog id="player" aria-labelledby="player-title">
+      <div class="bar">
+        <h2 id="player-title"></h2>
+        <button type="button" id="close">关闭</button>
+      </div>
+      <video
+        id="video"
+        width="1240"
+        height="563"
+        controls
+        playsinline
+        muted
+      ></video>
+      <p id="player-note"></p>
+    </dialog>
+
+    <script src="../js/gallery.js"></script>
+  </body>
+</html>
