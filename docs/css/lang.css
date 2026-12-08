@@ -1,0 +1,71 @@
+/* What the three languages share: the bar with the language buttons, and
+   type for Japanese and Chinese. */
+:root:lang(ja) {
+  --f-body:
+    ui-sans-serif, -apple-system, "Segoe UI", "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic UI", Meiryo,
+    sans-serif;
+}
+:root:lang(zh) {
+  --f-body:
+    ui-sans-serif, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
+    "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+}
+:lang(ja) h1,
+:lang(ja) h2,
+:lang(ja) h3 {
+  word-break: auto-phrase;
+}
+:lang(ja) h1,
+:lang(zh) h1 {
+  text-wrap: balance;
+}
+:lang(ja) h1,
+:lang(zh) h1 {
+  letter-spacing: 0;
+}
+:lang(ja),
+:lang(zh) {
+  line-break: strict;
+}
+/* On the root only, so that headings keep their own balance. */
+:root:lang(ja),
+:root:lang(zh) {
+  text-wrap-style: pretty;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin: 0 0 16px;
+}
+.topbar .eyebrow {
+  margin: 0;
+}
+.langs {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--bandink) 12%, transparent);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.langs a {
+  padding: 3px 12px;
+  border-radius: 999px;
+  color: var(--bandink);
+  text-decoration: none;
+}
+.langs a:hover {
+  color: var(--bandink);
+  background: color-mix(in srgb, var(--bandink) 22%, transparent);
+}
+.langs a[aria-current="page"] {
+  background: var(--bandink);
+  color: var(--band);
+  font-weight: 700;
+}

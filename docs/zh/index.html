@@ -1,0 +1,1062 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>mcp-browser-dev-tools：一次工具调用完成整个浏览器任务</title>
+    <meta
+      name="description"
+      content="面向浏览器操作的 MCP 服务器：AI 智能体在一次工具调用中发送一整串点击、输入、等待和检查，在你的 Chrome、Edge 或 Firefox 中执行，还能无需轮询地等待页面变化。演示、基准测试和安装方法。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_CN" />
+    <meta
+      property="og:title"
+      content="mcp-browser-dev-tools：一次工具调用完成整个浏览器任务"
+    />
+    <meta
+      property="og:description"
+      content="一个 MCP 服务器，让 Claude Code、Codex 等智能体以更少的往返使用真实的浏览器。"
+    />
+    <meta
+      property="og:image"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/images/demo-run-steps.jpg"
+    />
+    <meta
+      property="og:url"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/zh/"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link
+      rel="alternate"
+      hreflang="en"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/"
+    />
+    <link
+      rel="alternate"
+      hreflang="ja"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/ja/"
+    />
+    <link
+      rel="alternate"
+      hreflang="zh-Hans"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/zh/"
+    />
+    <link
+      rel="alternate"
+      hreflang="x-default"
+      href="https://hinaser.github.io/mcp-browser-dev-tools/"
+    />
+    <script src="../js/lang.js"></script>
+    <link rel="stylesheet" href="../css/intro.css" />
+    <link rel="stylesheet" href="../css/lang.css" />
+  </head>
+  <body>
+    <header class="band top">
+      <div class="wrap">
+        <div class="topbar">
+          <p class="eyebrow">mcp-browser-dev-tools</p>
+          <nav class="langs" aria-label="语言">
+            <a href="../?lang=en" lang="en" hreflang="en" data-lang="en"
+              >English</a
+            ><a href="../ja/?lang=ja" lang="ja" hreflang="ja" data-lang="ja"
+              >日本語</a
+            ><a
+              href="./?lang=zh"
+              lang="zh-Hans"
+              hreflang="zh-Hans"
+              data-lang="zh"
+              aria-current="page"
+              >中文</a
+            >
+          </nav>
+        </div>
+        <div class="hero">
+          <div>
+            <h1>一次工具调用，<br />完成整个浏览器任务</h1>
+            <p class="lead">
+              一个 MCP 服务器，让 Claude Code、Codex 等 AI
+              智能体在真实的浏览器（Chrome、Edge 或
+              Firefox）中工作。智能体把点击、输入、等待和检查作为一个序列发送，并在一次回复中拿回全部结果。与模型之间的往返更少，任务完成得更快。它不绑定任何网站：可以用于你自己的
+              Web 应用、资料调研，或排查行为异常的页面。
+            </p>
+            <p class="cta">
+              <a href="gallery.html">看看智能体用它完成的五个任务</a>
+            </p>
+          </div>
+          <div class="figs">
+            <div>
+              <b>16.8<small>s</small></b
+              ><span>每个任务的平均用时。Playwright MCP：23.4 s</span>
+            </div>
+            <div>
+              <b>5.5<small>轮</small></b
+              ><span>每个任务的模型轮数。Playwright MCP：7.6</span>
+            </div>
+            <div>
+              <b>3<small>种浏览器</small></b
+              ><span>Chrome、Edge 和 Firefox，同一套工具</span>
+            </div>
+          </div>
+        </div>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="../images/demo-run-steps.mp4"
+            poster="../images/demo-run-steps.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="demo-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="demo-cap">
+          一次 <code>run_steps</code> 调用完成注册：关闭延迟出现的 Cookie
+          横幅，填写表单并提交，然后等待确认码。左侧会随着执行逐一标记每个步骤，所有结果在一次回复中返回。为了便于观看，各个操作之间加了
+          650 ms 的 <code>sleep</code> 步骤；去掉这些步骤，同一调用约需 1.1
+          s。这是一次真实运行，由服务器自带的 <code>record_video</code> 录制。
+        </p>
+      </div>
+    </header>
+
+    <nav class="toc" aria-label="目录">
+      <a href="gallery.html">示例</a><a href="#flow">工作原理</a
+      ><a href="#features">功能</a><a href="#watch">监视页面</a
+      ><a href="#speed">实测</a><a href="#ask">怎么提问</a
+      ><a href="#install">安装</a><a href="#safety">安全</a
+      ><a href="#caveats">开始之前</a><a href="#more">文章</a>
+    </nav>
+
+    <section class="band flow" id="flow">
+      <div class="wrap">
+        <h2>发送整个任务，而不是一步一步来</h2>
+        <p class="prose">
+          智能体使用浏览器时，大部分时间花在往返上，而不是浏览器本身：每一步之后，模型都要读取结果再决定下一步，每一轮都要消耗思考时间和
+          token。有了
+          <code>run_steps</code
+          >，服务器接收整个序列（包括分支和等待），在浏览器中执行，然后只回复一次。
+        </p>
+        <figure>
+          <div class="scroller">
+            <svg
+              viewBox="0 0 1000 404"
+              role="img"
+              aria-label="左边是每次调用一步：click、type、click、wait_for 和 inspect_element 需要智能体与浏览器之间往返五次，模型在每次回复后思考。右边是 run_steps：同样的五个步骤放在一次调用中，在浏览器中依次执行，并在一次回复中返回。模型只思考一次。"
+            >
+              <defs>
+                <marker
+                  id="ah"
+                  viewBox="0 0 10 10"
+                  refX="9"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M0 0L10 5L0 10z" fill="currentColor" />
+                </marker>
+              </defs>
+              <g font-size="14" font-weight="700" fill="currentColor">
+                <text x="20" y="22">每次调用一步</text>
+                <text x="550" y="22">
+                  用 <tspan class="mono">run_steps</tspan> 完成整个任务
+                </text>
+              </g>
+              <path d="M500 8V396" stroke="currentColor" stroke-opacity=".18" />
+              <g fill="none" stroke="currentColor" stroke-width="1.4">
+                <rect x="20" y="40" width="150" height="44" rx="8" />
+                <rect x="300" y="40" width="150" height="44" rx="8" />
+                <rect x="550" y="40" width="150" height="44" rx="8" />
+                <rect x="830" y="40" width="150" height="44" rx="8" />
+              </g>
+              <path
+                d="M95 84V372M375 84V372M625 84V372M905 84V372"
+                fill="none"
+                stroke="currentColor"
+                stroke-opacity=".4"
+                stroke-dasharray="2 5"
+              />
+              <g
+                font-size="13"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                <text x="95" y="67">智能体</text>
+                <text x="375" y="67">浏览器</text>
+                <text x="625" y="67">智能体</text>
+                <text x="905" y="67">浏览器</text>
+              </g>
+
+              <!-- left: five round trips -->
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                marker-end="url(#ah)"
+              >
+                <path d="M95 112H373" />
+                <path d="M95 164H373" />
+                <path d="M95 216H373" />
+                <path d="M95 268H373" />
+                <path d="M95 320H373" />
+              </g>
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-dasharray="5 4"
+                marker-end="url(#ah)"
+              >
+                <path d="M375 132H97" />
+                <path d="M375 184H97" />
+                <path d="M375 236H97" />
+                <path d="M375 288H97" />
+                <path d="M375 340H97" />
+              </g>
+              <g font-size="12" fill="currentColor" text-anchor="middle">
+                <text x="235" y="105">
+                  <tspan class="mono">click</tspan> 关闭横幅
+                </text>
+                <text x="235" y="157">
+                  <tspan class="mono">type</tspan> 输入邮箱地址
+                </text>
+                <text x="235" y="209">
+                  <tspan class="mono">click</tspan> 点击注册按钮
+                </text>
+                <text x="235" y="261">
+                  <tspan class="mono">wait_for</tspan> 等待结果
+                </text>
+                <text x="235" y="313">
+                  <tspan class="mono">inspect_element</tspan> 读取消息
+                </text>
+              </g>
+              <g>
+                <circle cx="95" cy="148" r="5" class="think" />
+                <circle cx="95" cy="200" r="5" class="think" />
+                <circle cx="95" cy="252" r="5" class="think" />
+                <circle cx="95" cy="304" r="5" class="think" />
+                <circle cx="95" cy="356" r="5" class="think" />
+              </g>
+              <g
+                font-size="11"
+                fill="currentColor"
+                fill-opacity=".8"
+                text-anchor="end"
+              >
+                <text x="83" y="152">思考</text>
+                <text x="83" y="204">思考</text>
+                <text x="83" y="256">思考</text>
+                <text x="83" y="308">思考</text>
+                <text x="83" y="360">思考</text>
+              </g>
+              <text
+                x="235"
+                y="396"
+                font-size="14"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                5 个步骤，5 次往返
+              </text>
+
+              <!-- right: one round trip -->
+              <rect
+                x="898"
+                y="104"
+                width="14"
+                height="244"
+                rx="3"
+                class="act"
+              />
+              <path
+                d="M625 112H896"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                marker-end="url(#ah)"
+              />
+              <path
+                d="M898 340H627"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-dasharray="5 4"
+                marker-end="url(#ah)"
+              />
+              <g font-size="12" fill="currentColor" text-anchor="middle">
+                <text x="762" y="105">
+                  <tspan class="mono">run_steps</tspan> 带上全部 5 个步骤
+                </text>
+                <text x="762" y="333">
+                  每个步骤的结果，以及 <tspan class="mono">changes</tspan>
+                </text>
+              </g>
+              <g font-size="12" fill="currentColor" text-anchor="end">
+                <text x="886" y="152">
+                  <tspan class="mono">if</tspan> 出现横幅就
+                  <tspan class="mono">click</tspan>
+                </text>
+                <text x="886" y="188">
+                  <tspan class="mono">type</tspan> 输入邮箱地址
+                </text>
+                <text x="886" y="224">
+                  <tspan class="mono">click</tspan> 点击注册按钮
+                </text>
+                <text x="886" y="260">
+                  <tspan class="mono">wait_for</tspan> 成功或出错
+                </text>
+                <text x="886" y="296">
+                  <tspan class="mono">inspect_element</tspan> 读取消息
+                </text>
+              </g>
+              <circle cx="625" cy="356" r="5" class="think" />
+              <text
+                x="613"
+                y="360"
+                font-size="11"
+                fill="currentColor"
+                fill-opacity=".8"
+                text-anchor="end"
+              >
+                思考
+              </text>
+              <text
+                x="765"
+                y="396"
+                font-size="14"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                5 个步骤，1 次往返
+              </text>
+
+              <circle
+                r="6"
+                class="tok a"
+                style="
+                  offset-path: path(
+                    &quot;M95 112H375V132H95V164H375V184H95V216H375V236H95V268H375V288H95V320H375V340H95&quot;
+                  );
+                "
+              />
+              <circle
+                r="6"
+                class="tok b"
+                style="offset-path: path(&quot;M625 112H905V340H625&quot;)"
+              />
+            </svg>
+          </div>
+          <figcaption class="cap">
+            实线箭头是调用，虚线箭头是回复，圆点是模型的轮次。同样的五个步骤，左边需要五次往返，右边只需一次。实测中，通过表单注册在六个模型上平均用了
+            3.8 轮，而 Playwright MCP 为 6.5 轮，Chrome DevTools MCP 为 8.2 轮。
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band alt" id="features">
+      <div class="wrap">
+        <h2>交出步骤，拿回发生了什么</h2>
+        <div class="grid2">
+          <div class="stack">
+            <div>
+              <div class="codehead">
+                <span>一次调用（<code>run_steps</code>）</span>
+              </div>
+              <pre>
+{ "sessionId": "chromium:1f0c…",
+  "steps": [
+    { "tool": "if", "arguments": {
+        "condition": { "selector": "text=Accept cookies" },
+        "then": [{ "tool": "click", "arguments": {
+            "selector": "text=Accept cookies" } }] } },
+    { "tool": "type", "arguments": {
+        "selector": "role=textbox[name=\"Email\"]",
+        "text": "ada@example.com" } },
+    { "tool": "click", "arguments": {
+        "selector": "role=button[name=\"Sign up\"]" } },
+    { "tool": "wait_for", "arguments": { "anyOf": [
+      { "selector": "#message", "textIncludes": "Welcome" },
+      { "selector": "#message", "textIncludes": "error" }
+    ] } },
+    { "tool": "inspect_element", "arguments": {
+        "selector": "#message" } }
+  ] }</pre>
+            </div>
+            <div>
+              <div class="codehead">
+                <span>回复中的 <code>changes</code></span>
+              </div>
+              <pre>
+"changes": {
+  "updated": [
+    "e7 checkbox \"Weekly digest\" checked",
+    "e8 combobox \"Language\" value=\"fr\""
+  ],
+  "text": [
+    "Settings revision: 1",
+    "Settings saved (revision 1)"
+  ]
+}</pre>
+              <p class="cap">
+                在一次调用中勾选复选框、选择语言并保存后得到的回复（<a
+                  href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#what-an-action-changed"
+                  >工具文档</a
+                >中的示例，英文）。
+              </p>
+            </div>
+          </div>
+          <div class="stack feat">
+            <div>
+              <h3>批量执行步骤（<code>run_steps</code>）</h3>
+              <p>
+                分支（<code>if</code>，例如“如果出现横幅就关闭”）、循环（<code>repeat</code>）和等待（<code>wait_for</code>）也都可以放进步骤里。等待可以在成功或出错中先出现的那一个时结束（<code>anyOf</code>）。不需要为了先看一眼再做决定而多一次往返。
+              </p>
+            </div>
+            <div>
+              <h3>知道发生了什么变化（<code>changes</code>）</h3>
+              <p>
+                点击或输入之后，等页面稳定下来，回复会列出出现、消失或改变的按钮和输入框，新的文字（比如错误提示或
+                toast），控制台错误，以及跳转后新页面上的控件。不需要再看一遍来确认。
+              </p>
+            </div>
+            <div>
+              <h3>从容应对真实页面</h3>
+              <p>
+                遮挡页面的横幅、尚未启用的按钮，操作会等它们过去。某一步失败时，回复会列出页面上的控件，下一次尝试就有据可依。
+              </p>
+            </div>
+            <div>
+              <h3>四种指定元素的方式</h3>
+              <p>
+                CSS
+                选择器、<code>text=</code>（可见文字）、<code>role=</code>（角色和可访问名称）、<code>name=</code>，或者
+                <code>get_snapshot</code> 给出的 ref。
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="grid3 feat">
+          <div>
+            <h3>一次读取多个页面（<code>run_tabs</code>）</h3>
+            <p>
+              做调研时，<code>read_text</code> 收集结果链接，<code
+                >run_tabs</code
+              >
+              同时打开并读取它们。耗时大约等于最慢的那个页面，某个标签页失败也不会影响其他标签页。
+            </p>
+          </div>
+          <div>
+            <h3>在你常用的浏览器里工作</h3>
+            <p>
+              除了启动浏览器，它还能连接到带调试端口运行的浏览器中的标签页（<code>attach_tab</code>），让智能体查看你已登录的页面。Chrome、Edge
+              和 Firefox 使用同一套工具。
+            </p>
+          </div>
+          <div>
+            <h3>随手可用的调试器</h3>
+            <p>
+              带堆栈的控制台消息、网络请求和 HAR 导出、Cookie
+              和存储、拦截和模拟请求（<code>set_network</code>），以及一次调用生成的调试报告。
+            </p>
+          </div>
+          <div>
+            <h3>录下它做了什么（<code>record_video</code>）</h3>
+            <p>
+              把智能体操作的标签页录成 MP4（Chrome 和 Edge，用 ffmpeg
+              编码）。本页的视频就是用它录制的。
+            </p>
+          </div>
+          <div>
+            <h3>精简的工具列表</h3>
+            <p>
+              列出的每个工具在每一轮都要消耗 token，所以服务器只列出 23
+              个核心工具和 <code>more_tools</code>，全部 50
+              个工具中的其余部分通过 <code>more_tools</code> 使用。<code
+                >run_steps</code
+              >
+              的步骤可以使用任何作用于标签页的工具。
+            </p>
+          </div>
+          <div>
+            <h3>监视页面（<code>watch</code>）</h3>
+            <p>
+              0.6.0
+              新功能：页面上出现某样东西（一条回复、一封邮件、一次完成的构建）时得到通知，无需轮询。<a
+                href="#watch"
+                >见下文</a
+              >。
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="watch">
+      <div class="wrap">
+        <h2>
+          等待页面变化，无需轮询
+          <span class="badge">0.6.0 新功能</span>
+        </h2>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="../images/demo-watch.mp4"
+            poster="../images/demo-watch.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="watch-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="watch-cap">
+          智能体在聊天标签页上设置一个 watch，等待来自 Grace
+          的消息。先来的一条机器人消息和一条 Sam 的消息不会被报告；Grace
+          的消息出现 0.11 s 后等待返回，并带回消息内容。这是一次真实运行，由
+          <code>record_video</code> 录制；消息来自演示用的聊天页面。
+        </p>
+        <div class="grid2 watch">
+          <div>
+            <p>
+              watch
+              会在页面每次变化时读取标签页，并把新出现的内容保存为事件。智能体设置
+              watch
+              时指定要找什么（这里是带发送者和正文的聊天消息），然后用一次调用等待下一个事件，事件一到就立即返回。设置
+              watch 时页面上已有的内容作为基线，不会触发；不满足
+              <code>where</code> 的条目会被排除。
+            </p>
+            <p>
+              详见<a
+                href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#watching-a-tab-across-calls"
+                >工具文档</a
+              >和<a
+                href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/watch-command.md"
+                ><code>watch</code> 命令</a
+              >（英文）。
+            </p>
+          </div>
+          <ul class="plain">
+            <li>
+              它只读取。设置为可操作的 watch
+              只有在服务器允许时才会点击和输入：<code
+                >MCP_BROWSER_ENABLE_WATCH_REACTIONS=1</code
+              >
+              时在它自己的后台标签页中，<code>=attached</code>
+              时也包括你连接的标签页。
+            </li>
+            <li>
+              指定 <code>"tab": "own"</code> 和
+              <code>url</code>
+              时，它会为自己打开一个后台标签页，智能体可以继续在其他标签页中工作。
+            </li>
+            <li>
+              没有智能体时，<code>mcp-browser-dev-tools watch</code>
+              可以在终端中做同样的事，每个事件输出一行
+              JSON。作为后台任务运行时，它可以在智能体忙于其他工作时告诉它收到了回复。
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="speed">
+      <div class="wrap">
+        <h2>三个服务器，同样的任务</h2>
+        <p class="prose">
+          六个模型（其中三个是 Claude）分别使用本服务器、Playwright MCP 和
+          Chrome DevTools
+          MCP，把六个浏览器任务各运行三次，每个服务器使用各自的无头 Chrome：共
+          324 次运行，全部通过。
+        </p>
+        <div class="tablescroll">
+          <table class="bench stackable">
+            <caption>
+              每个任务在六个模型上的平均值。每一列都是越低越好。各列的条形以该列的最大值为基准。
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">服务器</th>
+                <th scope="col">用时</th>
+                <th scope="col">轮数</th>
+                <th scope="col">成本</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="ours">
+                <th scope="row">mcp-browser-dev-tools<small>0.5.8</small></th>
+                <td data-l="用时">
+                  <span class="bar" style="--v: 0.718"
+                    ><i></i><b>16.8 s</b></span
+                  >
+                </td>
+                <td data-l="轮数">
+                  <span class="bar" style="--v: 0.663"><i></i><b>5.5</b></span>
+                </td>
+                <td data-l="成本">
+                  <span class="bar" style="--v: 0.792"
+                    ><i></i><b>$0.042</b></span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Playwright MCP<small>0.0.86</small></th>
+                <td data-l="用时">
+                  <span class="bar" style="--v: 1"><i></i><b>23.4 s</b></span>
+                </td>
+                <td data-l="轮数">
+                  <span class="bar" style="--v: 0.916"><i></i><b>7.6</b></span>
+                </td>
+                <td data-l="成本">
+                  <span class="bar" style="--v: 0.887"
+                    ><i></i><b>$0.047</b></span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Chrome DevTools MCP<small>1.14.0</small></th>
+                <td data-l="用时">
+                  <span class="bar" style="--v: 0.957"
+                    ><i></i><b>22.4 s</b></span
+                  >
+                </td>
+                <td data-l="轮数">
+                  <span class="bar" style="--v: 1"><i></i><b>8.3</b></span>
+                </td>
+                <td data-l="成本">
+                  <span class="bar" style="--v: 1"><i></i><b>$0.053</b></span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="grid3 feat">
+          <div>
+            <h3>优势在多步骤任务中</h3>
+            <p>
+              通过表单注册平均用了 3.8 轮（Playwright MCP 6.5，Chrome DevTools
+              MCP 8.2）。读取五个慢速页面用了 16.2 s、5.5 轮（Playwright MCP
+              34.6 s、8.8 轮）。
+            </p>
+          </div>
+          <div>
+            <h3>不相上下的地方</h3>
+            <p>
+              它在全部六个模型上用时最短，在其中五个上轮数最少，平均成本最低，在四个模型上成本也最低。在最短的两个任务上轮数持平；使用
+              Opus 5.5 和 Sonnet 5.5 时，Playwright MCP 的成本略低。
+            </p>
+          </div>
+          <div>
+            <h3>六个任务</h3>
+            <p>
+              藏在延迟出现的 Cookie
+              横幅后面的注册、重试后才会成功的付款、登录重定向之后的设置、读取五个慢速页面、在一排相同按钮中归档其中一行，以及切换视图后测量布局。只有页面记录了正确的结果，且智能体的回复包含页面显示的内容，才算通过。
+            </p>
+          </div>
+        </div>
+        <p class="cap">
+          每个模型和任务的结果，以及每次运行的记录，见<a
+            href="../comparison.html"
+            >对比页面</a
+          >（英文）。
+        </p>
+      </div>
+    </section>
+
+    <section class="band" id="ask">
+      <div class="wrap">
+        <h2>用平常的话提问</h2>
+        <p class="prose">
+          你不需要知道工具名称。直接请智能体做浏览器相关的工作：它会先准备好浏览器（复用带调试端口运行的浏览器，或者启动一个），然后自己选择工具。这里让模型回复一封邮件。
+        </p>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="../images/demo-mail.mp4"
+            poster="../images/demo-mail.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="mail-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="mail-cap">
+          Claude Code 中的 Claude Haiku 5.5 只使用本服务器的工具，找到 Grace
+          的邮件和其中给出的时间，回复说周五 10:00 可以，并确认邮件已发送：7
+          次工具调用（其中 4 次是 <code>run_steps</code>），8 轮，11.2
+          s，$0.003。左侧是它实际发出的调用。这是一次真实运行，三次录制中的第二次：另外两次中，它一次重试了出错的调用，另一次逐个发出调用。由
+          <code>record_video</code>
+          录制；网页邮箱是演示用的页面。另外四个任务见<a href="gallery.html"
+            >示例</a
+          >。
+        </p>
+        <ul class="asks">
+          <li>
+            “打开 example.com，看看控制台有没有错误”<small>控制台和网络</small>
+          </li>
+          <li>
+            “连接到我打开的标签页，查一下这个表单为什么提交不了”<small
+              >在你常用的浏览器中调试</small
+            >
+          </li>
+          <li>
+            “同时打开这五个 URL，把要点整理成表格”<small
+              ><code>run_tabs</code> 并排读取</small
+            >
+          </li>
+          <li>
+            “在预发布环境走一遍注册表单，告诉我确认页面显示了什么”<small
+              ><code>run_steps</code> 一次完成</small
+            >
+          </li>
+          <li>
+            “把这个流程按 1920×1080 录成 MP4”<small
+              ><code>set_viewport</code> 和 <code>record_video</code></small
+            >
+          </li>
+          <li>
+            “Grace 在 #release 回复时告诉我”<small><code>watch</code></small>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="band alt" id="install">
+      <div class="wrap grid2">
+        <div>
+          <h2>一条命令即可安装</h2>
+          <ol class="steps">
+            <li>准备 Node.js 24 或更高版本。</li>
+            <li>按右侧所示，在客户端中注册服务器。</li>
+            <li>
+              重启客户端。在 Claude Code 中，<code>/mcp</code> 应显示
+              <code>browser-devtools</code> 已连接（connected）。
+            </li>
+            <li>请它做一些浏览器相关的工作。</li>
+          </ol>
+          <p style="margin-top: 14px">
+            <code>MCP_BROWSER_USER_DATA_DIR</code>
+            是智能体专用浏览器配置文件所在的文件夹，与你日常使用的配置文件分开。请保留这个设置，原因见<a
+              href="#safety"
+              >安全</a
+            >。
+          </p>
+          <p>
+            <code>@latest</code> 让 npx
+            在客户端每次启动服务器时检查新版本。如果只想运行你检查过的版本，可以固定版本，例如
+            <code>mcp-browser-dev-tools@0.6.0</code>。
+          </p>
+          <p>
+            原生 Windows、使用 Windows 浏览器的 WSL，以及 Firefox，请参阅<a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
+              >配置</a
+            >和<a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/setup.md"
+              >安装设置</a
+            >（英文）。
+          </p>
+        </div>
+        <div class="stack">
+          <div>
+            <div class="codehead">
+              <span>Claude Code（macOS、Linux、WSL）</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="已复制"
+                data-failed="复制失败"
+                data-copy="c1"
+              >
+                复制
+              </button>
+            </div>
+            <pre class="wrapcode" id="c1">
+claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Claude Code（原生 Windows）</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="已复制"
+                data-failed="复制失败"
+                data-copy="c2"
+              >
+                复制
+              </button>
+            </div>
+            <pre class="wrapcode" id="c2">
+claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- cmd /c npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Codex</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="已复制"
+                data-failed="复制失败"
+                data-copy="c3"
+              >
+                复制
+              </button>
+            </div>
+            <pre class="wrapcode" id="c3">
+codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Cursor 及其他使用 <code>mcpServers</code> 的客户端</span
+              ><button
+                class="copy"
+                type="button"
+                data-done="已复制"
+                data-failed="复制失败"
+                data-copy="c4"
+              >
+                复制
+              </button>
+            </div>
+            <pre id="c4">
+{
+  "mcpServers": {
+    "browser-devtools": {
+      "command": "npx",
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
+      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
+    }
+  }
+}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="safety">
+      <div class="wrap">
+        <h2>智能体以配置文件中已登录的身份行事</h2>
+        <p class="prose">
+          这不是只读工具：它会在页面中点击、输入并运行
+          JavaScript。安装之前值得问的问题：
+        </p>
+        <div class="tablescroll">
+          <table class="qa stackable">
+            <thead>
+              <tr>
+                <th scope="col">问题</th>
+                <th scope="col">回答</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>它会使用我日常的登录状态吗？</td>
+                <td>
+                  把
+                  <code>MCP_BROWSER_USER_DATA_DIR</code>
+                  设为一个专用的配置文件后，智能体启动的浏览器就会使用该配置文件，你只需在其中登录希望它使用的网站。如果不设置，启动一个尚未运行的浏览器时，可能会以调试端口打开你日常的配置文件，而本机上的任何程序都能使用这个端口。这只是默认值，不是限制：智能体可以在调用中指定另一个配置文件夹。
+                </td>
+              </tr>
+              <tr>
+                <td>它会连接到其他机器上的浏览器吗？</td>
+                <td>
+                  只连接在本机上监听（环回地址）的浏览器，除非你设置了
+                  <code>MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1</code>，或通过 WSL
+                  中继启动。
+                </td>
+              </tr>
+              <tr>
+                <td>能禁止它在页面中运行脚本吗？</td>
+                <td>
+                  <code>MCP_BROWSER_ENABLE_EVAL=0</code> 会移除
+                  <code>evaluate_js</code>
+                  和条件中的脚本。这只是收窄工具范围，并不构成安全边界：其他工具仍然可以读取
+                  Cookie
+                  和存储，也可以导航到任何地方。要逐个批准调用，请使用客户端的工具权限设置。
+                </td>
+              </tr>
+              <tr>
+                <td>它会上传我的文件吗？</td>
+                <td>
+                  <code>upload_file</code>
+                  只会把服务器工作目录、临时目录以及你通过
+                  <code>MCP_BROWSER_UPLOAD_DIRS</code>
+                  添加的文件夹中的文件交给页面。工作目录由客户端决定，所以请让客户端在项目文件夹而不是主文件夹中启动服务器。
+                </td>
+              </tr>
+              <tr>
+                <td>它会把文件写到哪里？</td>
+                <td>
+                  截图、跟踪记录和视频保存到智能体指定的绝对路径，只有指定
+                  <code>overwrite: true</code> 时才会替换已有文件。在 Windows
+                  上，写成网络共享形式（<code>\\host\share\…</code>）的路径会被拒绝。
+                </td>
+              </tr>
+              <tr>
+                <td>它能打开我电脑上的文件吗？</td>
+                <td>
+                  除非你设置
+                  <code>MCP_BROWSER_ALLOW_FILE_URLS=1</code>，它不会打开
+                  <code>file://</code>
+                  页面，也不会连接显示本地文件的标签页。这是一道护栏，而不是沙箱。
+                </td>
+              </tr>
+              <tr>
+                <td>对话框会怎样？</td>
+                <td>
+                  连接标签页期间，服务器会应答其中的对话框，以免页面停住：<code
+                    >alert</code
+                  >
+                  和 <code>confirm</code> 会被接受，<code>prompt</code>
+                  会被关闭，你自己在该标签页中触发的对话框也一样，直到
+                  <code>set_dialog_answers</code> 另行指定。watch
+                  自己的标签页会关闭 <code>confirm</code>；当有 watch
+                  被设置为可在你连接的标签页中操作时，该标签页也是如此。
+                </td>
+              </tr>
+              <tr>
+                <td>watch 会操作页面吗？</td>
+                <td>
+                  只有当 watch 被设置为可操作、并且服务器允许时才会。设置
+                  <code>MCP_BROWSER_ENABLE_WATCH_REACTIONS=1</code>
+                  时，它可以在没有调用运行时，在自己的后台标签页中点击和输入。只有
+                  <code>=attached</code>
+                  才允许它也在你连接的标签页（可能是你正在使用的标签页）中操作，并且只在对该标签页的调用之间。否则它只读取。
+                </td>
+              </tr>
+              <tr>
+                <td>这个包可信吗？</td>
+                <td>
+                  它没有运行时依赖，也没有安装脚本。npm 版本由 GitHub Actions
+                  从签名标签构建，并附带 provenance。源代码以 MIT
+                  许可证公开，我们也公开了自己的<a
+                    href="../security-review.html"
+                    >安全审查</a
+                  >（英文）。请准确输入包名：存在名称相似的包。
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="caveats">
+      <div class="wrap">
+        <h2>开始之前</h2>
+        <div class="note">
+          <ul>
+            <li>
+              <strong>它不能替代自动化测试。</strong>确定性的端到端测试和 CI
+              更适合用
+              Playwright。它的用途是让智能体检查和操作一个正在运行的浏览器。
+            </li>
+            <li>
+              <strong>它操作过的标签页会被视为可见。</strong>在 Chrome 和 Edge
+              中，工具在某个标签页中点击或输入后，浏览器会把该标签页视为获得焦点，直到断开连接。因此后台标签页可能会把其中显示的内容标为已读。
+            </li>
+            <li>
+              <strong>稍后发生的变化不在 <code>changes</code> 中。</strong
+              >操作之后，服务器最多等待 2 s 让页面稳定（导航时为 10
+              s）。更晚发生的变化请用 <code>wait_for</code> 等待。
+            </li>
+            <li>
+              <strong>基准测试是我们自己做的。</strong>六个任务，在 0.5.8
+              上测得。在你自己的工作中，差距可能不同。
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="more">
+      <div class="wrap">
+        <h2>文章</h2>
+        <!-- Newest first. Add a page as one more <li> at the top, in all three languages. -->
+        <ul class="pages">
+          <li>
+            <a href="gallery.html">你可以让它做什么</a>
+            <p>
+              用平常的话提出的五个浏览器任务，每个都是 Claude Code 中的 Claude
+              Haiku 5.5
+              使用本服务器的一次真实运行：一封邮件、一个保存不了的表单、同时读五个页面、一次
+              CI 运行，以及一份三人的报名表。
+            </p>
+            <p class="meta">示例 · 2026-12-08</p>
+          </li>
+          <li>
+            <a href="../security-review.html" hreflang="en"
+              >安装它安全吗？你的智能体会发现什么</a
+            >
+            <p>
+              把 README
+              中的安全检查提示词交给两个编程智能体，在我们的正式版本和候选版本上进行了十三轮：它们发现了什么、修复了什么，以及它们仍会报告什么。
+            </p>
+            <p class="meta">安全审查 · 2026-12-08 更新 · 英文</p>
+          </li>
+          <li>
+            <a href="../codex-instructions.html" hreflang="en"
+              >Codex 会按每个工具把 MCP 服务器的 instructions 给模型看一遍</a
+            >
+            <p>
+              为什么较长的 MCP 服务器 instructions 会让 Codex
+              用户付出更多、Claude Code 有何不同，以及如何检查你自己的服务器。
+            </p>
+            <p class="meta">专题文章 · 2026-11-29 · 英文</p>
+          </li>
+          <li>
+            <a href="../comparison.html" hreflang="en">浏览器 MCP 服务器实测</a>
+            <p>
+              六个浏览器任务、六个模型和三个 MCP
+              服务器：mcp-browser-dev-tools、Playwright MCP 和 Chrome DevTools
+              MCP，外加使用 Claude 模型的
+              browser-use。用时、轮数和成本，附每次运行的记录。
+            </p>
+            <p class="meta">基准测试 · 2026-11-29 的运行 · 英文</p>
+          </li>
+        </ul>
+        <ul class="links">
+          <li>
+            <a href="https://github.com/Hinaser/mcp-browser-dev-tools">GitHub</a
+            ><small>源代码、issue 和 README</small>
+          </li>
+          <li>
+            <a href="https://www.npmjs.com/package/mcp-browser-dev-tools">npm</a
+            ><small>npmjs.com/package/mcp-browser-dev-tools</small>
+          </li>
+          <li>
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md"
+              >工具</a
+            ><small
+              >全部工具、定位方式和
+              <code>run_steps</code> 的完整说明（英文）</small
+            >
+          </li>
+          <li>
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
+              >配置</a
+            ><small>客户端、浏览器和配置文件、设置项（英文）</small>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <script src="../js/intro.js"></script>
+  </body>
+</html>
