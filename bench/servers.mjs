@@ -31,7 +31,7 @@ export const SERVERS = {
   "chrome-devtools-mcp": {
     title: "Chrome DevTools MCP",
     package: "chrome-devtools-mcp",
-    version: "1.14.0",
+    version: "1.15.0",
     // Opting out of Google's usage statistics changes no tool behavior.
     args: ({ cdpOrigin }) => [
       "--browserUrl",
@@ -44,7 +44,7 @@ export const SERVERS = {
   "browser-use": {
     title: "browser-use",
     pypi: "browser-use",
-    version: "1.0.8",
+    version: "1.0.9",
     bin: "browser-use",
     args: () => ["--cli-mcp"],
     // Telemetry off also makes its feedback tool send nothing. Each launch
