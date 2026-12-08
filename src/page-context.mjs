@@ -255,13 +255,14 @@ export function uploadResult(browserFamily, selector, files, extra = {}) {
 // f2e7, element e7 of frame f2. The server keeps the frame keys; a tool
 // given such a ref runs its page action in that frame, with the ref
 // rewritten to the frame's own e7, and shifts the points it reports by the
-// frame's position, so input lands where the element is.
+// frame's position, so input lands where the element is. The bare f2e7
+// the snapshot prints is the same ref as ref=f2e7.
 export const MAX_SNAPSHOT_FRAMES = 10;
 
 export function parseFrameRef(selector) {
   const match =
     typeof selector === "string"
-      ? selector.trim().match(/^ref=f(\d+)(e\d+)(\s+>>\s.*)?$/s)
+      ? selector.trim().match(/^(?:ref=)?f(\d+)(e\d+)(\s+>>\s.*)?$/s)
       : null;
   return match
     ? {
@@ -269,6 +270,16 @@ export function parseFrameRef(selector) {
         selector: `ref=${match[2]}${match[3] ?? ""}`,
       }
     : null;
+}
+
+// Whether a locator starts with a ref: ref=e3 or ref=f2e7, or the bare e3
+// or f2e7 the snapshot prints, alone or before >>. An element named e3 is
+// legal HTML but no real page's; css=e3 selects one by its tag.
+export function startsWithRef(selector) {
+  return (
+    typeof selector === "string" &&
+    /^\s*(?:ref=|(?:f\d+)?e\d+(?:\s+>>\s|\s*$))/.test(selector)
+  );
 }
 
 // Frame keys for one session, stable for a frame while it exists. Each

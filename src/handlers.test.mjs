@@ -143,6 +143,7 @@ test("handlers are validated before any step runs", async () => {
     await attempt(withStep(clickInside("ref=e3"))),
     /cannot be a ref/,
   );
+  assert.match(await attempt(withStep(clickInside("e3"))), /cannot be a ref/);
   assert.match(
     await attempt(
       withStep({
@@ -190,6 +191,7 @@ test("handlers are validated before any step runs", async () => {
   );
   assert.match(await attempt({ ...base, name: "Banner!" }), /name must be/);
   assert.match(await attempt({ ...base, items: "ref=e2" }), /not a ref/);
+  assert.match(await attempt({ ...base, items: "e2" }), /not a ref/);
   assert.match(
     await attempt({ ...base, where: { from: { includes: "a" } } }),
     /where\.from is not one of fields/,

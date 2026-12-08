@@ -12,6 +12,10 @@ release history retroactively.
 
 - `wait_for` on Chrome and Edge also checks its condition whenever the page says it may have changed, as the `watch` step and the `watch` tool already do, at most every 100 ms. An agent waiting a long time sets a slow `pollIntervalMs` (in recordings for the Pages gallery, Claude Haiku 5.5 chose 5000 every time), and the wait then answered seconds after the page changed. The interval stays as the fallback for changes the signal does not cover, and on Firefox.
 
+### Fixed
+
+- A ref given bare, as `get_snapshot` prints it (`e12`, or `f2e7` in a frame), is the same ref as `ref=e12`. It was read as a CSS type selector for an element named `e12`, which pages do not have: an action reported no match, and `wait_for` waited until its timeout. An element whose tag is named like a ref is selected with `css=e12`. In a recording for the Pages gallery, Claude Haiku 5.5 passed the bare ref of a heading to `wait_for` with a 30-minute timeout and was stopped after 5 minutes. A ref the page does not know now fails at once, as `ref=` did. Handler and `watch` selectors that may not be refs also refuse the bare form.
+
 ## [0.6.0] - 2026-12-08
 
 The page watcher, released under npm's `latest` dist-tag. It holds

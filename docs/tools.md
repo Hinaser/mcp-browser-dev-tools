@@ -98,7 +98,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
 
 Interaction and inspection tools accept these locator forms:
 
-- a ref from `get_snapshot` such as `ref=e12`
+- a ref from `get_snapshot` such as `ref=e12`, or `e12` alone as the snapshot prints it (`f2e7` for a frame ref); to select an element whose tag is named like a ref, write `css=e12`
 - CSS selectors such as `#app button.primary` or `css=.modal button`
 - visible-text lookup such as `text=Open settings`
 - role plus accessible name such as `role=button[name="Open settings"]`

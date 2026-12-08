@@ -8,6 +8,7 @@ import {
   prefixFrameReport,
   restoreFrameSelector,
   shiftFramePoints,
+  startsWithRef,
 } from "./page-context.mjs";
 
 test("frame refs name a frame and an element in it", () => {
@@ -24,6 +25,42 @@ test("frame refs name a frame and an element in it", () => {
   assert.equal(parseFrameRef("ref=e3"), null);
   assert.equal(parseFrameRef("#save"), null);
   assert.equal(parseFrameRef(undefined), null);
+  // The bare ref the snapshot prints is the same ref.
+  assert.deepEqual(parseFrameRef(" f2e17 "), {
+    frameKey: "f2",
+    selector: "ref=e17",
+  });
+  assert.deepEqual(parseFrameRef("f2e17 >> text=Pay"), {
+    frameKey: "f2",
+    selector: "ref=e17 >> text=Pay",
+  });
+  assert.equal(parseFrameRef("e3"), null);
+  assert.equal(parseFrameRef("f2e17.total"), null);
+});
+
+test("a locator starts with a ref, with ref= or bare as the snapshot prints it", () => {
+  for (const selector of [
+    "ref=e3",
+    " ref=f2e7 >> text=Pay",
+    "e3",
+    " e12 ",
+    "f2e7",
+    "e3 >> text=Save",
+  ]) {
+    assert.equal(startsWithRef(selector), true, selector);
+  }
+  for (const selector of [
+    "e3.total",
+    "e3 > span",
+    "#e3",
+    "section e3",
+    "text=e3",
+    "E3",
+    "",
+    undefined,
+  ]) {
+    assert.equal(startsWithRef(selector), false, String(selector));
+  }
 });
 
 test("frame keys stay with their frame and keep its next ref", () => {
