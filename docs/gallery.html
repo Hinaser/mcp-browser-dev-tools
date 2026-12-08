@@ -492,14 +492,23 @@ I opened each page in a background tab to read it, and those tabs closed after r
             <dl>
               <dt>What it did</dt>
               <dd>
-                Read the page, then waited in one <code>wait_for</code> call (15
-                s) until the pipeline no longer said "Running", and reported
-                each stage.
+                Read the page, then waited in one <code>wait_for</code> call
+                until the pipeline no longer said "Running", and reported each
+                stage. It asked for a check every 5 s (<code
+                  >pollIntervalMs</code
+                >
+                5000), but <code>wait_for</code> also checks when the page
+                changes, so it answered 0.1 s after the pipeline passed.
               </dd>
               <dt>Calls</dt>
-              <dd>5: 6 turns, 20.5 s, $0.002</dd>
+              <dd>5: 6 turns, 17.0 s, $0.003</dd>
             </dl>
-            <p class="take">Take 1 of 2; both waited the same way.</p>
+            <p class="take">
+              Take 1 of 2; both answered within half a second of the change.
+              Recorded with the <code>wait_for</code> of the next release, in
+              the repository but not yet on npm: with 0.6.0 the same wait
+              answered about 3 s late.
+            </p>
             <details>
               <summary>The calls and the answer, as text</summary>
               <ol>
@@ -510,7 +519,7 @@ I opened each page in a background tab to read it, and those tabs closed after r
                 <li><code>read_text</code></li>
               </ol>
               <pre class="answer">
-Pipeline #482 on `main` passed. The pipeline ran &quot;Ship the release notes&quot; and all three stages succeeded:
+Pipeline #482 on `main` passed. All three stages finished green:
 
 - **Build:** passed in 1m 12s
 - **Test:** passed in 3m 40s

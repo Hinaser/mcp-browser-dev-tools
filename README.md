@@ -20,7 +20,7 @@ Five errands asked in plain words, each one real run of Claude Haiku 5.5 in Clau
     <td width="33%" valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#compare"><img src="docs/images/gallery/compare.jpg" alt=""><br><b>Compare five pages at once</b></a><br>Opens five product pages together and returns a table. 7 s.</td>
   </tr>
   <tr>
-    <td valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#ci"><img src="docs/images/gallery/ci.jpg" alt=""><br><b>Wait for a CI run, then report</b></a><br>Waits until the pipeline finishes and says how each stage went. 20 s.</td>
+    <td valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#ci"><img src="docs/images/gallery/ci.jpg" alt=""><br><b>Wait for a CI run, then report</b></a><br>Waits until the pipeline finishes and says how each stage went. 17 s.</td>
     <td valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#register"><img src="docs/images/gallery/register.jpg" alt=""><br><b>Fill in a form for three people</b></a><br>Registers three attendees in two batches of steps. 11 s.</td>
     <td valign="top"><b><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html">See the gallery</a></b><br>Each card has the prompt as given, what the agent did, its calls, turns, time and cost, and which take it is.</td>
   </tr>
