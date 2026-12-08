@@ -85,12 +85,20 @@ export const TOOL_ANNOTATIONS = Object.freeze({
   more_tools: DESTRUCTIVE,
 });
 
-// A tool with its definition's annotations. A tool missing from the table is
-// an error, so a new tool cannot ship without a decision.
-export function annotated([name, tool]) {
-  const annotations = TOOL_ANNOTATIONS[name];
+// With MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS, launching takes any browser
+// flag, and some flags start programs: then these may lose data too.
+const UNSAFE_LAUNCH = new Set(["launch_browser", "ensure_browser"]);
+
+// A tool with its definition's annotations, for the server's config. A tool
+// missing from the table is an error, so a new tool cannot ship without a
+// decision.
+export function annotated([name, tool], config = {}) {
+  let annotations = TOOL_ANNOTATIONS[name];
   if (!annotations) {
     throw new Error(`${name} has no entry in TOOL_ANNOTATIONS`);
+  }
+  if (config.enableUnsafeLaunchArgs === true && UNSAFE_LAUNCH.has(name)) {
+    annotations = DESTRUCTIVE;
   }
   return [name, { ...tool, definition: { ...tool.definition, annotations } }];
 }

@@ -353,7 +353,7 @@ export class McpBrowserDevToolsServer {
                   : summarizeElement)(await tool.handler(...args)),
             },
       ])
-      .map(annotated);
+      .map((entry) => annotated(entry, this.config));
     const tools = all.filter(([name]) => !enabled || enabled.has(name));
     const hidden = new Map(
       all.filter(([name]) => enabled && !enabled.has(name)),
@@ -372,7 +372,7 @@ export class McpBrowserDevToolsServer {
       stepSchema: stepSchema(stepTools),
       conditionOptions: { expression: this.config.enableEvaluate },
     });
-    tools.push(annotated(runStepsTool(this.stepRunner)));
+    tools.push(annotated(runStepsTool(this.stepRunner), this.config));
     this.tabRunner = new TabRunner({
       stepRunner: this.stepRunner,
       browserAdapter: this.browserAdapter,
@@ -380,6 +380,7 @@ export class McpBrowserDevToolsServer {
     tools.push(
       annotated(
         runTabsTool(this.tabRunner, stepTools, this.config.browserFamily),
+        this.config,
       ),
     );
     if (hidden.size > 0) {
@@ -388,6 +389,7 @@ export class McpBrowserDevToolsServer {
           moreToolsTool(hidden, advertisedDefinition, (schema, args) =>
             this.withDefaultSession(schema, args),
           ),
+          this.config,
         ),
       );
     }

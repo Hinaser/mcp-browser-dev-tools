@@ -71,6 +71,27 @@ test("tools that read are read-only, and tools that act may be destructive", asy
   );
 });
 
+test("launching may lose data when it may take any browser flag", async () => {
+  const hints = async (env) =>
+    Object.fromEntries(
+      (await listedTools({ MCP_BROWSER_TOOLS: "all", ...env }))
+        .filter((tool) => /^(launch|ensure)_browser$/.test(tool.name))
+        .map((tool) => [tool.name, tool.annotations]),
+    );
+  assert.deepEqual(await hints({}), {
+    launch_browser: { destructiveHint: false },
+    ensure_browser: { destructiveHint: false },
+  });
+  // Some browser flags start programs.
+  assert.deepEqual(
+    await hints({ MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS: "1" }),
+    {
+      launch_browser: { destructiveHint: true },
+      ensure_browser: { destructiveHint: true },
+    },
+  );
+});
+
 test("a tool with no entry in the table is refused", () => {
   assert.throws(
     () => annotated(["new_tool", { definition: { name: "new_tool" } }]),
