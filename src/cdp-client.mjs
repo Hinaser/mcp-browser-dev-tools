@@ -3533,6 +3533,10 @@ export class CdpSessionManager {
       options,
       onPoll: hooks.onPoll,
       signal: hooks.signal,
+      // The page says when it may have changed, so a long interval does not
+      // make the wait late (see waitForPageCondition).
+      watchChanges: (onChange, watchOptions) =>
+        this.watchChanges(sessionId, onChange, watchOptions),
     });
   }
 

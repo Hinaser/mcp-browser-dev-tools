@@ -1006,6 +1006,35 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   );
 
   await t.test(
+    "wait_for hears of the change from the page, long before its interval",
+    async () => {
+      const sessionId = await open("/deploy?slow");
+      await call("click", { sessionId, selector: "#deploy" });
+      const clickedAt = Date.now();
+      // The page says Deployed three seconds after the click. By the clock
+      // alone the next check would come after ten.
+      const result = await call("wait_for", {
+        sessionId,
+        selector: "#status",
+        textEquals: "Deployed",
+        timeoutMs: 15000,
+        pollIntervalMs: 10000,
+      });
+      const tookMs = Date.now() - clickedAt;
+      assert.equal(result.matched, true);
+      assert.ok(tookMs >= 2500 && tookMs < 5000, `matched after ${tookMs} ms`);
+      // The page's own script sees nothing of the signal afterwards.
+      assert.equal(
+        await evaluate(
+          sessionId,
+          "Object.keys(window).filter((key) => /mcpBrowserDevToolsChange/i.test(key)).length",
+        ),
+        0,
+      );
+    },
+  );
+
+  await t.test(
     "watch hears of the change from the page, long before its interval",
     async () => {
       const sessionId = await open("/deploy");

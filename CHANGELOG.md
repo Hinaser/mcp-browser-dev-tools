@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- `wait_for` on Chrome and Edge also checks its condition whenever the page says it may have changed, as the `watch` step and the `watch` tool already do, at most every 100 ms. An agent waiting a long time sets a slow `pollIntervalMs` (in recordings for the Pages gallery, Claude Haiku 5.5 chose 5000 every time), and the wait then answered seconds after the page changed. The interval stays as the fallback for changes the signal does not cover, and on Firefox.
+
 ## [0.6.0] - 2026-12-08
 
 The page watcher, released under npm's `latest` dist-tag. It holds
