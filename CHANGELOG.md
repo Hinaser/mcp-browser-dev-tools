@@ -8,13 +8,19 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-09
+
+Tool definitions that say more about what each tool does and may change,
+and a new comparison run.
+
 ### Added
 
 - Every tool declares an MCP annotation of what it may change: `readOnlyHint` for the tools that only read, and `destructiveHint`, false or true, for the others. Clients may use them to approve or run calls; they are hints, not a security boundary. See [Tools](docs/tools.md).
 
 ### Changed
 
-- Fuller descriptions for `get_console_messages`, `get_network_requests`, `navigate`, `reload`, `evaluate_js`, `press_key`, and `scroll`: what each returns, what it leaves in place (reading the buffers does not clear them; a navigation ends the old refs), and when to use it. They were the lowest-rated tools in Glama's tool-description score. With the annotations, the default tool list grows from 17,785 to 19,777 characters.
+- Fuller descriptions for `get_console_messages`, `get_network_requests`, `navigate`, `reload`, `evaluate_js`, `press_key`, and `scroll`: what each returns, what it leaves in place (reading the buffers does not clear them; a navigation ends the old refs), and when to use it. They were the lowest-rated tools in Glama's tool-description score. With the annotations, the default tool list grows from 17,785 to 19,772 characters; in a benchmark against 0.6.1 with Sonnet 5.5 and Haiku 5.5, turns and cost per task stayed level.
+- The README's Measured section has a new comparison run on this release, against Playwright MCP 0.0.86 and Chrome DevTools MCP 1.15.0: 15.4 s, 5.1 turns, and $0.044 per task here, against 20.4 s, 7.6 turns, and $0.048, and 19.7 s, 7.7 turns, and $0.053.
 
 ## [0.6.1] - 2026-12-09
 
