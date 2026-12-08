@@ -8,6 +8,43 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-08
+
+The page watcher, released under npm's `latest` dist-tag. It holds
+everything in 0.6.0-beta.1 to 0.6.0-beta.7, described in their sections
+below, and the two fixes listed here. What is new since 0.5.9:
+
+- **Reacting during a call.** `run_steps` takes `handlers`, for things that
+  may appear while a batch runs, such as a cookie banner, and has a `watch`
+  step that waits for one of them.
+- **Watching across calls.** The `watch` tool, with `unwatch` and
+  `list_watches`, reads a tab whenever the page changes and keeps what is
+  new as events for the agent to pull. It works on a tab you attached or
+  on a background tab of its own, can be pinned to part of a site with
+  `urlPrefix`, and is used up by its first item unless armed with
+  `"once": false`. Firefox has the `watch` tool too, reading on a timer.
+- **Watching without an agent.** `mcp-browser-dev-tools watch <file>`
+  watches a page from a terminal and prints a JSON line for each thing that
+  happens. `watch --help` describes the file. The command can try a file
+  (`--dry-run`), reconnect when the tab or the browser goes, report what came
+  while it was stopped, and start a program the file names, only with
+  `--allow-exec` and the file's hash. Chrome and Edge only.
+- **Watches only read** unless the server is started with
+  `MCP_BROWSER_ENABLE_WATCH_REACTIONS`: `1` lets a watch armed to act click
+  and type in a background tab of its own, `attached` also in a tab you
+  attached, between the calls on that tab.
+- **Input to tabs that are not in front.** On Chrome and Edge, the first
+  click or typing in a tab asks the browser to treat it as focused, so input
+  arrives when the tab is in the background.
+- **Hardening.** Paths spelt as a Windows network share are refused for
+  captures, uploads and now profile folders; `upload_file` gives one error
+  for every path it will not read; several ways past the `file://` guard at
+  launch are closed. Every beta, and this release, was audited before it
+  was tagged.
+- **Beside the package**, the repository has an agent skill for the watcher
+  (`skills/browser-watch`) and an example program for a watch file's `on`
+  that tells you only what matters (`examples/watch-notify`).
+
 ### Security
 
 - On Windows, and from WSL, `launch_browser`, `ensure_browser` and `mcp-browser-dev-tools open --user-data-dir` refuse a profile folder spelt as a network share (`\\host\share\…`) or as a device, as named or once a leading `~/` is expanded, before anything looks at it. The server looked for the profile's lock file there and the browser opened the profile there, and either made Windows sign in to that host, which a page could have talked the agent into naming. Captures and uploads already refused that spelling. A drive letter mapped to a share, and the folder set in `MCP_BROWSER_USER_DATA_DIR`, are used as given.

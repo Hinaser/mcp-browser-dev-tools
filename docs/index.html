@@ -3,150 +3,1599 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>mcp-browser-dev-tools</title>
+    <title>mcp-browser-dev-tools: a whole browser task in one tool call</title>
     <meta
       name="description"
-      content="An MCP server for browser use: an AI agent sends a whole sequence of clicks, typing, waits, and checks in one tool call, in your Chrome, Edge, or Firefox. Benchmarks and write-ups."
+      content="An MCP server for browser use: an AI agent sends a whole sequence of clicks, typing, waits, and checks in one tool call, in your Chrome, Edge, or Firefox, and can wait for a page to change without polling. Demos, benchmarks, and how to install it."
     />
+    <meta property="og:type" content="website" />
+    <meta
+      property="og:title"
+      content="mcp-browser-dev-tools: a whole browser task in one tool call"
+    />
+    <meta
+      property="og:description"
+      content="An MCP server that lets Claude Code, Codex, and other agents work in a real browser with fewer round trips."
+    />
+    <meta
+      property="og:image"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/images/demo-run-steps.jpg"
+    />
+    <meta
+      property="og:url"
+      content="https://hinaser.github.io/mcp-browser-dev-tools/"
+    />
+    <meta name="twitter:card" content="summary_large_image" />
     <style>
+      /* layout: band (claim, numbers, demo) > contents > the round trip >
+         what it does > watch > measured > asking > install > safety >
+         caveats > write-ups and links */
       :root {
-        color-scheme: light dark;
+        color-scheme: light;
         --bg: #ffffff;
-        --text: #1f2328;
-        --muted: #59636e;
-        --line: #d1d9e0;
-        --link: #0969da;
+        --ink: #13222b;
+        --mut: #4d5f6b;
+        --line: #d5dfe3;
+        --card: #f0f6f6;
+        --band: #0b5d64;
+        --bandink: #eefaf8;
+        --acc: #c2410c;
+        --ours: #0b7f87;
+        --other: #82939d;
+        --warn: #fdf1e8;
+        --code: #0e1a21;
+        --codeink: #d8e6ea;
+        --f-body:
+          ui-sans-serif, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+        --f-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       }
       @media (prefers-color-scheme: dark) {
         :root {
-          --bg: #0d1117;
-          --text: #f0f6fc;
-          --muted: #9198a1;
-          --line: #3d444d;
-          --link: #4493f8;
+          color-scheme: dark;
+          --bg: #0c1519;
+          --ink: #e6eef0;
+          --mut: #9cb0b8;
+          --line: #22333a;
+          --card: #121f25;
+          --band: #0a3d43;
+          --bandink: #e9f7f5;
+          --acc: #ff8a5c;
+          --ours: #2bb0b7;
+          --other: #5d6d75;
+          --warn: #2a1d16;
+          --code: #081014;
+          --codeink: #d8e6ea;
         }
       }
       * {
         box-sizing: border-box;
+        min-width: 0;
+      }
+      html {
+        scroll-padding-top: 16px;
       }
       body {
         margin: 0;
         background: var(--bg);
-        color: var(--text);
-        font:
-          17px/1.65 ui-sans-serif,
-          -apple-system,
-          "Segoe UI",
-          Helvetica,
-          Arial,
-          sans-serif;
+        color: var(--ink);
+        font: 16px/1.7 var(--f-body);
+        overflow-x: clip;
       }
-      main {
-        max-width: 720px;
-        margin: 0 auto;
-        padding: 48px 24px 96px;
-      }
-      a {
-        color: var(--link);
+      h1,
+      h2,
+      h3 {
+        line-height: 1.25;
+        margin: 0;
+        text-wrap: balance;
       }
       h1 {
-        font-size: 2rem;
-        line-height: 1.25;
-        margin: 0 0 12px;
+        font-size: clamp(30px, 4.2vw, 48px);
+        font-weight: 800;
+        letter-spacing: -0.01em;
       }
       h2 {
-        font-size: 1.3rem;
-        margin: 44px 0 4px;
+        font-size: clamp(23px, 2.6vw, 30px);
+        font-weight: 700;
+        margin-bottom: 14px;
       }
-      .links {
-        color: var(--muted);
-        margin: 0;
+      h3 {
+        font-size: 17px;
+        font-weight: 700;
+        margin-bottom: 4px;
+      }
+      p {
+        margin: 0 0 12px;
+      }
+      a {
+        color: inherit;
+        text-decoration-color: var(--ours);
+        text-underline-offset: 3px;
+      }
+      a:hover {
+        color: var(--ours);
+      }
+      :focus-visible {
+        outline: 2px solid var(--acc);
+        outline-offset: 2px;
+      }
+      img,
+      video {
+        max-width: 100%;
+        height: auto;
+        display: block;
       }
       code {
-        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-family: var(--f-mono);
         font-size: 0.88em;
+        overflow-wrap: anywhere;
+      }
+      .band {
+        padding: clamp(32px, 4.5vw, 64px) max(5vw, 16px);
+      }
+      .wrap {
+        max-width: 1240px;
+        margin: 0 auto;
+      }
+      .prose {
+        max-width: 46em;
+      }
+      .alt {
+        background: var(--card);
+      }
+      .cap {
+        font-size: 14px;
+        line-height: 1.65;
+        color: var(--mut);
+        margin: 12px 0 0;
+        max-width: 62em;
+      }
+
+      /* the top band */
+      .top {
+        background: var(--band);
+        color: var(--bandink);
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: minmax(0, 7fr) minmax(0, 4fr);
+        gap: clamp(20px, 4vw, 56px);
+        align-items: end;
+      }
+      .eyebrow {
+        font: 700 15px/1 var(--f-mono);
+        margin: 0 0 16px;
+        opacity: 0.85;
+      }
+      .lead {
+        font-size: 18px;
+        margin: 18px 0 0;
+        max-width: 40em;
+      }
+      .figs {
+        display: grid;
+        gap: 10px;
+      }
+      .figs div {
+        background: color-mix(in srgb, var(--bandink) 10%, transparent);
+        border-radius: 8px;
+        padding: 10px 14px;
+        display: grid;
+        grid-template-columns: 7.4em minmax(0, 1fr);
+        column-gap: 10px;
+        align-items: center;
+      }
+      .figs b {
+        font: 800 clamp(26px, 3vw, 34px) / 1.1 var(--f-body);
+        white-space: nowrap;
+      }
+      .figs b small {
+        font: 500 14px var(--f-body);
+        margin-left: 3px;
+      }
+      .figs span {
+        font-size: 14px;
+        line-height: 1.5;
+      }
+      .shot {
+        margin: 30px 0 0;
+        border-radius: 10px;
+        overflow: hidden;
+        box-shadow: 0 12px 32px rgba(3, 20, 24, 0.35);
+        background: #0d1117;
+        aspect-ratio: 1240 / 563;
+      }
+      .shot video {
+        width: 100%;
+      }
+      .top .cap {
+        color: color-mix(in srgb, var(--bandink) 82%, transparent);
+      }
+      .top .cap code {
+        color: var(--bandink);
+      }
+
+      /* contents */
+      nav.toc {
+        display: flex;
+        gap: 22px;
+        padding: 10px max(5vw, 16px);
+        border-bottom: 1px solid var(--line);
+        font-size: 15px;
+        white-space: nowrap;
+        overflow-x: auto;
+      }
+      nav.toc a {
+        text-decoration: none;
+        flex: none;
+      }
+
+      /* the round trip */
+      .flow figure {
+        margin: 18px 0 0;
+      }
+      .flow .scroller {
+        overflow-x: auto;
+      }
+      .flow svg {
+        display: block;
+        width: 100%;
+        min-width: 760px;
+        height: auto;
+        color: var(--ink);
+        font-family: var(--f-body);
+      }
+      .flow .mono {
+        font-family: var(--f-mono);
+      }
+      .flow .act {
+        fill: var(--ours);
+      }
+      .flow .think {
+        fill: var(--mut);
+        stroke: var(--bg);
+        stroke-width: 2;
+      }
+      .tok {
+        display: none;
+        fill: var(--acc);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        @supports (offset-path: path("M0 0H1")) {
+          .tok {
+            display: inline;
+          }
+          .tok.a {
+            animation: tok-a 10s linear infinite;
+          }
+          .tok.b {
+            animation: tok-b 10s linear infinite;
+          }
+        }
+      }
+      @keyframes tok-a {
+        from {
+          offset-distance: 0%;
+        }
+        to {
+          offset-distance: 100%;
+        }
+      }
+      @keyframes tok-b {
+        0% {
+          offset-distance: 0%;
+        }
+        26% {
+          offset-distance: 100%;
+        }
+        100% {
+          offset-distance: 100%;
+        }
+      }
+
+      /* grids */
+      .grid2 {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: clamp(20px, 3vw, 40px);
+      }
+      .grid3 {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: clamp(18px, 2.6vw, 32px);
+        margin-top: clamp(24px, 3vw, 38px);
+      }
+      .feat p {
+        color: var(--mut);
+        font-size: 15px;
+        margin: 0;
+      }
+      .stack {
+        display: grid;
+        gap: 18px;
+        align-content: start;
+      }
+
+      /* code */
+      pre {
+        background: var(--code);
+        color: var(--codeink);
+        border-radius: 8px;
+        padding: 14px 16px;
+        font: 12.5px/1.65 var(--f-mono);
+        margin: 0;
+        overflow-x: auto;
+        white-space: pre;
+      }
+      pre.wrapcode {
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      .codehead {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+        margin: 0 0 6px;
+        font-size: 14px;
+        color: var(--mut);
+      }
+      .copy {
+        font: 13px var(--f-body);
+        padding: 6px 14px;
+        min-height: 34px;
+        border-radius: 6px;
+        border: 1px solid var(--line);
+        background: var(--bg);
+        color: var(--ink);
+        cursor: pointer;
+        flex: none;
+      }
+      .copy:hover {
+        border-color: var(--ours);
+      }
+
+      /* watch */
+      #watch .shot {
+        margin-top: 18px;
+        box-shadow: 0 8px 24px rgba(3, 20, 24, 0.18);
+      }
+      .watch {
+        margin-top: 26px;
+      }
+      .watch p,
+      .watch li {
+        font-size: 15px;
+      }
+      .badge {
+        display: inline-block;
+        font: 700 12px/1 var(--f-body);
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--bg);
+        background: var(--ours);
+        border-radius: 4px;
+        padding: 4px 7px;
+        vertical-align: 0.35em;
+        margin-left: 2px;
+      }
+      ul.plain {
+        margin: 0 0 14px;
+        padding-left: 1.2em;
+        font-size: 15px;
+      }
+      ul.plain li {
+        margin-bottom: 8px;
+      }
+
+      /* comparison table, with a bar in each cell */
+      .tablescroll {
+        overflow-x: auto;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        font-size: 15px;
+      }
+      caption {
+        caption-side: bottom;
+        text-align: left;
+        font-size: 13px;
+        color: var(--mut);
+        padding-top: 10px;
+      }
+      th,
+      td {
+        text-align: left;
+        vertical-align: top;
+        padding: 10px 12px;
+        border-bottom: 1px solid var(--line);
+      }
+      thead th {
+        font-size: 13px;
+        color: var(--mut);
+        font-weight: 500;
+      }
+      .bench tbody th {
+        font: 500 14px/1.5 var(--f-mono);
+        width: 25%;
+        vertical-align: middle;
+      }
+      .bench tbody th small {
+        display: block;
+        font: 400 12px var(--f-body);
+        color: var(--mut);
+      }
+      .bench td {
+        vertical-align: middle;
+        width: 25%;
+      }
+      .bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        border-left: 1px solid var(--other);
+        padding: 3px 0;
+      }
+      .bar i {
+        display: block;
+        height: 14px;
+        flex: 0 0 calc((100% - 5.4em) * var(--v));
+        background: var(--other);
+        border-radius: 0 4px 4px 0;
+      }
+      .bar b {
+        font: 500 14px var(--f-mono);
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+      }
+      .ours .bar i {
+        background: var(--ours);
+      }
+      .ours .bar b,
+      .bench .ours th {
+        font-weight: 700;
+      }
+      .qa td:first-child {
+        font-weight: 700;
+        width: 30%;
+      }
+
+      /* asking */
+      .asks {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+        gap: 12px;
+      }
+      .asks li {
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 12px 14px;
+        font-size: 15px;
+        line-height: 1.6;
+      }
+      .asks small {
+        display: block;
+        color: var(--mut);
+        font-size: 13px;
+        margin-top: 4px;
+      }
+
+      /* steps, caveats, links */
+      ol.steps {
+        padding-left: 1.4em;
+        margin: 0;
+      }
+      ol.steps li {
+        margin-bottom: 8px;
+      }
+      .note {
+        background: var(--warn);
+        padding: 18px 22px;
+        border-radius: 10px;
+      }
+      .note ul {
+        margin: 0;
+        padding-left: 1.2em;
+      }
+      .note li {
+        margin-bottom: 8px;
+      }
+      .note li:last-child {
+        margin-bottom: 0;
       }
       .pages {
         list-style: none;
         padding: 0;
         margin: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+        gap: 12px;
       }
       .pages li {
-        padding: 18px 0;
-        border-bottom: 1px solid var(--line);
+        background: var(--bg);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 14px 16px;
       }
       .pages a {
-        font-weight: 600;
-        font-size: 1.08rem;
+        font-weight: 700;
       }
       .pages p {
         margin: 4px 0 0;
+        font-size: 15px;
+        color: var(--mut);
       }
       .pages .meta {
-        color: var(--muted);
-        font-size: 0.9rem;
+        font-size: 13px;
+      }
+      .links {
+        list-style: none;
+        margin: 26px 0 0;
+        padding: 0;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+        gap: 6px 28px;
+        font-size: 15px;
+      }
+      .links small {
+        color: var(--mut);
+        display: block;
+        font-size: 13px;
+        overflow-wrap: anywhere;
+      }
+
+      @media (max-width: 900px) {
+        .hero {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .figs {
+          grid-template-columns: repeat(
+            auto-fit,
+            minmax(min(100%, 230px), 1fr)
+          );
+        }
+        .grid3 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 640px) {
+        .grid2,
+        .grid3 {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        table {
+          font-size: 14px;
+        }
+        .stackable thead {
+          display: none;
+        }
+        .stackable tr {
+          display: grid;
+          padding-block: 10px;
+          border-bottom: 1px solid var(--line);
+        }
+        .stackable th,
+        .stackable td {
+          border: 0;
+          padding: 3px 0;
+          width: auto;
+        }
+        .qa td:first-child {
+          width: auto;
+        }
+        .bench td {
+          display: grid;
+          grid-template-columns: 5em minmax(0, 1fr);
+          align-items: center;
+        }
+        .bench td::before {
+          content: attr(data-l);
+          font-size: 12.5px;
+          color: var(--mut);
+        }
       }
     </style>
   </head>
   <body>
-    <main>
-      <h1>mcp-browser-dev-tools</h1>
-      <p>
-        An MCP server for browser use. An AI agent sends a whole sequence of
-        clicks, typing, waits, and checks in one tool call and gets every result
-        back together, in your Chrome, Edge, or Firefox.
-      </p>
-      <p>
-        Against Playwright MCP and Chrome DevTools MCP, on six browser tasks
-        with six models, it took the least time with every model and the fewest
-        turns with five of the six: 16.8 s and 5.5 turns per task on average,
-        against 23.4 s and 7.6 turns with Playwright MCP and 22.4 s and 8.3
-        turns with Chrome DevTools MCP.
-        <a href="comparison.html">The full comparison</a> has every run's
-        record.
-      </p>
-      <p class="links">
-        <a href="https://github.com/Hinaser/mcp-browser-dev-tools">GitHub</a> ·
-        <a href="https://www.npmjs.com/package/mcp-browser-dev-tools">npm</a> ·
-        <code>npx -y mcp-browser-dev-tools@latest serve</code>
-      </p>
+    <header class="band top">
+      <div class="wrap">
+        <div class="hero">
+          <div>
+            <p class="eyebrow">mcp-browser-dev-tools</p>
+            <h1>A whole browser task in one tool call</h1>
+            <p class="lead">
+              An MCP server that lets Claude Code, Codex, and other AI agents
+              work in a real browser: Chrome, Edge, or Firefox. The agent sends
+              clicks, typing, waits, and checks as one sequence and gets every
+              result back in one reply. Fewer round trips with the model, so the
+              task is done sooner. It is not tied to any site: point it at your
+              own web app, at research, or at a page that misbehaves.
+            </p>
+          </div>
+          <div class="figs">
+            <div>
+              <b>16.8<small>s</small></b
+              ><span>per task on average. Playwright MCP: 23.4 s</span>
+            </div>
+            <div>
+              <b>5.5<small>turns</small></b
+              ><span>of the model per task. Playwright MCP: 7.6</span>
+            </div>
+            <div>
+              <b>3<small>browsers</small></b
+              ><span>Chrome, Edge, and Firefox, with the same tools</span>
+            </div>
+          </div>
+        </div>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="images/demo-run-steps.mp4"
+            poster="images/demo-run-steps.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="demo-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="demo-cap">
+          A sign-up in one <code>run_steps</code> call: close a cookie banner
+          that shows up late, fill in the form, submit it, and wait for the
+          confirmation code. Each step is marked on the left as it runs, and one
+          reply comes back with every result. The call has a 650 ms
+          <code>sleep</code> step between the actions so that you can follow
+          them; without them the same call takes about 1.1 s. A real run,
+          recorded with the server's own <code>record_video</code>.
+        </p>
+      </div>
+    </header>
 
-      <h2>Pages</h2>
-      <!-- Newest first. Add a page as one more <li> at the top. -->
-      <ul class="pages">
-        <li>
-          <a href="security-review.html"
-            >Is it safe to install? What your agent finds</a
-          >
-          <p>
-            The README's safety-check prompt, run by two coding agents on four
-            releases: what they found, what was fixed, and what they will still
-            report.
+    <nav class="toc" aria-label="Contents">
+      <a href="#flow">How it works</a><a href="#features">What it does</a
+      ><a href="#watch">Watch a page</a><a href="#speed">Measured</a
+      ><a href="#ask">Asking</a><a href="#install">Install</a
+      ><a href="#safety">Safety</a><a href="#caveats">Before you start</a
+      ><a href="#more">Write-ups</a>
+    </nav>
+
+    <section class="band flow" id="flow">
+      <div class="wrap">
+        <h2>Send the whole task, not one step at a time</h2>
+        <p class="prose">
+          When an agent uses a browser, most of the time goes to the round
+          trips, not to the browser: after each step the model reads the result
+          and decides the next one, and every turn costs thinking time and
+          tokens. With <code>run_steps</code> the server takes the whole
+          sequence, branches and waits included, carries it out in the browser,
+          and replies once.
+        </p>
+        <figure>
+          <div class="scroller">
+            <svg
+              viewBox="0 0 1000 404"
+              role="img"
+              aria-label="Left, one step per call: click, type, click, wait_for and inspect_element take five round trips between the agent and the browser, and the model thinks after each reply. Right, run_steps: the same five steps go in one call, run one after another in the browser, and come back in one reply. The model thinks once."
+            >
+              <defs>
+                <marker
+                  id="ah"
+                  viewBox="0 0 10 10"
+                  refX="9"
+                  refY="5"
+                  markerWidth="7"
+                  markerHeight="7"
+                  orient="auto-start-reverse"
+                >
+                  <path d="M0 0L10 5L0 10z" fill="currentColor" />
+                </marker>
+              </defs>
+              <g font-size="14" font-weight="700" fill="currentColor">
+                <text x="20" y="22">One step per call</text>
+                <text x="550" y="22">
+                  <tspan class="mono">run_steps</tspan> for the whole task
+                </text>
+              </g>
+              <path d="M500 8V396" stroke="currentColor" stroke-opacity=".18" />
+              <g fill="none" stroke="currentColor" stroke-width="1.4">
+                <rect x="20" y="40" width="150" height="44" rx="8" />
+                <rect x="300" y="40" width="150" height="44" rx="8" />
+                <rect x="550" y="40" width="150" height="44" rx="8" />
+                <rect x="830" y="40" width="150" height="44" rx="8" />
+              </g>
+              <path
+                d="M95 84V372M375 84V372M625 84V372M905 84V372"
+                fill="none"
+                stroke="currentColor"
+                stroke-opacity=".4"
+                stroke-dasharray="2 5"
+              />
+              <g
+                font-size="13"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                <text x="95" y="67">Agent</text>
+                <text x="375" y="67">Browser</text>
+                <text x="625" y="67">Agent</text>
+                <text x="905" y="67">Browser</text>
+              </g>
+
+              <!-- left: five round trips -->
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                marker-end="url(#ah)"
+              >
+                <path d="M95 112H373" />
+                <path d="M95 164H373" />
+                <path d="M95 216H373" />
+                <path d="M95 268H373" />
+                <path d="M95 320H373" />
+              </g>
+              <g
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-dasharray="5 4"
+                marker-end="url(#ah)"
+              >
+                <path d="M375 132H97" />
+                <path d="M375 184H97" />
+                <path d="M375 236H97" />
+                <path d="M375 288H97" />
+                <path d="M375 340H97" />
+              </g>
+              <g font-size="12" fill="currentColor" text-anchor="middle">
+                <text x="235" y="105">
+                  <tspan class="mono">click</tspan> close the banner
+                </text>
+                <text x="235" y="157">
+                  <tspan class="mono">type</tspan> the email address
+                </text>
+                <text x="235" y="209">
+                  <tspan class="mono">click</tspan> the sign-up button
+                </text>
+                <text x="235" y="261">
+                  <tspan class="mono">wait_for</tspan> the result
+                </text>
+                <text x="235" y="313">
+                  <tspan class="mono">inspect_element</tspan> read the message
+                </text>
+              </g>
+              <g>
+                <circle cx="95" cy="148" r="5" class="think" />
+                <circle cx="95" cy="200" r="5" class="think" />
+                <circle cx="95" cy="252" r="5" class="think" />
+                <circle cx="95" cy="304" r="5" class="think" />
+                <circle cx="95" cy="356" r="5" class="think" />
+              </g>
+              <g
+                font-size="11"
+                fill="currentColor"
+                fill-opacity=".8"
+                text-anchor="end"
+              >
+                <text x="83" y="152">thinks</text>
+                <text x="83" y="204">thinks</text>
+                <text x="83" y="256">thinks</text>
+                <text x="83" y="308">thinks</text>
+                <text x="83" y="360">thinks</text>
+              </g>
+              <text
+                x="235"
+                y="396"
+                font-size="14"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                5 steps, 5 round trips
+              </text>
+
+              <!-- right: one round trip -->
+              <rect
+                x="898"
+                y="104"
+                width="14"
+                height="244"
+                rx="3"
+                class="act"
+              />
+              <path
+                d="M625 112H896"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                marker-end="url(#ah)"
+              />
+              <path
+                d="M898 340H627"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.4"
+                stroke-dasharray="5 4"
+                marker-end="url(#ah)"
+              />
+              <g font-size="12" fill="currentColor" text-anchor="middle">
+                <text x="762" y="105">
+                  <tspan class="mono">run_steps</tspan> with all 5 steps
+                </text>
+                <text x="762" y="333">
+                  every step's result, and <tspan class="mono">changes</tspan>
+                </text>
+              </g>
+              <g font-size="12" fill="currentColor" text-anchor="end">
+                <text x="886" y="152">
+                  <tspan class="mono">if</tspan> a banner shows,
+                  <tspan class="mono">click</tspan>
+                </text>
+                <text x="886" y="188">
+                  <tspan class="mono">type</tspan> the email address
+                </text>
+                <text x="886" y="224">
+                  <tspan class="mono">click</tspan> the sign-up button
+                </text>
+                <text x="886" y="260">
+                  <tspan class="mono">wait_for</tspan> success or an error
+                </text>
+                <text x="886" y="296">
+                  <tspan class="mono">inspect_element</tspan> read the message
+                </text>
+              </g>
+              <circle cx="625" cy="356" r="5" class="think" />
+              <text
+                x="613"
+                y="360"
+                font-size="11"
+                fill="currentColor"
+                fill-opacity=".8"
+                text-anchor="end"
+              >
+                thinks
+              </text>
+              <text
+                x="765"
+                y="396"
+                font-size="14"
+                font-weight="700"
+                fill="currentColor"
+                text-anchor="middle"
+              >
+                5 steps, 1 round trip
+              </text>
+
+              <circle
+                r="6"
+                class="tok a"
+                style="
+                  offset-path: path(
+                    &quot;M95 112H375V132H95V164H375V184H95V216H375V236H95V268H375V288H95V320H375V340H95&quot;
+                  );
+                "
+              />
+              <circle
+                r="6"
+                class="tok b"
+                style="offset-path: path(&quot;M625 112H905V340H625&quot;)"
+              />
+            </svg>
+          </div>
+          <figcaption class="cap">
+            Solid arrows are calls, dashed arrows replies, and dots the model's
+            turns. The same five steps take five round trips on the left and one
+            on the right. Measured, a sign-up through a form took 3.8 turns on
+            average over six models, against 6.5 with Playwright MCP and 8.2
+            with Chrome DevTools MCP.
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="band alt" id="features">
+      <div class="wrap">
+        <h2>Hand over the steps, get back what happened</h2>
+        <div class="grid2">
+          <div class="stack">
+            <div>
+              <div class="codehead">
+                <span>One call (<code>run_steps</code>)</span>
+              </div>
+              <pre>
+{ "sessionId": "chromium:1f0c…",
+  "steps": [
+    { "tool": "if", "arguments": {
+        "condition": { "selector": "text=Accept cookies" },
+        "then": [{ "tool": "click", "arguments": {
+            "selector": "text=Accept cookies" } }] } },
+    { "tool": "type", "arguments": {
+        "selector": "role=textbox[name=\"Email\"]",
+        "text": "ada@example.com" } },
+    { "tool": "click", "arguments": {
+        "selector": "role=button[name=\"Sign up\"]" } },
+    { "tool": "wait_for", "arguments": { "anyOf": [
+      { "selector": "#message", "textIncludes": "Welcome" },
+      { "selector": "#message", "textIncludes": "error" }
+    ] } },
+    { "tool": "inspect_element", "arguments": {
+        "selector": "#message" } }
+  ] }</pre>
+            </div>
+            <div>
+              <div class="codehead">
+                <span><code>changes</code> in a reply</span>
+              </div>
+              <pre>
+"changes": {
+  "updated": [
+    "e7 checkbox \"Weekly digest\" checked",
+    "e8 combobox \"Language\" value=\"fr\""
+  ],
+  "text": [
+    "Settings revision: 1",
+    "Settings saved (revision 1)"
+  ]
+}</pre>
+              <p class="cap">
+                The reply to ticking a box, choosing a language, and saving, in
+                one call (the example in the
+                <a
+                  href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#what-an-action-changed"
+                  >tool docs</a
+                >).
+              </p>
+            </div>
+          </div>
+          <div class="stack feat">
+            <div>
+              <h3>Batch the steps (<code>run_steps</code>)</h3>
+              <p>
+                Branches (<code>if</code>), such as "close the banner if it
+                shows", loops (<code>repeat</code>), and waits
+                (<code>wait_for</code>) go in the steps too. A wait can end on
+                whichever comes first, success or an error (<code>anyOf</code>).
+                No round trip just to look before deciding.
+              </p>
+            </div>
+            <div>
+              <h3>Learn what changed (<code>changes</code>)</h3>
+              <p>
+                After a click or typing, once the page settles, the reply lists
+                the buttons and fields that appeared, disappeared, or changed,
+                new text such as an error or a toast, console errors, and after
+                a navigation the new page's controls. No second look to confirm.
+              </p>
+            </div>
+            <div>
+              <h3>Calm on real pages</h3>
+              <p>
+                Actions wait out a covering banner or a button that is not
+                enabled yet. When a step fails, the reply lists the page's
+                controls, so the next try is an informed one.
+              </p>
+            </div>
+            <div>
+              <h3>Four ways to name an element</h3>
+              <p>
+                CSS selectors, <code>text=</code> (the visible text),
+                <code>role=</code> (a role and accessible name), and
+                <code>name=</code>, or a ref from <code>get_snapshot</code>.
+              </p>
+            </div>
+          </div>
+        </div>
+        <div class="grid3 feat">
+          <div>
+            <h3>Read many pages at once (<code>run_tabs</code>)</h3>
+            <p>
+              For research, <code>read_text</code> collects the result links and
+              <code>run_tabs</code> opens them all at once and reads them. It
+              takes about as long as the slowest page, and a tab that fails does
+              not stop the others.
+            </p>
+          </div>
+          <div>
+            <h3>Work in the browser you use</h3>
+            <p>
+              Besides launching a browser, it attaches to tabs of one running
+              with a debugging port (<code>attach_tab</code>), so the agent can
+              look at a page you are signed in to. Chrome, Edge, and Firefox,
+              with the same tools.
+            </p>
+          </div>
+          <div>
+            <h3>A debugger at hand</h3>
+            <p>
+              Console messages with stack traces, network requests and HAR
+              export, cookies and storage, blocking and mocking requests
+              (<code>set_network</code>), and a debug report in one call.
+            </p>
+          </div>
+          <div>
+            <h3>Record what it does (<code>record_video</code>)</h3>
+            <p>
+              The tab the agent drives, as an MP4 (Chrome and Edge, encoded with
+              ffmpeg). The videos on this page were recorded with it.
+            </p>
+          </div>
+          <div>
+            <h3>A short tool list</h3>
+            <p>
+              Every listed tool costs tokens on every turn, so the server lists
+              23 core tools and <code>more_tools</code>, which reaches the rest
+              of the 50. A <code>run_steps</code> step can use any tool that
+              works on a tab.
+            </p>
+          </div>
+          <div>
+            <h3>Watch a page (<code>watch</code>)</h3>
+            <p>
+              New in 0.6.0: be told when something appears on a page, such as a
+              reply, a mail, or a finished build, without polling.
+              <a href="#watch">See it below</a>.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="watch">
+      <div class="wrap">
+        <h2>
+          Wait for a page to change, without polling
+          <span class="badge">new in 0.6.0</span>
+        </h2>
+        <figure class="shot">
+          <video
+            class="demo"
+            src="images/demo-watch.mp4"
+            poster="images/demo-watch.jpg"
+            width="1240"
+            height="563"
+            autoplay
+            muted
+            loop
+            playsinline
+            controls
+            aria-describedby="watch-cap"
+          ></video>
+        </figure>
+        <p class="cap" id="watch-cap">
+          The agent arms a watch on a chat tab for a message from Grace, then
+          waits. A message from a bot and one from Sam come first and are not
+          reported; the wait returns 0.11 s after Grace's message, with her
+          text. A real run, recorded with <code>record_video</code>; the
+          messages come from the demo's own chat page.
+        </p>
+        <div class="grid2 watch">
+          <div>
+            <p>
+              A watch reads a tab each time the page changes and keeps what is
+              new as events. The agent arms it with what to look for, here chat
+              messages with their sender and text, and then waits for the next
+              event in one call, which returns as soon as one comes. What the
+              page shows when the watch is armed is the baseline and does not
+              fire, and items that do not pass <code>where</code> are left out.
+            </p>
+            <p>
+              More in the
+              <a
+                href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md#watching-a-tab-across-calls"
+                >tool docs</a
+              >
+              and the
+              <a
+                href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/watch-command.md"
+                ><code>watch</code> command</a
+              >.
+            </p>
+          </div>
+          <ul class="plain">
+            <li>
+              It only reads. A watch armed to act clicks and types only when the
+              server allows it:
+              <code>MCP_BROWSER_ENABLE_WATCH_REACTIONS=1</code> in a background
+              tab of its own, <code>=attached</code> also in a tab you attached.
+            </li>
+            <li>
+              With <code>"tab": "own"</code> and a <code>url</code>, it opens a
+              background tab for itself, and the agent goes on working in other
+              tabs.
+            </li>
+            <li>
+              Without an agent, <code>mcp-browser-dev-tools watch</code> does
+              the same from a terminal and prints a JSON line per event. Run as
+              a background task, it tells an agent about a reply while the agent
+              does other work.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="speed">
+      <div class="wrap">
+        <h2>The same tasks on three servers</h2>
+        <p class="prose">
+          Six models, three of them Claude, ran six browser tasks three times
+          each with this server, Playwright MCP, and Chrome DevTools MCP, each
+          server with its own headless Chrome: 324 runs, all passed.
+        </p>
+        <div class="tablescroll">
+          <table class="bench stackable">
+            <caption>
+              Per task, average over the six models. Lower is better in every
+              column. Each column's bars are scaled to its largest value.
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Server</th>
+                <th scope="col">Time</th>
+                <th scope="col">Turns</th>
+                <th scope="col">Cost</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="ours">
+                <th scope="row">mcp-browser-dev-tools<small>0.5.8</small></th>
+                <td data-l="Time">
+                  <span class="bar" style="--v: 0.718"
+                    ><i></i><b>16.8 s</b></span
+                  >
+                </td>
+                <td data-l="Turns">
+                  <span class="bar" style="--v: 0.663"><i></i><b>5.5</b></span>
+                </td>
+                <td data-l="Cost">
+                  <span class="bar" style="--v: 0.792"
+                    ><i></i><b>$0.042</b></span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Playwright MCP<small>0.0.86</small></th>
+                <td data-l="Time">
+                  <span class="bar" style="--v: 1"><i></i><b>23.4 s</b></span>
+                </td>
+                <td data-l="Turns">
+                  <span class="bar" style="--v: 0.916"><i></i><b>7.6</b></span>
+                </td>
+                <td data-l="Cost">
+                  <span class="bar" style="--v: 0.887"
+                    ><i></i><b>$0.047</b></span
+                  >
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">Chrome DevTools MCP<small>1.14.0</small></th>
+                <td data-l="Time">
+                  <span class="bar" style="--v: 0.957"
+                    ><i></i><b>22.4 s</b></span
+                  >
+                </td>
+                <td data-l="Turns">
+                  <span class="bar" style="--v: 1"><i></i><b>8.3</b></span>
+                </td>
+                <td data-l="Cost">
+                  <span class="bar" style="--v: 1"><i></i><b>$0.053</b></span>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="grid3 feat">
+          <div>
+            <h3>The lead is in the multi-step tasks</h3>
+            <p>
+              A sign-up through a form took 3.8 turns on average (Playwright MCP
+              6.5, Chrome DevTools MCP 8.2). Reading five slow pages took 16.2 s
+              and 5.5 turns (Playwright MCP 34.6 s and 8.8 turns).
+            </p>
+          </div>
+          <div>
+            <h3>Where it is level</h3>
+            <p>
+              It took the least time with all six models, the fewest turns with
+              five of them, and cost the least on average and with four. On the
+              two shortest tasks the turns are level, and with Opus 5.5 and
+              Sonnet 5.5 Playwright MCP cost slightly less.
+            </p>
+          </div>
+          <div>
+            <h3>The six tasks</h3>
+            <p>
+              A sign-up behind a late cookie banner, a payment that fails until
+              retried, settings behind a login redirect, five slow pages to
+              read, one row to archive among identical buttons, and a layout to
+              measure after a view switch. A run passes only if the page
+              recorded the right outcome and the agent's reply has what the page
+              showed.
+            </p>
+          </div>
+        </div>
+        <p class="cap">
+          Every model and task, and every run's record, are on the
+          <a href="comparison.html">comparison page</a>.
+        </p>
+      </div>
+    </section>
+
+    <section class="band" id="ask">
+      <div class="wrap">
+        <h2>Ask in plain words</h2>
+        <p class="prose">
+          You don't need the tool names. Ask your agent for browser work: it
+          gets a browser ready first, reusing one that runs with a debugging
+          port or launching one, and then picks its own tools.
+        </p>
+        <ul class="asks">
+          <li>
+            "Open example.com and check the console for errors"<small
+              >Console and network</small
+            >
+          </li>
+          <li>
+            "Attach to the tab I have open and find out why this form won't
+            submit"<small>Debugging in the browser you use</small>
+          </li>
+          <li>
+            "Open these five URLs at once and put the key points in a
+            table"<small><code>run_tabs</code> reads them side by side</small>
+          </li>
+          <li>
+            "Go through the sign-up form on staging and tell me what the
+            confirmation page says"<small
+              ><code>run_steps</code> in one go</small
+            >
+          </li>
+          <li>
+            "Record this flow at 1920×1080 as an MP4"<small
+              ><code>set_viewport</code> and <code>record_video</code></small
+            >
+          </li>
+          <li>
+            "Tell me when Grace replies in #release"<small
+              ><code>watch</code></small
+            >
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="band alt" id="install">
+      <div class="wrap grid2">
+        <div>
+          <h2>Install it with one command</h2>
+          <ol class="steps">
+            <li>Have Node.js 24 or later.</li>
+            <li>Register the server with your client, as on the right.</li>
+            <li>
+              Restart the client. In Claude Code, <code>/mcp</code> should show
+              <code>browser-devtools</code> as connected.
+            </li>
+            <li>Ask for some browser work.</li>
+          </ol>
+          <p style="margin-top: 14px">
+            <code>MCP_BROWSER_USER_DATA_DIR</code> is the folder for the agent's
+            own browser profile, apart from your everyday one. Keep it: see
+            <a href="#safety">Safety</a> for why.
           </p>
-          <p class="meta">Security review · 2026-11-29</p>
-        </li>
-        <li>
-          <a href="codex-instructions.html"
-            >Codex shows the model your MCP server's instructions once per
-            tool</a
-          >
           <p>
-            Why long MCP server instructions cost Codex users more, what Claude
-            Code does differently, and how to check your own server.
+            <code>@latest</code> makes npx check for a new release each time the
+            client starts the server. To run only a version you have checked,
+            pin it, such as <code>mcp-browser-dev-tools@0.6.0</code>.
           </p>
-          <p class="meta">Write-up · 2026-11-29</p>
-        </li>
-        <li>
-          <a href="comparison.html">Browser MCP servers, measured</a>
           <p>
-            Six browser tasks, six models, and three MCP servers:
-            mcp-browser-dev-tools, Playwright MCP, and Chrome DevTools MCP, plus
-            browser-use with the Claude models. Time, turns, and cost, with
-            every run's record.
+            For native Windows, WSL with a Windows browser, and Firefox, see
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
+              >Configuration</a
+            >
+            and
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/setup.md"
+              >Setup</a
+            >.
           </p>
-          <p class="meta">Benchmark · runs of 2026-11-29</p>
-        </li>
-      </ul>
-    </main>
+        </div>
+        <div class="stack">
+          <div>
+            <div class="codehead">
+              <span>Claude Code (macOS, Linux, WSL)</span
+              ><button class="copy" type="button" data-copy="c1">Copy</button>
+            </div>
+            <pre class="wrapcode" id="c1">
+claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Claude Code (native Windows)</span
+              ><button class="copy" type="button" data-copy="c2">Copy</button>
+            </div>
+            <pre class="wrapcode" id="c2">
+claude mcp add browser-devtools --scope user -e MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- cmd /c npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Codex</span
+              ><button class="copy" type="button" data-copy="c3">Copy</button>
+            </div>
+            <pre class="wrapcode" id="c3">
+codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-profile -- npx -y mcp-browser-dev-tools@latest serve</pre>
+          </div>
+          <div>
+            <div class="codehead">
+              <span>Cursor and other <code>mcpServers</code> clients</span
+              ><button class="copy" type="button" data-copy="c4">Copy</button>
+            </div>
+            <pre id="c4">
+{
+  "mcpServers": {
+    "browser-devtools": {
+      "command": "npx",
+      "args": ["-y", "mcp-browser-dev-tools@latest", "serve"],
+      "env": { "MCP_BROWSER_USER_DATA_DIR": "~/.mcp-browser-profile" }
+    }
+  }
+}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="safety">
+      <div class="wrap">
+        <h2>The agent acts as whoever the profile is signed in as</h2>
+        <p class="prose">
+          This is not a read-only tool: it clicks, types, and runs JavaScript in
+          the page. The questions worth asking before you install it:
+        </p>
+        <div class="tablescroll">
+          <table class="qa stackable">
+            <thead>
+              <tr>
+                <th scope="col">Question</th>
+                <th scope="col">Answer</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Will it use my everyday sign-ins?</td>
+                <td>
+                  With <code>MCP_BROWSER_USER_DATA_DIR</code> set to a profile
+                  of its own, the browsers the agent launches use that profile,
+                  and you sign in there only to the sites it should use. Without
+                  it, launching a browser that is not running can open your
+                  everyday profile with a debugging port that any local program
+                  can use. It is the default, not a limit: the agent can name
+                  another profile folder in a call.
+                </td>
+              </tr>
+              <tr>
+                <td>Will it connect to a browser on another machine?</td>
+                <td>
+                  Only to browsers listening on this machine (loopback), unless
+                  you set <code>MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1</code> or
+                  start it with the WSL relay.
+                </td>
+              </tr>
+              <tr>
+                <td>Can I keep it from running scripts in the page?</td>
+                <td>
+                  <code>MCP_BROWSER_ENABLE_EVAL=0</code> removes
+                  <code>evaluate_js</code> and the scripts in conditions. That
+                  narrows the tools rather than drawing a security boundary: the
+                  other tools still read cookies and storage and can navigate
+                  anywhere. To approve each call, use your client's tool
+                  permissions.
+                </td>
+              </tr>
+              <tr>
+                <td>Can it upload my files?</td>
+                <td>
+                  <code>upload_file</code> gives a page files only from the
+                  server's working directory, the temp directory, and folders
+                  you add with <code>MCP_BROWSER_UPLOAD_DIRS</code>. Your client
+                  picks the working directory, so have it start the server in a
+                  project folder, not your home folder.
+                </td>
+              </tr>
+              <tr>
+                <td>Where does it write files?</td>
+                <td>
+                  Screenshots, traces, and videos go to the absolute path the
+                  agent names, and replace an existing file only with
+                  <code>overwrite: true</code>. On Windows, a path spelt as a
+                  network share (<code>\\host\share\…</code>) is refused.
+                </td>
+              </tr>
+              <tr>
+                <td>Can it open files on my computer?</td>
+                <td>
+                  It does not open <code>file://</code> pages or attach to tabs
+                  showing a local file, unless you set
+                  <code>MCP_BROWSER_ALLOW_FILE_URLS=1</code>. A guardrail, not a
+                  sandbox.
+                </td>
+              </tr>
+              <tr>
+                <td>What happens to dialogs?</td>
+                <td>
+                  While a tab is attached, the server answers its dialogs so
+                  that the page does not stop: <code>alert</code> and
+                  <code>confirm</code> are accepted and <code>prompt</code> is
+                  dismissed, also the ones you raise in that tab yourself, until
+                  <code>set_dialog_answers</code> says otherwise. A watch's own
+                  tab dismisses a <code>confirm</code>, and so does a tab you
+                  attached while a watch is armed to act in it.
+                </td>
+              </tr>
+              <tr>
+                <td>Does a watch act on the page?</td>
+                <td>
+                  Only if the watch is armed to act and the server allows it.
+                  With <code>MCP_BROWSER_ENABLE_WATCH_REACTIONS=1</code> it may
+                  click and type in a background tab of its own, while no call
+                  is running. Only <code>=attached</code> also lets it act in a
+                  tab you attached, which may be one you are using, between the
+                  calls on that tab. Otherwise it only reads.
+                </td>
+              </tr>
+              <tr>
+                <td>Can I trust the package?</td>
+                <td>
+                  It has no runtime dependencies and no install scripts. npm
+                  releases are built by GitHub Actions from signed tags, with
+                  provenance. The source is public under the MIT license, and we
+                  publish our own
+                  <a href="security-review.html">security review</a>. Type the
+                  name exactly: similarly named packages exist.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section class="band alt" id="caveats">
+      <div class="wrap">
+        <h2>Before you start</h2>
+        <div class="note">
+          <ul>
+            <li>
+              <strong>It does not replace automated tests.</strong> For
+              deterministic end-to-end tests and CI, Playwright is the better
+              choice. This is for letting an agent inspect and operate a live
+              browser.
+            </li>
+            <li>
+              <strong>Tabs it acts in read as visible.</strong> On Chrome and
+              Edge, once a tool has clicked or typed in a tab, the browser
+              treats that tab as focused until it is detached. A tab in the
+              background may then mark what it shows as read.
+            </li>
+            <li>
+              <strong>Late changes are not in <code>changes</code>.</strong>
+              After an action the server waits at most 2 s for the page to
+              settle (10 s for a navigation). Wait for anything later with
+              <code>wait_for</code>.
+            </li>
+            <li>
+              <strong>The benchmark is ours.</strong> Six tasks, measured on
+              0.5.8. Your own work may show a different gap.
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="more">
+      <div class="wrap">
+        <h2>Write-ups</h2>
+        <!-- Newest first. Add a page as one more <li> at the top. -->
+        <ul class="pages">
+          <li>
+            <a href="security-review.html"
+              >Is it safe to install? What your agent finds</a
+            >
+            <p>
+              The README's safety-check prompt, given to two coding agents in
+              twelve rounds on our releases and release candidates: what they
+              found, what was fixed, and what they will still report.
+            </p>
+            <p class="meta">Security review · updated 2026-12-06</p>
+          </li>
+          <li>
+            <a href="codex-instructions.html"
+              >Codex shows the model your MCP server's instructions once per
+              tool</a
+            >
+            <p>
+              Why long MCP server instructions cost Codex users more, what
+              Claude Code does differently, and how to check your own server.
+            </p>
+            <p class="meta">Write-up · 2026-11-29</p>
+          </li>
+          <li>
+            <a href="comparison.html">Browser MCP servers, measured</a>
+            <p>
+              Six browser tasks, six models, and three MCP servers:
+              mcp-browser-dev-tools, Playwright MCP, and Chrome DevTools MCP,
+              plus browser-use with the Claude models. Time, turns, and cost,
+              with every run's record.
+            </p>
+            <p class="meta">Benchmark · runs of 2026-11-29</p>
+          </li>
+        </ul>
+        <ul class="links">
+          <li>
+            <a href="https://github.com/Hinaser/mcp-browser-dev-tools">GitHub</a
+            ><small>Source, issues, and the README</small>
+          </li>
+          <li>
+            <a href="https://www.npmjs.com/package/mcp-browser-dev-tools">npm</a
+            ><small>npmjs.com/package/mcp-browser-dev-tools</small>
+          </li>
+          <li>
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/tools.md"
+              >Tools</a
+            ><small
+              >Every tool, locators, and <code>run_steps</code> in full</small
+            >
+          </li>
+          <li>
+            <a
+              href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/configuration.md"
+              >Configuration</a
+            ><small>Clients, browsers and profiles, settings</small>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <script>
+      {
+        // Copy buttons.
+        for (const button of document.querySelectorAll(".copy")) {
+          button.addEventListener("click", async () => {
+            const text =
+              document.getElementById(button.dataset.copy)?.textContent ?? "";
+            try {
+              await navigator.clipboard.writeText(text.trim());
+              button.textContent = "Copied";
+            } catch {
+              button.textContent = "Copy failed";
+            }
+            setTimeout(() => {
+              button.textContent = "Copy";
+            }, 1600);
+          });
+        }
+        // The demos play by themselves, unless motion is reduced.
+        const still = matchMedia("(prefers-reduced-motion: reduce)");
+        const apply = () => {
+          for (const video of document.querySelectorAll("video.demo")) {
+            if (still.matches) {
+              video.pause();
+            } else {
+              video.play().catch(() => {});
+            }
+          }
+        };
+        apply();
+        still.addEventListener("change", apply);
+      }
+    </script>
   </body>
 </html>

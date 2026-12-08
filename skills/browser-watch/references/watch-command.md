@@ -26,7 +26,7 @@ A JSON object, at most 64 KB. Any field not listed here is refused, so a misspel
 | `urlPrefix`               | Read only pages at or under this URL's path.                                     |
 | `ready`, `readyTimeoutMs` | What to wait for before the first reading. No `expression`.                      |
 | `afterGap`                | `"baseline"` (default) or `"fire"`: see below.                                   |
-| `on`                      | Programs to start for the lines: see below. From 0.6.0-beta.4.                   |
+| `on`                      | Programs to start for the lines: see below.                                      |
 
 ```json
 {
@@ -118,8 +118,6 @@ A file whose steps `click`, `hover`, `type` or `select` does not start without `
 This flag is the user's to give. Show them the file and what it will click.
 
 ## Running a program
-
-_From 0.6.0-beta.4._
 
 ```json
 "on": {

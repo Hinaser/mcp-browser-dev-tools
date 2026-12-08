@@ -24,7 +24,7 @@ Two rules of thumb:
 - **Prefer the shortest-lived one that does the job.** A handler ends with its call and leaves nothing behind. A watcher from a terminal outlives the conversation, so the user should know it is running.
 - **The `watch` tool answers only when you pull.** It suits a watch you check on between the calls you make anyway. To be told while you wait for the user or between turns, nothing from the MCP server can wake you: if your client runs commands in the background and tells you what they print or when they end (Claude Code's `Monitor` tool, or a background Bash task), run the command there ([below](#from-a-background-task)).
 
-Availability: `handlers` and the `watch` step need version 0.6.0-beta.1 or later, the `watch` tool and the command 0.6.0-beta.2, and the command's `--dry-run`, `--reconnect`, `"afterGap"` and `watch ls | stop | rm` 0.6.0-beta.3. `"on"` (running a program), `watch stop --now` and reactions on an attached tab need 0.6.0-beta.4. If a field is refused as unknown, the installed server is older: say so instead of guessing another spelling.
+Availability: everything here needs version 0.6.0 or later. If a field is refused as unknown, the installed server is older: say so instead of guessing another spelling.
 
 The `watch`, `unwatch` and `list_watches` tools are often not in the listed tools. Call them through `more_tools`: `{ "name": "watch", "arguments": { ... } }`.
 
@@ -147,7 +147,7 @@ Arm it, keep the `cursor`, and pull when you like:
 - **Give `ready`** whenever the list may not have rendered yet. A list that is read while empty becomes the baseline, and then everything in it is "new".
 - Each pull returns one event, or `timedOut`. Pass the returned `cursor` as the next `since`: that is what acknowledges the event. Pulling again with the old cursor returns the same event, so a lost reply costs nothing.
 - Events are a trigger firing (`trigger`, `fields`), a `fault`, `dropped`, or `ended`. Tell the user about faults and endings: a trigger that was turned off is a watch that has gone quiet for a reason.
-- **A watch is used up by its first item** (from 0.6.0-beta.5; before that it reported every item, and `once` is refused as unknown). The pull that returns the item says `"watching": false`; what else that reading found follows (two mails that arrived together are two events), then `ended: "once"`, and nothing needs an `unwatch`. That is right for "tell me when X happens".
+- **A watch is used up by its first item**. The pull that returns the item says `"watching": false`; what else that reading found follows (two mails that arrived together are two events), then `ended: "once"`, and nothing needs an `unwatch`. That is right for "tell me when X happens".
 - **Arm it with `"once": false` when every item matters** (each request mail, each failed build). Do not get there by arming a used-up watch again after each event: what arrived in between is part of the new baseline and is never reported.
 - **End a kept watch with `unwatch`** when the task is done. Any watch also ends by itself after 10 minutes without a pull, and when the server exits (which it does when its client closes), so it is no way to watch overnight: that is the command's job.
 - `list_watches` shows what is armed, which triggers are off, and whether a watch is `away`.
@@ -187,7 +187,7 @@ This is how you hear about a page while you wait for the user, without the user 
 
 - **For one thing** ("tell me when they reply"), a background task that exits with it: `mcp-browser-dev-tools watch thread.json --once --timeout 2h`. Exit 0 with an `event` line is the item; 124 is the timeout; 3 means it ended by itself, for the reason in its `ended` line (`"tab"`, `"faults"`, `"readings"`).
 - **For every item**, a monitor that turns each line into a notification: `mcp-browser-dev-tools watch thread.json --timeout 29m`, with `"afterGap": "fire"` in the file. A monitor is stopped after a while (Claude Code: 30 minutes at most), so the `--timeout`, a little shorter, lets the command end by itself and close its tab; start it again when it ends (your client may call exit 124 a failure: the `ended` line says `"timeout"`), and the next run reports what came in between, marked `late`. No `--heartbeat`: every `alive` line would wake you.
-- With `npx`, name the version that has the command, such as `npx -y mcp-browser-dev-tools@beta watch ...`.
+- With `npx`, name a version that has the command, such as `npx -y mcp-browser-dev-tools@latest watch ...`: without one, npx may use an older copy installed earlier.
 - End it early with `watch stop <name>`, which closes its tab; stopping the task itself can kill the command (on Windows especially) and leave its tab open. Tell the user it is running, and `watch rm <name>` when the watching is over.
 - `items` must be the element that holds every field (the message, not the sender's name inside it): fields are read inside the item.
 
