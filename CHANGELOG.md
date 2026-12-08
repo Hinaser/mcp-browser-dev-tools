@@ -8,6 +8,14 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- Every tool declares an MCP annotation of what it may change: `readOnlyHint` for the tools that only read, and `destructiveHint`, false or true, for the others. Clients may use them to approve or run calls; they are hints, not a security boundary. See [Tools](docs/tools.md).
+
+### Changed
+
+- Fuller descriptions for `get_console_messages`, `get_network_requests`, `navigate`, `reload`, `evaluate_js`, `press_key`, and `scroll`: what each returns, what it leaves in place (reading the buffers does not clear them; a navigation ends the old refs), and when to use it. They were the lowest-rated tools in Glama's tool-description score. With the annotations, the default tool list grows from 17,785 to 19,777 characters.
+
 ## [0.6.1] - 2026-12-09
 
 Two changes for an agent that waits on a page or uses the refs a snapshot

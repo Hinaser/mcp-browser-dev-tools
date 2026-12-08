@@ -62,6 +62,7 @@
     "src/run-steps.mjs",
     "src/run-tabs.mjs",
     "src/screenshot-output.mjs",
+    "src/tool-annotations.mjs",
     "src/tool-results.mjs",
     "src/tool-schemas.mjs",
     "src/tool-sets.mjs",

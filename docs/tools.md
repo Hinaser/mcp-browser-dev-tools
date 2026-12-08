@@ -2,6 +2,8 @@
 
 The server has 50 tools and lists 24 by default: the 23 of the core set, and `more_tools`, which lists, describes, and calls the others (see [Tool Sets](#tool-sets)). Tools that take `sessionId` work on a tab attached with `attach_tab`; call it first, by the tab's `url` or a `targetId`. Without a `sessionId`, a tool works on the tab attached last while it is still attached, else on the only attached tab; with none, or several and the last one gone, the call fails and says so. Session ids are short, such as `s4k2x9qa`.
 
+Every tool declares one MCP annotation saying what it may change, for clients that approve or run calls by it: `readOnlyHint: true` for tools that only read (at most scrolling an element into view to look at it), `destructiveHint: false` for tools that change something without losing data (opening a tab, scrolling, setting network rules, writing a capture, which replaces a file only with `overwrite: true`), and `destructiveHint: true` for tools that may lose data: real input on the page, `evaluate_js`, `run_steps`, `run_tabs`, `more_tools` (which calls the others), `close_tab`, `restore_session_snapshot`, and `watch`. `wait_for` is not read-only, since its conditions may run JavaScript. These are hints, not a security boundary: see the README's [Safety](../README.md#safety) section.
+
 ## Tool Sets
 
 Every model turn sends the definitions of every tool the server lists, so it lists only the core set unless told otherwise. The other tools are still there, without their definitions costing every turn:

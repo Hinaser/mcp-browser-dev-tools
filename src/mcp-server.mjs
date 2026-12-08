@@ -20,6 +20,7 @@ import { createLogger } from "./logger.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { StepRunner, runStepsTool, stepSchema } from "./run-steps.mjs";
 import { TabTurns, withTurns } from "./tab-turns.mjs";
+import { annotated } from "./tool-annotations.mjs";
 import { TOOL_GROUPS } from "./tool-sets.mjs";
 import { TabRunner, runTabsTool } from "./run-tabs.mjs";
 import {
@@ -339,18 +340,20 @@ export class McpBrowserDevToolsServer {
       ...inspectionTools(this),
       ...performanceTools(this),
       ...watchTools(this),
-    ].map(([name, tool]) => [
-      name,
-      name === "inspect_element"
-        ? tool
-        : {
-            ...tool,
-            handler: async (...args) =>
-              (name === "wait_for" ? summarizeWaitedElement : summarizeElement)(
-                await tool.handler(...args),
-              ),
-          },
-    ]);
+    ]
+      .map(([name, tool]) => [
+        name,
+        name === "inspect_element"
+          ? tool
+          : {
+              ...tool,
+              handler: async (...args) =>
+                (name === "wait_for"
+                  ? summarizeWaitedElement
+                  : summarizeElement)(await tool.handler(...args)),
+            },
+      ])
+      .map(annotated);
     const tools = all.filter(([name]) => !enabled || enabled.has(name));
     const hidden = new Map(
       all.filter(([name]) => enabled && !enabled.has(name)),
@@ -369,18 +372,22 @@ export class McpBrowserDevToolsServer {
       stepSchema: stepSchema(stepTools),
       conditionOptions: { expression: this.config.enableEvaluate },
     });
-    tools.push(runStepsTool(this.stepRunner));
+    tools.push(annotated(runStepsTool(this.stepRunner)));
     this.tabRunner = new TabRunner({
       stepRunner: this.stepRunner,
       browserAdapter: this.browserAdapter,
     });
     tools.push(
-      runTabsTool(this.tabRunner, stepTools, this.config.browserFamily),
+      annotated(
+        runTabsTool(this.tabRunner, stepTools, this.config.browserFamily),
+      ),
     );
     if (hidden.size > 0) {
       tools.push(
-        moreToolsTool(hidden, advertisedDefinition, (schema, args) =>
-          this.withDefaultSession(schema, args),
+        annotated(
+          moreToolsTool(hidden, advertisedDefinition, (schema, args) =>
+            this.withDefaultSession(schema, args),
+          ),
         ),
       );
     }

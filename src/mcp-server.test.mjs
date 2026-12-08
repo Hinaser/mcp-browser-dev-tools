@@ -1865,8 +1865,12 @@ test("the default core tool set stays within its size budget", async () => {
     // handlers (309 characters): one batch then survives a banner or a
     // dialog that would otherwise cost a failed call and another turn.
     // And to 17,800 for the watch step (85 characters): a batch can then
-    // wait for its own result.
-    JSON.stringify(tools).length <= 17_800,
+    // wait for its own result. And to 19,800 for MCP annotations on every
+    // tool (930) and fuller descriptions of the seven tools that Glama's
+    // tool-description score rated lowest (1,062: what they return, what
+    // they leave in place, and when to use them); clients cache the list,
+    // so a turn pays little for it after the first.
+    JSON.stringify(tools).length <= 19_800,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1903,7 +1907,9 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // pointer's "its --help shows the file" (26), since the package carries
     // no docs folder. Those are not in the default list, so only a server
     // set to list everything pays for them.
-    JSON.stringify(tools).length <= 31_050,
+    // And to 34,000 for the annotations and descriptions above (2,966
+    // with every tool listed).
+    JSON.stringify(tools).length <= 34_000,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.
