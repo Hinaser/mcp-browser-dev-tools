@@ -166,6 +166,25 @@
         margin: 0 0 16px;
         opacity: 0.85;
       }
+      .cta {
+        margin: 18px 0 0;
+        font-weight: 700;
+      }
+      .cta a {
+        display: inline-block;
+        padding: 9px 16px;
+        border-radius: 8px;
+        background: var(--bandink);
+        color: var(--band);
+        text-decoration: none;
+      }
+      .cta a::after {
+        content: " →";
+      }
+      .cta a:hover {
+        color: var(--band);
+        background: #fff;
+      }
       .lead {
         font-size: 18px;
         margin: 18px 0 0;
@@ -616,6 +635,9 @@
               task is done sooner. It is not tied to any site: point it at your
               own web app, at research, or at a page that misbehaves.
             </p>
+            <p class="cta">
+              <a href="gallery.html">See five errands an agent ran with it</a>
+            </p>
           </div>
           <div class="figs">
             <div>
@@ -660,11 +682,11 @@
     </header>
 
     <nav class="toc" aria-label="Contents">
-      <a href="#flow">How it works</a><a href="#features">What it does</a
-      ><a href="#watch">Watch a page</a><a href="#speed">Measured</a
-      ><a href="#ask">Asking</a><a href="#install">Install</a
-      ><a href="#safety">Safety</a><a href="#caveats">Before you start</a
-      ><a href="#more">Write-ups</a>
+      <a href="gallery.html">Gallery</a><a href="#flow">How it works</a
+      ><a href="#features">What it does</a><a href="#watch">Watch a page</a
+      ><a href="#speed">Measured</a><a href="#ask">Asking</a
+      ><a href="#install">Install</a><a href="#safety">Safety</a
+      ><a href="#caveats">Before you start</a><a href="#more">Write-ups</a>
     </nav>
 
     <section class="band flow" id="flow">
@@ -1262,7 +1284,8 @@
           the left are the ones it made. One real run, the second of three
           takes: in the others it retried a call it had got wrong, or made
           single calls. Recorded with <code>record_video</code>; the webmail is
-          the demo's own page.
+          the demo's own page. Four more errands are in the
+          <a href="gallery.html">gallery</a>.
         </p>
         <ul class="asks">
           <li>
@@ -1531,6 +1554,16 @@ codex mcp add browser-devtools --env MCP_BROWSER_USER_DATA_DIR=~/.mcp-browser-pr
         <h2>Write-ups</h2>
         <!-- Newest first. Add a page as one more <li> at the top. -->
         <ul class="pages">
+          <li>
+            <a href="gallery.html">What you can ask it to do</a>
+            <p>
+              Five browser errands asked in plain words, each one real run of
+              Claude Haiku 5.5 in Claude Code with this server: a mail, a form
+              that won't save, five pages at once, a CI run, and a form for
+              three people.
+            </p>
+            <p class="meta">Gallery · 2026-12-08</p>
+          </li>
           <li>
             <a href="security-review.html"
               >Is it safe to install? What your agent finds</a

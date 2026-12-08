@@ -7,7 +7,24 @@ An MCP server for browser use: let an AI agent work in a real browser with fewer
 
 ![One run_steps call dismisses a late cookie banner, fills a sign-up form, submits it, and waits for the confirmation code, with a sleep step between the actions; each step is marked as it runs. One reply, 4.4 seconds later, 3.3 of them the sleeps, reports all twelve steps ok and the new text on the page.](docs/images/demo.gif)
 
-A real run, recorded with the server's own `record_video`: the agent sends every action of a sign-up in one call and gets one reply. The call pauses 650 ms between the actions so that you can follow them; without the pauses it takes about 1.1 s. The [project page](https://hinaser.github.io/mcp-browser-dev-tools/) has this demo and one of `watch`.
+A real run, recorded with the server's own `record_video`: the agent sends every action of a sign-up in one call and gets one reply. The call pauses 650 ms between the actions so that you can follow them; without the pauses it takes about 1.1 s.
+
+## What You Can Ask It
+
+Five errands asked in plain words, each one real run of Claude Haiku 5.5 in Claude Code with this server. The [gallery](https://hinaser.github.io/mcp-browser-dev-tools/gallery.html) has the exact prompts and a video of each run.
+
+<table>
+  <tr>
+    <td width="33%" valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#mail"><img src="docs/images/gallery/mail.jpg" alt=""><br><b>Answer a mail</b></a><br>Finds Grace's mail and replies that Friday at 10:00 works. 11 s.</td>
+    <td width="33%" valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#form"><img src="docs/images/gallery/form.jpg" alt=""><br><b>Find out why a form won't save</b></a><br>Presses Save, reads network and console, names the bad field. 5 s.</td>
+    <td width="33%" valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#compare"><img src="docs/images/gallery/compare.jpg" alt=""><br><b>Compare five pages at once</b></a><br>Opens five product pages together and returns a table. 7 s.</td>
+  </tr>
+  <tr>
+    <td valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#ci"><img src="docs/images/gallery/ci.jpg" alt=""><br><b>Wait for a CI run, then report</b></a><br>Waits until the pipeline finishes and says how each stage went. 20 s.</td>
+    <td valign="top"><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html#register"><img src="docs/images/gallery/register.jpg" alt=""><br><b>Fill in a form for three people</b></a><br>Registers three attendees in two batches of steps. 11 s.</td>
+    <td valign="top"><b><a href="https://hinaser.github.io/mcp-browser-dev-tools/gallery.html">See the gallery</a></b><br>Each card has the prompt as given, what the agent did, its calls, turns, time and cost, and which take it is.</td>
+  </tr>
+</table>
 
 ## Quick Start
 
