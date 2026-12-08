@@ -96,11 +96,11 @@
           </div>
           <div class="figs">
             <div>
-              <b>16.8<small>s</small></b
-              ><span>タスクあたりの平均。Playwright MCP は 23.4 s</span>
+              <b>15.4<small>s</small></b
+              ><span>タスクあたりの平均。Playwright MCP は 20.4 s</span>
             </div>
             <div>
-              <b>5.5<small>ターン</small></b
+              <b>5.1<small>ターン</small></b
               ><span
                 >タスクあたりのモデルのターン数。Playwright MCP は 7.6</span
               >
@@ -395,8 +395,8 @@ https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、READM
             実線の矢印が呼び出し、破線の矢印が応答、点がモデルのターンです。同じ
             5 ステップが、左では 5 往復、右では 1
             往復になります。実測では、フォームからの会員登録が 6 モデルの平均で
-            3.8 ターンでした (Playwright MCP は 6.5、Chrome DevTools MCP は
-            8.2)。
+            3.5 ターンでした (Playwright MCP は 6.3、Chrome DevTools MCP は
+            7.8)。
           </figcaption>
         </figure>
       </div>
@@ -647,44 +647,44 @@ https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、READM
             </thead>
             <tbody>
               <tr class="ours">
-                <th scope="row">mcp-browser-dev-tools<small>0.5.8</small></th>
+                <th scope="row">mcp-browser-dev-tools<small>0.6.2</small></th>
                 <td data-l="時間">
-                  <span class="bar" style="--v: 0.718"
-                    ><i></i><b>16.8 s</b></span
+                  <span class="bar" style="--v: 0.755"
+                    ><i></i><b>15.4 s</b></span
                   >
                 </td>
                 <td data-l="ターン">
-                  <span class="bar" style="--v: 0.663"><i></i><b>5.5</b></span>
+                  <span class="bar" style="--v: 0.662"><i></i><b>5.1</b></span>
                 </td>
                 <td data-l="コスト">
-                  <span class="bar" style="--v: 0.792"
-                    ><i></i><b>$0.042</b></span
+                  <span class="bar" style="--v: 0.83"
+                    ><i></i><b>$0.044</b></span
                   >
                 </td>
               </tr>
               <tr>
                 <th scope="row">Playwright MCP<small>0.0.86</small></th>
                 <td data-l="時間">
-                  <span class="bar" style="--v: 1"><i></i><b>23.4 s</b></span>
+                  <span class="bar" style="--v: 1"><i></i><b>20.4 s</b></span>
                 </td>
                 <td data-l="ターン">
-                  <span class="bar" style="--v: 0.916"><i></i><b>7.6</b></span>
+                  <span class="bar" style="--v: 0.987"><i></i><b>7.6</b></span>
                 </td>
                 <td data-l="コスト">
-                  <span class="bar" style="--v: 0.887"
-                    ><i></i><b>$0.047</b></span
+                  <span class="bar" style="--v: 0.906"
+                    ><i></i><b>$0.048</b></span
                   >
                 </td>
               </tr>
               <tr>
-                <th scope="row">Chrome DevTools MCP<small>1.14.0</small></th>
+                <th scope="row">Chrome DevTools MCP<small>1.15.0</small></th>
                 <td data-l="時間">
-                  <span class="bar" style="--v: 0.957"
-                    ><i></i><b>22.4 s</b></span
+                  <span class="bar" style="--v: 0.966"
+                    ><i></i><b>19.7 s</b></span
                   >
                 </td>
                 <td data-l="ターン">
-                  <span class="bar" style="--v: 1"><i></i><b>8.3</b></span>
+                  <span class="bar" style="--v: 1"><i></i><b>7.7</b></span>
                 </td>
                 <td data-l="コスト">
                   <span class="bar" style="--v: 1"><i></i><b>$0.053</b></span>
@@ -697,18 +697,18 @@ https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、READM
           <div>
             <h3>差がつくのは複数ステップのタスク</h3>
             <p>
-              フォームからの会員登録は平均 3.8 ターン (Playwright MCP
-              6.5、Chrome DevTools MCP 8.2)。遅い 5 ページの読み取りは 16.2
-              s、5.5 ターンでした (Playwright MCP は 34.6 s、8.8 ターン)。
+              フォームからの会員登録は平均 3.5 ターン (Playwright MCP
+              6.3、Chrome DevTools MCP 7.8)。遅い 5 ページの読み取りは 14.9
+              s、4.0 ターンでした (Playwright MCP は 29.7 s、10.3 ターン)。
             </p>
           </div>
           <div>
             <h3>差がないところ</h3>
             <p>
-              時間は 6 モデルすべてで最短、ターン数は 5
-              モデルで最少、コストは平均でも 4
+              時間は 6 モデルすべてで最短、ターン数も 6
+              モデルすべてで最少、コストは平均でも 3
               モデルでも最安でした。いちばん短い 2
-              つのタスクではターン数が同じで、Opus 5.5 と Sonnet 5.5 では
+              つのタスクではターン数が同じで、Opus 5.5 と 2 つの GPT モデルでは
               Playwright MCP のほうがわずかに安く済みました。
             </p>
           </div>
@@ -949,7 +949,7 @@ https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、READM
             </li>
             <li>
               <strong>ベンチマークは自前のものです。</strong>6 つのタスクを
-              0.5.8 で計測しました。実際の作業では、差が変わることがあります。
+              0.6.2 で計測しました。実際の作業では、差が変わることがあります。
             </li>
           </ul>
         </div>
@@ -1005,7 +1005,7 @@ https://github.com/Hinaser/mcp-browser-dev-tools の MCP サーバーを、READM
               に、Claude のモデルで動かした browser-use
               を加えた比較です。時間、ターン、コストを、全実行の記録とともに。
             </p>
-            <p class="meta">ベンチマーク · 2026-11-29 の実行 · 英語</p>
+            <p class="meta">ベンチマーク · 2026-12-08 の実行 · 英語</p>
           </li>
         </ul>
         <ul class="links">

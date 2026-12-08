@@ -179,11 +179,11 @@ Six models ran six browser tasks three times each with this server, Playwright M
 
 | Per task, average over the six models | Time       | Turns   | Cost       |
 | ------------------------------------- | ---------- | ------- | ---------- |
-| mcp-browser-dev-tools 0.5.8           | **16.8 s** | **5.5** | **$0.042** |
-| Playwright MCP 0.0.86                 | 23.4 s     | 7.6     | $0.047     |
-| Chrome DevTools MCP 1.14.0            | 22.4 s     | 8.3     | $0.053     |
+| mcp-browser-dev-tools 0.6.2           | **15.4 s** | **5.1** | **$0.044** |
+| Playwright MCP 0.0.86                 | 20.4 s     | 7.6     | $0.048     |
+| Chrome DevTools MCP 1.15.0            | 19.7 s     | 7.7     | $0.053     |
 
-It took the least time with every model and the fewest turns with five of the six. The lead comes from multi-step tasks; on the two shortest the turns are level, and Playwright MCP cost slightly less with Opus 5.5 and Sonnet 5.5. With the three Claude models, browser-use's MCP server took 17.5 s per task against 10.7 s here.
+It took the least time and the fewest turns with every model. The lead comes from multi-step tasks; on the two shortest the turns are level, and Playwright MCP cost slightly less with Opus 5.5 and the two GPT models. With the three Claude models, browser-use's MCP server took 15.2 s per task against 10.1 s here.
 
 The [comparison page](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html) has every model and task, how each run works, and every run's record. [PERFORMANCE.md](PERFORMANCE.md) has the method, earlier runs, and a run with one action per call against batching.
 
