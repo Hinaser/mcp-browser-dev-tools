@@ -1515,8 +1515,11 @@ export function pageScript(payload) {
       return matches.length > 0 ? matches : pick(list, loose);
     };
 
-    if (part.startsWith("ref=")) {
-      const query = part.slice(4).trim();
+    // A ref: ref=e3, or the bare e3 the snapshot prints. An element named
+    // e3 is legal HTML but no real page's; css=e3 selects one by its tag.
+    const bareRef = /^e\d+$/.test(part);
+    if (bareRef || part.startsWith("ref=")) {
+      const query = bareRef ? part : part.slice(4).trim();
       if (scopes) {
         return {
           strategy: "ref",

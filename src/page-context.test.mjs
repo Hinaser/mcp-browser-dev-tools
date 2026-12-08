@@ -689,10 +689,40 @@ test("snapshot keeps an element's ref between calls and resolves ref= locators",
   assert.equal(unknown.found, false);
   assert.match(unknown.error, /Unknown ref e99/);
 
+  // The bare ref the snapshot prints is the same ref, not a CSS type
+  // selector that matches no element.
+  const bare = runAction(context, { action: "inspect", selector: "e2" });
+  assert.equal(bare.found, true);
+  assert.equal(bare.node.accessibleName, "Email");
+  const bareUnknown = runAction(context, {
+    action: "inspect",
+    selector: "e99",
+  });
+  assert.equal(bareUnknown.found, false);
+  assert.match(bareUnknown.error, /Unknown ref e99/);
+
   email.isConnected = false;
   const stale = runAction(context, { action: "inspect", selector: "ref=e2" });
   assert.equal(stale.found, false);
   assert.match(stale.error, /Stale ref e2/);
+});
+
+test("css= selects an element whose tag is named like a ref", () => {
+  const custom = new FakeHTMLElement({ tagName: "e7", textContent: "Custom" });
+  const body = new FakeHTMLElement({ tagName: "body" });
+  const context = createPageContext({
+    body,
+    descendants: [custom],
+    selectorMap: { e7: custom },
+  });
+
+  const viaCss = runAction(context, { action: "inspect", selector: "css=e7" });
+  assert.equal(viaCss.found, true);
+  assert.equal(viaCss.node.textContent, "Custom");
+  // Bare, it is the ref e7, which this page never gave.
+  const bare = runAction(context, { action: "inspect", selector: "e7" });
+  assert.equal(bare.found, false);
+  assert.match(bare.error, /Unknown ref e7/);
 });
 
 test("snapshot numbers refs from refStart, so an earlier page's refs never resolve", () => {

@@ -461,6 +461,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
     for (const [selector, pattern] of [
       ["has-text=Ada", /filters the elements of the locator before it/],
       ["tr >> ref=e1", /ref= can only start a locator/],
+      ["tr >> e1", /ref= can only start a locator/],
       ["tr >> td[", /Part "td\["/],
     ]) {
       const failed = await call("click", { sessionId, selector, timeoutMs: 0 });
@@ -498,6 +499,32 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         await evaluate(sessionId, "document.getElementById('log').textContent"),
         "c:Edit ",
       );
+
+      // So does the bare ref, as the snapshot prints it: a wait on it is
+      // answered at once, and one on a ref the page never gave fails at
+      // once instead of waiting for an element named e9999.
+      const bare = rows.elements[2].ref;
+      const viaBare = await call("click", {
+        sessionId,
+        selector: `${bare} >> text=Edit`,
+      });
+      assert.equal(viaBare.clicked, true);
+      const waited = await call("wait_for", {
+        sessionId,
+        selector: bare,
+        textIncludes: "Linus",
+        timeoutMs: 5000,
+      });
+      assert.equal(waited.matched, true);
+      assert.equal(waited.element, 'tr#c "Linus Edit Delete"');
+      const started = Date.now();
+      const unknown = await callTool(server, "wait_for", {
+        sessionId,
+        selector: "e9999",
+        timeoutMs: 30000,
+      });
+      assert.match(unknown.error?.message ?? "", /Unknown ref e9999/);
+      assert.ok(Date.now() - started < 5000);
 
       const names = await call("query_elements", {
         sessionId,
@@ -593,6 +620,17 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         selector: `ref=${inFrame.elements[0].ref}`,
       });
       assert.equal(clicked.clicked, true);
+
+      // The bare frame ref, as the snapshot prints it, reaches the frame too.
+      const bare = await call("query_elements", {
+        sessionId,
+        selector: `${frameRef} >> span`,
+      });
+      assert.equal(bare.selector, `${frameRef} >> span`);
+      assert.equal(bare.count, 1);
+      assert.equal(bare.elements[0].element, 'span "Pay"');
+      const bareClick = await call("click", { sessionId, selector: frameRef });
+      assert.equal(bareClick.clicked, true);
     },
   );
 

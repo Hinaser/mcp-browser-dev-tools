@@ -1,5 +1,5 @@
 import { validateValue } from "./json-schema.mjs";
-import { parseFrameRef } from "./page-context.mjs";
+import { parseFrameRef, startsWithRef } from "./page-context.mjs";
 
 export const MAX_HANDLERS = 5;
 
@@ -148,7 +148,7 @@ function assertInsideItem(selector, path) {
   if (selector === undefined) {
     return;
   }
-  if (/^\s*ref=/.test(selector) || parseFrameRef(selector)) {
+  if (startsWithRef(selector)) {
     throw new Error(
       `${path} is looked for inside the handler's item, so it cannot be a ref`,
     );
@@ -288,7 +288,7 @@ export function prepareHandlers(
       throw new Error(`${handlerPath}.name repeats ${handler.name}`);
     }
     names.add(handler.name);
-    if (!handler.items.trim() || /^\s*ref=/.test(handler.items)) {
+    if (!handler.items.trim() || startsWithRef(handler.items)) {
       throw new Error(
         `${handlerPath}.items must be a selector for elements that may appear, not a ref`,
       );
