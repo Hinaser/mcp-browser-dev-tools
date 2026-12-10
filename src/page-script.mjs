@@ -121,7 +121,12 @@ export function pageScript(payload) {
     if (!element) {
       return "";
     }
+    return getOwnName(element) ?? normalizeText(getVisibleText(element));
+  }
 
+  // The name an element's attributes, labels or value give it, or null when
+  // it is named by its text.
+  function getOwnName(element) {
     const ariaLabel = element.getAttribute("aria-label");
     if (ariaLabel) {
       return normalizeText(ariaLabel);
@@ -164,7 +169,7 @@ export function pageScript(payload) {
       return isPassword(element) ? "" : normalizeText(element.value);
     }
 
-    return normalizeText(getVisibleText(element));
+    return null;
   }
 
   function inferRole(element) {
@@ -1563,10 +1568,73 @@ export function pageScript(payload) {
       const first = list.find(test);
       return first ? [first] : [];
     };
+    // A text is in every element around it too, so elements nested in one
+    // another can all pass a text test. This keeps, for each innermost
+    // element that passes, the innermost control or label around it that
+    // passes too, or else the element itself: not the page's <main> or a
+    // full-width <li> around a link, whose center can be empty. An element
+    // that passes by more than its content (a name= match through
+    // aria-label) is kept as well. In the order of the elements the text is
+    // in; without all, the first.
+    const pickInnermost = (list, test, byContent) => {
+      let pool = list;
+      if (!all) {
+        const first = list.find(test);
+        if (!first) {
+          return [];
+        }
+        // No element before the first passes, so the first innermost one
+        // is inside it.
+        pool =
+          typeof first.querySelectorAll === "function"
+            ? [first, ...first.querySelectorAll("*")]
+            : [first];
+      }
+      const matches = new Set(pool.filter(test));
+      const around = new Set();
+      for (const element of matches) {
+        for (
+          let parent = element.parentElement;
+          parent && !around.has(parent);
+          parent = parent.parentElement
+        ) {
+          around.add(parent);
+        }
+      }
+      const picked = new Set();
+      for (const element of matches) {
+        if (around.has(element) && byContent(element)) {
+          continue;
+        }
+        let target = element;
+        for (
+          let node = element;
+          node && matches.has(node);
+          node = node.parentElement
+        ) {
+          // A label forwards a click to its control, and name= maps it to
+          // the control.
+          if (
+            node.tagName === "LABEL" ||
+            CONTROL_ROLES.includes(inferRole(node))
+          ) {
+            target = node;
+            break;
+          }
+        }
+        picked.add(target);
+        if (!all) {
+          break;
+        }
+      }
+      return Array.from(picked);
+    };
     // Prefers elements that pass exact; falls back to those that pass loose.
-    const pickEither = (list, exact, loose) => {
-      const matches = pick(list, exact);
-      return matches.length > 0 ? matches : pick(list, loose);
+    const pickEither = (list, exact, loose, byContent = () => true) => {
+      const matches = pickInnermost(list, exact, byContent);
+      return matches.length > 0
+        ? matches
+        : pickInnermost(list, loose, byContent);
     };
 
     // A ref: ref=e3, or the bare e3 the snapshot prints. An element named
@@ -1664,6 +1732,9 @@ export function pageScript(payload) {
             accessibleName.includes(query)
           );
         },
+        // Named by its text, which is also in what is inside it, and not
+        // by an attribute or a label.
+        (element) => getOwnName(element) === null,
       );
       // A label's text names its control, so act on the control when it is
       // visible; a styled checkbox hides its input and leaves the label.
