@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents in fifteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.2, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents in sixteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.3, and what your agent will still report."
     />
     <style>
       :root {
@@ -249,7 +249,8 @@
         found nothing to fix. The fifteenth, on the 0.6.2 candidate, found a
         tool annotation milder than the rule it follows, and an old version
         named in the README; both were fixed, and the second candidate came back
-        clean.
+        clean. The sixteenth, on the 0.6.3 candidate, found nothing in the code;
+        the README gained one sentence.
       </p>
 
       <div class="prompt">
@@ -692,6 +693,29 @@
               <li>
                 The README's example of a version to pin still named 0.6.0.
                 <span class="fixed">fixed in 0.6.2</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.6.3</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This release keeps more of what an action changed, has
+                <code>text=</code> and <code>name=</code> find the element a
+                text is in, and gives fuller descriptions to six tools. Both
+                agents found the package identical to the release commit, and
+                nothing past a limit the README states.
+              </li>
+              <li>
+                When Chrome or Edge is already running, a launch without a
+                profile uses a new one in the temp directory, which the server
+                does not delete and <code>upload_file</code> can read. The
+                configuration guide said so, but the README's Safety section did
+                not.
+                <span class="fixed">README says so</span>
               </li>
             </ul>
           </div>
