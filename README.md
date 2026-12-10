@@ -2,8 +2,9 @@
 
 [![npm version](https://img.shields.io/npm/v/mcp-browser-dev-tools?label=npm)](https://www.npmjs.com/package/mcp-browser-dev-tools)
 [![npm downloads](https://img.shields.io/npm/dm/mcp-browser-dev-tools)](https://www.npmjs.com/package/mcp-browser-dev-tools)
+[![Glama score](https://glama.ai/mcp/servers/Hinaser/mcp-browser-dev-tools/badges/score.svg)](https://glama.ai/mcp/servers/Hinaser/mcp-browser-dev-tools/score)
 
-An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox. Against Playwright MCP and Chrome DevTools MCP, on six browser tasks with six models, it took the least time with every model and the fewest turns with five of the six ([comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)).
+An MCP server for browser use: let an AI agent work in a real browser with fewer back-and-forths. It sends a whole sequence of clicks, typing, waits, and checks in one tool call and gets every result back together, in your Chrome, Edge, or Firefox. Against Playwright MCP and Chrome DevTools MCP, on six browser tasks with six models, it took the least time and the fewest turns with every model ([comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html)).
 
 ![One run_steps call dismisses a late cookie banner, fills a sign-up form, submits it, and waits for the confirmation code, with a sleep step between the actions; each step is marked as it runs. One reply, 4.4 seconds later, 3.3 of them the sleeps, reports all twelve steps ok and the new text on the page.](docs/images/demo.gif)
 
@@ -70,14 +71,14 @@ Your agent gets 50 browser tools over MCP: open or attach to tabs, click, type, 
 
 ## Why This One
 
-- **Fewer round trips.** Every model turn costs thinking time and tokens, so the agent does more with each call. In the benchmark, signing up through a form took 3.8 turns on average over six models, against 6.5 with Playwright MCP and 8.2 with Chrome DevTools MCP.
+- **Fewer round trips.** Every model turn costs thinking time and tokens, so the agent does more with each call. In the benchmark, signing up through a form took 3.5 turns on average over six models, against 6.3 with Playwright MCP and 7.8 with Chrome DevTools MCP.
 - **Actions say what they did.** A click, a typed value, or a whole batch comes back with what changed on the page once it settles: controls that appeared, disappeared, or changed, new text such as an error or a toast, console errors, and after a navigation the new page's controls. The agent can confirm the result without another look at the page.
-- **Many pages at once.** Research over several pages happens side by side: `run_tabs` opens them together and `read_text` brings back what they say. In the benchmark, reading five slow pages took 16.2 s and 5.5 turns on average over six models, against 34.6 s and 8.8 with Playwright MCP.
+- **Many pages at once.** Research over several pages happens side by side: `run_tabs` opens them together and `read_text` brings back what they say. In the benchmark, reading five slow pages took 14.9 s and 4.0 turns on average over six models, against 29.7 s and 10.3 with Playwright MCP.
 - **Calm on real pages.** Waits end on whichever outcome shows up, actions wait out a covering banner or a button that isn't enabled yet, and if a step fails the reply lists the page's controls, so the next try is an informed one.
 - **Right where you work.** It attaches to the browser you already use, with its logins, tabs, and extensions, and speaks to Chrome, Edge, and Firefox with the same tools.
 - **A debugger at hand.** Console messages with stack traces, network requests and HAR export, cookies and storage, and a one-call debug report.
 
-Against Playwright MCP and Chrome DevTools MCP, on the same tasks with six models, it took the least time with every model, the fewest turns with five of the six, and cost the least on average and with four of the six: see the [comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html).
+Against Playwright MCP and Chrome DevTools MCP, on the same tasks with six models, it took the least time and the fewest turns with every model, and cost the least on average and with three of the six: see the [comparison](https://hinaser.github.io/mcp-browser-dev-tools/comparison.html).
 
 ## One Call, Start To Finish
 
