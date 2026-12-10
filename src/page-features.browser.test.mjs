@@ -241,6 +241,39 @@ const GUARDED_PAGE = `<!doctype html><html><head><title>Guarded</title><style>
 // makes it Deploying, and 900 ms later Deployed again with a log line
 // (?slow: 3 s). ?session shows a session dialog 300 ms in, ?fail an error
 // dialog in place of the success, and ?leave moves the tab elsewhere.
+// A mail list: each row is a link around a subject, a sender and a time,
+// and the nav's full-width items hold short links.
+const INBOX_PAGE = `<!doctype html><html><head><title>Inbox</title><style>
+  body { margin: 0; font: 16px/1.3 sans-serif; }
+  main { display: grid; grid-template-columns: 220px 1fr; min-height: 500px; }
+  .nav { list-style: none; margin: 0; padding: 8px; }
+  .nav li { padding: 6px 8px; }
+  .list { list-style: none; margin: 0; padding: 0; }
+  .row { display: flex; gap: 12px; padding: 10px; color: inherit; text-decoration: none; }
+</style></head><body>
+<main>
+  <ul class="nav"><li><a href="#settings">Settings</a></li><li><a href="#archive">Archive</a></li></ul>
+  <section>
+    <ul class="list">
+      <li><a class="row" href="#m1"><b>Release review: Thursday or Friday?</b><span>Grace Hopper</span><time>09:12</time></a></li>
+      <li><a class="row" href="#m2"><b>Nightly build #482 passed</b><span>Build bot</span><time>06:03</time></a></li>
+    </ul>
+    <p id="log"></p>
+    <label for="q"><span>Search mail</span></label> <input id="q">
+    <select id="labels" size="2" aria-label="Labels"><option>Labels</option><option>Work</option></select>
+    <select id="sort" size="2" aria-label="Newest"><option>Newest</option></select>
+  </section>
+</main>
+<script>
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("label, input, select")) return;
+    const link = event.target.closest("a");
+    document.getElementById("log").textContent +=
+      (link ? link.getAttribute("href") : "missed:" + event.target.tagName) + " ";
+    event.preventDefault();
+  });
+</script></body></html>`;
+
 const DEPLOY_PAGE = `<!doctype html><html><head><title>Deploy</title><style>
   .overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); }
   .overlay > div { margin: 80px auto; width: 300px; background: #fff; padding: 16px; }
@@ -292,6 +325,7 @@ function startPages() {
     "/boxes": BOXES_PAGE,
     "/guarded": GUARDED_PAGE,
     "/deploy": DEPLOY_PAGE,
+    "/inbox": INBOX_PAGE,
   };
   const server = http.createServer(async (request, response) => {
     const { pathname } = new URL(request.url, "http://127.0.0.1");
@@ -469,6 +503,85 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       assert.match(failed.error, pattern, selector);
     }
   });
+
+  await t.test(
+    "text= and name= find the element the text is in, not the ones around it",
+    async () => {
+      const sessionId = await open("/inbox");
+      const clicked = async (selector) => {
+        const result = await call("click", { sessionId, selector });
+        const log = await evaluate(
+          sessionId,
+          "(() => { const log = document.getElementById('log'); const text = log.textContent; log.textContent = ''; return text; })()",
+        );
+        return [result.element, log];
+      };
+      const row =
+        'link "Release review: Thursday or Friday? Grace Hopper 09:12"';
+
+      // Part of a row's text: <main>, the list and the row's item contain it
+      // too, and the center of <main> is empty.
+      assert.deepEqual(await clicked("text=Release review"), [row, "#m1 "]);
+      assert.deepEqual(await clicked("name=Release review"), [row, "#m1 "]);
+      assert.deepEqual(await clicked("text=Grace"), [row, "#m1 "]);
+      // All of a link's text, which its full-width item has too: the item's
+      // center is past the end of the link.
+      assert.deepEqual(await clicked("text=Settings"), [
+        'link "Settings"',
+        "#settings ",
+      ]);
+      // Text with no control around it.
+      assert.deepEqual(await clicked("text=Nightly build #482 passed"), [
+        'b "Nightly build #482 passed"',
+        "#m2 ",
+      ]);
+
+      const listed = async (selector) =>
+        (await call("query_elements", { sessionId, selector })).elements.map(
+          (found) => found.element,
+        );
+      assert.deepEqual(await listed("text=Settings"), ['link "Settings"']);
+      assert.deepEqual(await listed("text=e"), [
+        'link "Settings"',
+        'link "Archive"',
+        row,
+        'link "Nightly build #482 passed Build bot 06:03"',
+        'label "Search mail"',
+        'option "Labels"',
+        'option "Newest"',
+      ]);
+      assert.deepEqual(await listed("section >> text=Grace"), [row]);
+
+      // A label around a span still names its control.
+      assert.deepEqual(await listed("name=Search mail"), [
+        'textbox "Search mail" value=""',
+      ]);
+      await call("type", {
+        sessionId,
+        selector: "name=Search mail",
+        text: "Ada",
+      });
+      // A select named by aria-label is kept, though an option has the name.
+      await call("select", {
+        sessionId,
+        selector: "name=Labels",
+        label: "Work",
+      });
+      // Also when its name and its text are the same.
+      await call("select", {
+        sessionId,
+        selector: "name=Newest",
+        label: "Newest",
+      });
+      assert.deepEqual(
+        await evaluate(
+          sessionId,
+          "['q', 'labels', 'sort'].map((id) => document.getElementById(id).value)",
+        ),
+        ["Ada", "Work", "Newest"],
+      );
+    },
+  );
 
   await t.test(
     "query_elements lists every match with what was asked",
