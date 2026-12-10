@@ -144,7 +144,8 @@ export function browserTools(server) {
       {
         definition: {
           name: "new_tab",
-          description: "Open a tab; returns its target id.",
+          description:
+            "Open a tab at url as the active tab. It does not attach: pass the returned targetId to attach_tab. For a tab already open, use attach_tab alone.",
           inputSchema: newTabInputSchema(server.config.browserFamily),
         },
         handler: async (args) =>
@@ -158,7 +159,8 @@ export function browserTools(server) {
       {
         definition: {
           name: "close_tab",
-          description: "Close a tab and its session.",
+          description:
+            "Close a tab you are done with, for good, ending its sessions (listed in detachedSessions). To keep it open, detach_tab through more_tools. Closing the last tab may quit the browser.",
           inputSchema: {
             type: "object",
             properties: {

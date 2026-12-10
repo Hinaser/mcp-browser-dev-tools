@@ -133,7 +133,7 @@ export function actionTools(server) {
         definition: {
           name: "hover",
           description:
-            "Move the real mouse pointer to an element's center or x, y. Returns changes.",
+            "Move the real mouse pointer, without clicking, to an element's center or x, y, to open a hover menu or tooltip. Returns changes: what the page added, removed, or changed.",
           inputSchema: sessionSchema(
             {
               selector: selectorProperty(),

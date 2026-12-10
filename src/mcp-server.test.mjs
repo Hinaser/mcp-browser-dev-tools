@@ -1868,9 +1868,16 @@ test("the default core tool set stays within its size budget", async () => {
     // wait for its own result. And to 19,800 for MCP annotations on every
     // tool (930) and fuller descriptions of the seven tools that Glama's
     // tool-description score rated lowest (1,062: what they return, what
-    // they leave in place, and when to use them); clients cache the list,
-    // so a turn pays little for it after the first.
-    JSON.stringify(tools).length <= 19_800,
+    // they leave in place, and when to use them); the list is the same
+    // every turn, so prompt caching makes it cheap after the first, though
+    // it still takes room in the context. And to 20,600 for the six tools
+    // Glama still rated B (807): what close_tab ends and what
+    // detaching keeps, that new_tab does not attach, what read_text leaves
+    // out and how it shows a cut, that take_screenshot replaces a file only
+    // with overwrite, and which more_tools calls change nothing. sessionId
+    // stays undescribed: in 17 tools it would cost about 800 characters to
+    // repeat what attach_tab already says.
+    JSON.stringify(tools).length <= 20_600,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1908,8 +1915,9 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // no docs folder. Those are not in the default list, so only a server
     // set to list everything pays for them.
     // And to 34,000 for the annotations and descriptions above (2,966
-    // with every tool listed).
-    JSON.stringify(tools).length <= 34_000,
+    // with every tool listed), and to 34,650 for the six descriptions
+    // above (631 here, as more_tools is not in this list).
+    JSON.stringify(tools).length <= 34_650,
     `tool definitions are ${JSON.stringify(tools).length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

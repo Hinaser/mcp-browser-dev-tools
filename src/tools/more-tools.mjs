@@ -37,11 +37,11 @@ export function moreToolsTool(hidden, advertise, withDefaultSession) {
       definition: {
         name: "more_tools",
         description:
-          "Tools not listed here to keep each turn small: watching a page, drag, cookies, storage, request mocking, HAR, performance, and more. No arguments lists them; name describes one; name with arguments calls it. They also work as run_steps steps.",
+          "Tools not listed here, to keep each turn small, for what no listed tool does: watching a page, drag, cookies, storage, request mocking, HAR, performance, and more. No arguments lists them and name describes one, changing nothing; name with arguments calls one, which may change or delete what that tool does; an unknown name fails with the list. They also work as run_steps steps.",
         inputSchema: {
           type: "object",
           properties: {
-            name: { type: "string" },
+            name: { type: "string", description: "A tool from the list." },
             arguments: {
               type: "object",
               description: "Call the tool with these arguments.",

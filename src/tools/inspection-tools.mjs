@@ -188,7 +188,8 @@ export function inspectionTools(server) {
       {
         definition: {
           name: "read_text",
-          description: `Visible text of the main content, or of selector, as lines up to maxChars; with links, also its links.`,
+          description:
+            "Visible text, as lines, of the main content (main, a lone article, or body) or of selector; hidden text is left out. Past maxChars it is cut (truncated: true, totalChars). An unmatched selector gives found: false. links adds http(s) links. For reading content; get_snapshot lists controls.",
           inputSchema: {
             type: "object",
             properties: {
@@ -281,7 +282,7 @@ export function inspectionTools(server) {
         definition: {
           name: "take_screenshot",
           description:
-            "Screenshot the page or selector: base64 in the JSON (output data, default), image content (image), or a file (file, or path). cssRect and scale convert image pixels to x, y.",
+            "Screenshot the viewport or a selector's element. output: data (default), base64 in the JSON; image, an image block; file, written to path or a new temp folder, replacing a file only with overwrite. The result's cssRect and scale map image pixels to click x, y.",
           inputSchema: {
             type: "object",
             properties: {
