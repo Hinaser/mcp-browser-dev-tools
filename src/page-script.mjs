@@ -802,8 +802,12 @@ export function pageScript(payload) {
   const DOCUMENT_KEY = "__mcpBrowserDevToolsDocument";
   const CHANGE_CONTROL_LIMIT = 500;
   const CHANGE_LINE_LIMIT = 15;
-  const CHANGE_TEXT_LIMIT = 5;
+  // Texts are clipped at CHANGE_TEXT_CHARS each and kept while they fit in
+  // CHANGE_TEXT_BUDGET together, so short labels (a count, an avatar's
+  // letter) do not push out a long text as a count of entries would.
+  const CHANGE_TEXT_LIMIT = 20;
   const CHANGE_TEXT_CHARS = 160;
+  const CHANGE_TEXT_BUDGET = 800;
   const CHANGE_WATCH_LIMIT = 200;
   const CHANGE_MESSAGE_LIMIT = 200;
   // States of another server (another MCP client on the tab) are dropped
@@ -1217,26 +1221,53 @@ export function pageScript(payload) {
     return { stopped: Boolean(state) };
   }
 
+  // Controls have lines of their own, and so do the headings in headings:
+  // those whose line the report gives.
+  function hasLine(element, headings) {
+    return CONTROL_ROLES.includes(inferRole(element)) || headings.has(element);
+  }
+
+  // A heading's line gives its text when its name is that text, whole: not
+  // an aria-label in its place, nor clipped.
+  function lineGivesText(element) {
+    const text = shownText(element);
+    return (
+      text.length <= SNAPSHOT_TEXT_LIMIT &&
+      normalizeText(getAccessibleName(element)) === text
+    );
+  }
+
   // A list item wrapping a link says nothing the link's line does not.
-  function onlyControlText(element) {
+  function onlyLineText(element, headings) {
     if (typeof element.querySelectorAll !== "function") {
       return false;
     }
-    const controls = Array.from(element.querySelectorAll("*")).filter((node) =>
-      CONTROL_ROLES.includes(inferRole(node)),
+    const lined = Array.from(element.querySelectorAll("*")).filter((node) =>
+      hasLine(node, headings),
     );
-    if (controls.length === 0) {
+    // A link inside a heading is read once, with the heading.
+    const outer = lined.filter(
+      (node) =>
+        !lined.some(
+          (other) =>
+            other !== node &&
+            headings.has(other) &&
+            typeof other.contains === "function" &&
+            other.contains(node),
+        ),
+    );
+    if (outer.length === 0) {
       return false;
     }
-    const controlText = controls
-      .map((control) => normalizeText(getVisibleText(control)))
+    const lineText = outer
+      .map((node) => normalizeText(getVisibleText(node)))
       .join(" ");
-    return normalizeText(controlText) === shownText(element);
+    return normalizeText(lineText) === shownText(element);
   }
 
-  function insideControl(element) {
+  function insideLine(element, headings) {
     for (let node = element; node; node = node.parentElement) {
-      if (CONTROL_ROLES.includes(inferRole(node))) {
+      if (hasLine(node, headings)) {
         return true;
       }
     }
@@ -1244,8 +1275,10 @@ export function pageScript(payload) {
   }
 
   // The visible text of the outermost elements the action added, changed
-  // the text of, or revealed, skipping controls, which the diff lists.
-  function addedText(state) {
+  // the text of, or revealed, skipping what has a line in the diff:
+  // controls, and the headings in headings. They are kept in the order the
+  // page made them, while they fit in the budget.
+  function addedText(state, headings) {
     const candidates = new Set(
       [...state.touched, ...state.revealed].filter(
         (element) => element.isConnected,
@@ -1269,19 +1302,24 @@ export function pageScript(payload) {
     );
     const items = [];
     let more = 0;
+    let room = CHANGE_TEXT_BUDGET;
     for (const element of outermost) {
-      if (insideControl(element) || onlyControlText(element)) {
+      if (insideLine(element, headings) || onlyLineText(element, headings)) {
         continue;
       }
       const text = clipText(shownText(element), CHANGE_TEXT_CHARS);
       if (!text || items.includes(text)) {
         continue;
       }
-      if (items.length >= CHANGE_TEXT_LIMIT) {
+      // The "..." of a clipped text is not counted, so five texts of the
+      // full length always fit.
+      const size = Math.min(text.length, CHANGE_TEXT_CHARS);
+      if (items.length >= CHANGE_TEXT_LIMIT || size > room) {
         more += 1;
         continue;
       }
       items.push(text);
+      room -= size;
     }
     return { items, more };
   }
@@ -1334,10 +1372,26 @@ export function pageScript(payload) {
       const before = state.lines.get(ref);
       if (before === undefined) {
         if (!state.beyond.has(registry.byRef.get(ref))) {
-          added.push(line);
+          added.push([ref, line]);
         }
       } else if (before !== line) {
-        updated.push(line);
+        updated.push([ref, line]);
+      }
+    }
+    // The headings whose text the report's added and updated lines give,
+    // within their caps.
+    const headings = new Set();
+    for (const [ref] of [
+      ...added.slice(0, CHANGE_LINE_LIMIT),
+      ...updated.slice(0, CHANGE_LINE_LIMIT),
+    ]) {
+      const element = registry.byRef.get(ref);
+      if (
+        element &&
+        inferRole(element) === "heading" &&
+        lineGivesText(element)
+      ) {
+        headings.add(element);
       }
     }
     for (const [ref, line] of state.lines) {
@@ -1351,10 +1405,10 @@ export function pageScript(payload) {
       ...page,
       urlChanged: page.url !== state.url,
       titleChanged: page.title !== state.title,
-      added: capLines(added),
+      added: capLines(added.map(([, line]) => line)),
       removed: capLines(removed),
-      updated: capLines(updated),
-      text: addedText(state),
+      updated: capLines(updated.map(([, line]) => line)),
+      text: addedText(state, headings),
       nextRef: registry.next,
     };
   }

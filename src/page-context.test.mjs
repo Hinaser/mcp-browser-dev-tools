@@ -1931,6 +1931,220 @@ test("change_report leaves out text that only repeats the controls inside it", (
   assert.deepEqual(report.text, { items: ["2 results"], more: 0 });
 });
 
+// Elements an action added, each with its text set on its own, as a mail
+// client fills an opened mail's fields.
+function addTexts(mutate, descendants, specs) {
+  const elements = specs.map(({ tagName = "span", text, listed = false }) => {
+    const element = new FakeHTMLElement({ tagName, textContent: text });
+    element.nodeType = 1;
+    if (listed) {
+      descendants.push(element);
+    }
+    return element;
+  });
+  mutate([{ type: "childList", addedNodes: elements }]);
+  return elements;
+}
+
+test("change_report keeps short labels from pushing out a long text, and leaves out a listed heading", () => {
+  const { context } = snapshotFixture();
+  const mutate = installFakeMutationObserver(context);
+  const descendants = context.document.querySelectorAll("body *");
+  const { documentId } = runAction(context, {
+    action: "change_baseline",
+    changeId: "m1",
+  });
+
+  const body =
+    "Hi Ada, Could we do the release review for v2.4 this week? I can do Thursday at 15:00 or Friday at 10:00. Let me know which one works for you. Grace";
+  addTexts(mutate, descendants, [
+    { text: "1" },
+    {
+      tagName: "h1",
+      text: "Release review: Thursday or Friday?",
+      listed: true,
+    },
+    { text: "Grace Hopper" },
+    { text: "<grace@example.com>" },
+    { text: "G" },
+    { tagName: "p", text: body },
+  ]);
+
+  const report = runAction(context, {
+    action: "change_report",
+    changeId: "m1",
+    documentId,
+  });
+  assert.deepEqual(report.added, {
+    lines: ['e6 h1 "Release review: Thursday or Friday?"'],
+    more: 0,
+  });
+  // The subject is the heading's line; five texts were all that fit before,
+  // and the body came sixth.
+  assert.deepEqual(report.text, {
+    items: ["1", "Grace Hopper", "<grace@example.com>", "G", body],
+    more: 0,
+  });
+});
+
+test("change_report keeps a heading's text when the snapshot does not list the heading", () => {
+  const { context } = snapshotFixture();
+  const mutate = installFakeMutationObserver(context);
+  const descendants = context.document.querySelectorAll("body *");
+  const { documentId } = runAction(context, {
+    action: "change_baseline",
+    changeId: "m2",
+  });
+
+  // Not among the page's visible elements, so it has no line.
+  addTexts(mutate, descendants, [{ tagName: "h2", text: "Draft saved" }]);
+
+  const report = runAction(context, {
+    action: "change_report",
+    changeId: "m2",
+    documentId,
+  });
+  assert.equal(report.added.lines.length, 0);
+  assert.deepEqual(report.text, { items: ["Draft saved"], more: 0 });
+});
+
+test("change_report keeps a heading's text when its line does not give it", () => {
+  const { context } = snapshotFixture();
+  const mutate = installFakeMutationObserver(context);
+  const descendants = context.document.querySelectorAll("body *");
+  const { documentId } = runAction(context, {
+    action: "change_baseline",
+    changeId: "m4",
+  });
+
+  // Its line gives the aria-label, not the text.
+  const named = new FakeHTMLElement({
+    tagName: "h2",
+    attrs: { "aria-label": "Status" },
+    textContent: "Payment accepted",
+  });
+  named.nodeType = 1;
+  descendants.push(named);
+  mutate([{ type: "childList", addedNodes: [named] }]);
+  // Fifteen lines are listed; the last two headings have none.
+  const titles = Array.from({ length: 16 }, (_, i) => `Section ${i + 1}`);
+  addTexts(
+    mutate,
+    descendants,
+    titles.map((text) => ({ tagName: "h2", text, listed: true })),
+  );
+
+  const report = runAction(context, {
+    action: "change_report",
+    changeId: "m4",
+    documentId,
+  });
+  assert.equal(report.added.lines[0], 'e6 h2 "Status"');
+  assert.equal(report.added.lines.length, 15);
+  assert.equal(report.added.more, 2);
+  assert.deepEqual(report.text, {
+    items: ["Payment accepted", "Section 15", "Section 16"],
+    more: 0,
+  });
+});
+
+test("change_report leaves out a section made only of a listed heading and its link", () => {
+  const { context } = snapshotFixture();
+  const mutate = installFakeMutationObserver(context);
+  const descendants = context.document.querySelectorAll("body *");
+  const { documentId } = runAction(context, {
+    action: "change_baseline",
+    changeId: "m3",
+  });
+
+  const link = new FakeHTMLElement({
+    tagName: "a",
+    attrs: { href: "#results" },
+    textContent: "Results",
+  });
+  const heading = new FakeHTMLElement({
+    tagName: "h2",
+    textContent: "Results",
+  });
+  heading.contains = (node) => node === link;
+  const section = new FakeHTMLElement({
+    tagName: "section",
+    textContent: "Results",
+  });
+  section.nodeType = 1;
+  section.querySelectorAll = () => [heading, link];
+  descendants.push(heading, link);
+  mutate([{ type: "childList", addedNodes: [section] }]);
+
+  const report = runAction(context, {
+    action: "change_report",
+    changeId: "m3",
+    documentId,
+  });
+  assert.deepEqual(report.added.lines, [
+    'e6 h2 "Results"',
+    'e7 link "Results"',
+  ]);
+  assert.deepEqual(report.text, { items: [], more: 0 });
+});
+
+test("change_report keeps texts while they fit in 800 characters and 20 entries", () => {
+  const long = (letter) => letter.repeat(200);
+  const clipped = (letter) => `${letter.repeat(160)}...`;
+
+  const fill = (changeId, specs) => {
+    const { context } = snapshotFixture();
+    const mutate = installFakeMutationObserver(context);
+    const descendants = context.document.querySelectorAll("body *");
+    const { documentId } = runAction(context, {
+      action: "change_baseline",
+      changeId,
+    });
+    addTexts(mutate, descendants, specs);
+    return runAction(context, {
+      action: "change_report",
+      changeId,
+      documentId,
+    }).text;
+  };
+
+  // Five texts clipped to 160 fill the budget; what comes after them,
+  // however short, is counted.
+  assert.deepEqual(
+    fill(
+      "b1",
+      ["a", "b", "c", "d", "e", "f"]
+        .map((letter) => ({ text: long(letter) }))
+        .concat({ text: "Saved" }),
+    ),
+    { items: ["a", "b", "c", "d", "e"].map(clipped), more: 2 },
+  );
+
+  // 790 characters leave room for "Saved" but not for the text before it,
+  // which is counted.
+  assert.deepEqual(
+    fill("b2", [
+      ...["p", "q", "r", "s"].map((letter) => ({ text: long(letter) })),
+      { text: "z".repeat(150) },
+      { text: "w".repeat(20) },
+      { text: "Saved" },
+    ]),
+    {
+      items: [...["p", "q", "r", "s"].map(clipped), "z".repeat(150), "Saved"],
+      more: 1,
+    },
+  );
+
+  const counts = Array.from({ length: 25 }, (_, i) => `n${i + 1}`);
+  assert.deepEqual(
+    fill(
+      "b4",
+      counts.map((text) => ({ text })),
+    ),
+    { items: counts.slice(0, 20), more: 5 },
+  );
+});
+
 test("file_input finds the input behind a label and clears it with events", () => {
   const input = new FakeHTMLInputElement({
     type: "file",
