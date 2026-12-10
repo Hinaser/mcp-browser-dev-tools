@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- An action's `changes.text` keeps texts while they fit in 800 characters together, up to 20, in place of the first 5. Short texts that change with the content, such as an unread count or a sender's initial, no longer push it out: opening a mail in a webmail page listed the count, the sender and the initial, and left out the body. Five texts of the full 160 characters still fit, so nothing listed before is left out now, except a heading's text when its line in `added` or `updated` already gives it in full, as a control's text is left out for its line. See [What an Action Changed](docs/tools.md#what-an-action-changed).
+
 ## [0.6.2] - 2026-12-09
 
 Tool definitions that say more about what each tool does and may change,
