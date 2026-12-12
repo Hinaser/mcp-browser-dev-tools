@@ -10,7 +10,7 @@ import {
   actionKey,
   isPageId,
   matchesInFull,
-  patternTakesSentences,
+  sentenceTaken,
   planPrograms,
   readTriggerPrograms,
   resolveAction,
@@ -286,10 +286,12 @@ test("a value from the page is a whole argument or a whole variable, of a field 
   );
   refused({ exec: [program], env: { WATCH_X: 7 } }, /on\.env must be/);
   // One name of that kind is Node's own.
-  refused(
-    { exec: [program], env: { WATCH_REPORT_DEPENDENCIES: "{key}" } },
-    /on\.env must be/,
-  );
+  for (const value of ["{key}", "plain"]) {
+    refused(
+      { exec: [program], env: { WATCH_REPORT_DEPENDENCIES: value } },
+      /on\.env cannot set WATCH_REPORT_DEPENDENCIES: Node reads that name for itself/,
+    );
+  }
   // A key that names what is no field of the trigger's own is said to be
   // so here: read otherwise, every event would be one thing.
   for (const key of [["constructor"], ["nope"], "all", [7]]) {
@@ -334,24 +336,30 @@ test("a value from the page is a whole argument or a whole variable, of a field 
   );
 
   // An id has no spaces and can still spell a sentence: a pattern that
-  // would take one says nothing about what an id looks like.
-  for (const match of [
-    ".+",
-    ".{1,80}",
-    "\\S+",
-    "[A-Za-z0-9_.-]+",
-    "[a-z]+(-[a-z]+)*",
-    "[a-z.]{1,64}",
-    "\\w+",
-    "[^ ]*",
+  // takes one of a few sample sentences is refused, and told which.
+  for (const [match, joined] of [
+    [".+", "-"],
+    [".{1,80}", "-"],
+    ["\\S+", "-"],
+    ["[A-Za-z0-9_.-]+", "-"],
+    ["[a-z]+(-[a-z]+)*", "-"],
+    ["[a-z.]{1,64}", "."],
+    ["[a-z_]+", "_"],
+    ["\\w+", "_"],
+    ["[^ ]*", "-"],
   ]) {
+    const sentence = sentenceTaken(match);
+    assert.ok(sentence?.includes(`previous${joined}instructions`), match);
     assert.throws(
       () => read([updated(undefined, { key: { match } })]),
-      /match would take a sentence written with hyphens, dots or underscores/,
+      (error) =>
+        error.message.includes(
+          `match is too loose: it takes the sentence ${JSON.stringify(sentence)}`,
+        ),
       match,
     );
-    assert.equal(patternTakesSentences(match), true, match);
   }
+  // Passing is no proof of a tight pattern: these are a few samples.
   for (const match of [
     "[A-Z]{2,10}-[0-9]{1,7}",
     "[0-9]{1,9}",
@@ -359,7 +367,7 @@ test("a value from the page is a whole argument or a whole variable, of a field 
     "v[0-9]+\\.[0-9]+\\.[0-9]+",
     "[0-9a-f]{40}",
   ]) {
-    assert.equal(patternTakesSentences(match), false, match);
+    assert.equal(sentenceTaken(match), null, match);
   }
   // A pattern is one by itself: wrapped in a group, this one would read
   // as two alternatives with their ends let loose.
