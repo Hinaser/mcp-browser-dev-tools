@@ -12,6 +12,10 @@ release history retroactively.
 
 - The tool reference says that Chrome and Edge run a watch's own tab, which is not in front, at a lower priority: on a machine whose cores are all busy it may open, read and act late, and arming gives up on a tab that takes more than 15 seconds to open, or 15 more to attach. See [Watching a Tab Across Calls](docs/tools.md#watching-a-tab-across-calls).
 
+### Fixed
+
+- A watch, and `wait_for`, hear of a change in a tab that is not in front, a watch's own tab included, as soon as the page makes it. The page's signal waited for a timer, and the browser runs a background tab's timers about once a second, or once a minute when the tab has been hidden a few minutes and the change comes from the page's own timer: each change reached the watch up to a second late, or a minute. Now only a change that comes less than 100 ms after the last signal still waits for a timer. Measured in a hidden tab, a change reaches the server in a few milliseconds, where it took about a second.
+
 ## [0.6.3] - 2026-12-11
 
 What an action changed keeps more of its text, `text=` and `name=` act on

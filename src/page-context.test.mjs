@@ -5,6 +5,7 @@ import vm from "node:vm";
 import {
   assertEnabled,
   assertPointerTarget,
+  buildChangeSignalExpression,
   buildPageContextExpression,
   ELEMENT_NOT_ACTIONABLE,
   takeNextRef,
@@ -2411,4 +2412,95 @@ test("after a back/forward-cache restore, INP counts only the restored visit's i
     slowestMs: 800,
     interactions: 2,
   });
+});
+
+// The change signal in a page of its own: a clock that moves only when
+// told, timers that fire only when told, and an observer whose callback is
+// the page changing.
+function changeSignalPage() {
+  const page = { now: 0, timers: [], sent: [], observe: null, ids: 0 };
+  const context = vm.createContext({
+    performance: { now: () => page.now },
+    setTimeout: (callback, delay) => {
+      page.ids += 1;
+      page.timers.push({ id: page.ids, callback, delay });
+      return page.ids;
+    },
+    clearTimeout: (id) => {
+      page.timers = page.timers.filter((timer) => timer.id !== id);
+    },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    MutationObserver: class {
+      constructor(callback) {
+        page.observe = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+    document: {},
+    signal: () => page.sent.push(page.now),
+  });
+  context.window = context;
+  context.top = context;
+  const installed = vm.runInContext(
+    buildChangeSignalExpression("signal", Date.now() + 60_000),
+    context,
+  );
+  assert.equal(installed, "installed");
+  // The timer set to end the signal at endsAt is not a signal's.
+  page.timers = [];
+  page.change = (at) => {
+    page.now = at;
+    page.observe([]);
+  };
+  page.fire = (at) => {
+    page.now = at;
+    page.timers.shift().callback();
+  };
+  return page;
+}
+
+test("the change signal says a change after a quiet moment at once, and coalesces the rest into one signal every 100 ms", () => {
+  const page = changeSignalPage();
+
+  // No timer between the first change and its signal: in a tab that is
+  // not in front the browser runs timers about once a second.
+  page.change(1000);
+  assert.deepEqual(page.sent, [1000]);
+  assert.equal(page.timers.length, 0);
+
+  // Changes within 100 ms of it wait for the rest of those 100 ms, and
+  // are said once.
+  page.change(1030);
+  page.change(1060);
+  assert.deepEqual(page.sent, [1000]);
+  assert.deepEqual(
+    page.timers.map((timer) => timer.delay),
+    [70],
+  );
+  page.fire(1100);
+  assert.deepEqual(page.sent, [1000, 1100]);
+
+  // A timer the browser holds back does not hold back a later change: one
+  // 100 ms or more after the last signal is said at once, and says the
+  // held one too.
+  page.change(1150);
+  assert.deepEqual(
+    page.timers.map((timer) => timer.delay),
+    [50],
+  );
+  page.change(2000);
+  assert.deepEqual(page.sent, [1000, 1100, 2000]);
+  assert.equal(page.timers.length, 0);
+
+  // A timer takes whole milliseconds: the rest is rounded up, so two
+  // signals are never less than 100 ms apart.
+  page.change(2030.4);
+  assert.deepEqual(
+    page.timers.map((timer) => timer.delay),
+    [70],
+  );
+  page.fire(2100);
+  assert.deepEqual(page.sent, [1000, 1100, 2000, 2100]);
 });
