@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import os from "node:os";
 
-import { WATCH_EXEC_KINDS, inspectProgram } from "./watch-exec.mjs";
+import { actionFields, inspectProgram, planPrograms } from "./watch-exec.mjs";
 import {
   grantToken,
   readGrants,
@@ -408,22 +408,47 @@ async function allow({
     // Nothing is allowed that a start would refuse: a file that cannot
     // run must not take the place of a grant for one that can.
     checkPlan(plan);
-    for (const kind of WATCH_EXEC_KINDS.filter((kind) => plan.on?.[kind])) {
-      const { exec } = plan.on[kind];
+    for (const { route, label, exec, action } of planPrograms(
+      plan.on,
+      plan.actions,
+    )) {
       try {
         const found = await inspectProgram(exec[0], { platform });
         programs.push({
-          on: kind,
+          on: route,
           path: found.path,
           sha256: found.sha256,
+          // As the file has them: a field's name in braces is where that
+          // field's value goes, when it is an id that matches its pattern.
           arguments: exec.slice(1),
+          ...(action && action.env.length > 0
+            ? {
+                env: Object.fromEntries(
+                  action.env.map(([variable, part]) => [
+                    variable,
+                    part.field === undefined ? part.text : `{${part.field}}`,
+                  ]),
+                ),
+              }
+            : {}),
+          ...(action
+            ? {
+                fromPage: Object.fromEntries(
+                  actionFields(action).map((field) => [
+                    field,
+                    action.match[field],
+                  ]),
+                ),
+                stdin: action.stdin,
+              }
+            : {}),
         });
       } catch (error) {
         if (!error.refused) {
           throw error;
         }
         throw new Error(
-          `the program of on.${kind}, ${exec[0]}, cannot be used: ${error.message}`,
+          `the program of ${label}, ${exec[0]}, cannot be used: ${error.message}`,
           { cause: error },
         );
       }

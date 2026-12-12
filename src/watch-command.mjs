@@ -9,12 +9,18 @@ import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { WATCH_ADMIN_COMMANDS, runWatchAdmin } from "./watch-admin.mjs";
 import {
-  WATCH_EXEC_KINDS,
+  WATCH_ACTION_LIMITS,
   WATCH_EXEC_LIMITS,
+  actionFields,
+  actionKey,
   createLane,
   inspectProgram,
+  planPrograms,
   programUnchanged,
   readOn,
+  readTriggerPrograms,
+  resolveAction,
+  routeTrigger,
   startProgram,
 } from "./watch-exec.mjs";
 import { findGrant } from "./watch-grants.mjs";
@@ -90,7 +96,11 @@ export function watchUsage() {
     '  afterGap        "fire": report at the next start, as late, what came',
     '                  while no watcher ran ("baseline", the default: do not)',
     "  on              programs to start for the lines; they need --allow-exec,",
-    "                  or watch allow",
+    "                  or watch allow. A trigger may have an on of its own,",
+    '                  {"exec": ["/path", "{key}"]}, whose program is given a',
+    "                  field's value where it is an id (letters, digits, _ - .)",
+    '                  that matches the field\'s "match" pattern in full, as one',
+    "                  whole argument or WATCH_ variable, and nothing to read",
     "Any other field is refused. What is on the page when the watch is armed",
     "is the baseline, and is not reported.",
     "",
@@ -380,7 +390,13 @@ export async function readWatchPlan(
   }
   // The programs the file names for its lines.
   const on = readOn(onField);
-  if (on && flags.once === true) {
+  // And those of its triggers, with the patterns their values must
+  // match: the command's own, taken out of what the watch is armed with.
+  const { triggers: bareTriggers, actions } = readTriggerPrograms(
+    armFields.triggers,
+  );
+  const starts = Boolean(on) || Object.keys(actions).length > 0;
+  if (starts && flags.once === true) {
     throw new Error(
       "a watch file with on does not go with --once: the wait has its exit code, and what started it runs the next program",
     );
@@ -418,7 +434,7 @@ export async function readWatchPlan(
   // A dry run runs no step and starts no program, so it needs no
   // permission for them.
   const stepsAsked = acting && allowed === undefined && !dryRun;
-  const execAsked = Boolean(on) && allowedExec === undefined && !dryRun;
+  const execAsked = starts && allowedExec === undefined && !dryRun;
   let grant = null;
   let unreadable = "";
   if (stepsAsked || execAsked) {
@@ -466,6 +482,7 @@ export async function readWatchPlan(
     grantId: grant && (stepsAsked || execAsked) ? grant.id : null,
     acting,
     on,
+    actions,
     once: flags.once === true,
     dryRun,
     reconnect: flags.reconnect === true,
@@ -485,6 +502,7 @@ export async function readWatchPlan(
       name,
       tab: "own",
       ...armFields,
+      ...(armFields.triggers === undefined ? {} : { triggers: bareTriggers }),
       ...(acting ? { reactions: "act" } : {}),
     },
   };
@@ -606,10 +624,20 @@ function eventLine(name, { seq, at, ...rest }) {
 // The lines of a dry run: each item the reading kept, then one line for
 // the trigger. A line that is larger than an event may be is left out and
 // counted. Resolves to whether all of them were taken.
-async function writeReading(read, { name, stamp, write, maxBytes }) {
+async function writeReading(
+  read,
+  { name, stamp, write, maxBytes, programs = null, actionLimits },
+) {
   for (const trigger of read.triggers) {
     let tooLarge = 0;
+    // The trigger's own program, as a real start would run it for each
+    // item: its arguments with the ids in their places, or the fields
+    // whose value would be refused. Nothing is started.
+    const program = programs?.[`trigger:${trigger.name}`];
     for (const item of trigger.items) {
+      const resolved = program
+        ? resolveAction(program.action, item.fields, { limits: actionLimits })
+        : null;
       const line = {
         type: "match",
         name,
@@ -617,6 +645,16 @@ async function writeReading(read, { name, stamp, write, maxBytes }) {
         trigger: trigger.name,
         key: item.key,
         fields: item.fields,
+        ...(resolved === null
+          ? {}
+          : resolved.rejected
+            ? { rejected: resolved.rejected }
+            : {
+                exec: [program.path, ...resolved.args],
+                ...(Object.keys(resolved.env).length > 0
+                  ? { env: resolved.env }
+                  : {}),
+              }),
       };
       if (Buffer.byteLength(JSON.stringify(line)) > maxBytes) {
         tooLarge += 1;
@@ -842,10 +880,10 @@ export async function runWatchCommand({
     prepared = registry.prepare(plan.arm, undefined);
     // So are its programs': each is looked at now, and what was found
     // is what may run. The command has not started until this is done.
-    if (plan.on) {
+    const named = planPrograms(plan.on, plan.actions);
+    if (named.length > 0) {
       programs = {};
-      for (const kind of WATCH_EXEC_KINDS.filter((kind) => plan.on[kind])) {
-        const { exec, timeoutMs } = plan.on[kind];
+      for (const { route, label, exec, timeoutMs, action } of named) {
         let found;
         try {
           found = await inspectProgram(exec[0], {
@@ -857,7 +895,7 @@ export async function runWatchCommand({
             throw error;
           }
           throw new Error(
-            `the program of on.${kind}, ${exec[0]}, cannot be used: ${error.message}`,
+            `the program of ${label}, ${exec[0]}, cannot be used: ${error.message}`,
             { cause: error },
           );
         }
@@ -867,19 +905,31 @@ export async function runWatchCommand({
           plan.grantedPrograms &&
           !plan.grantedPrograms.some(
             (granted) =>
-              granted.on === kind &&
+              granted.on === route &&
               granted.path === found.path &&
               granted.sha256 === found.sha256,
           )
         ) {
           throw new Error(
-            `the program of on.${kind}, ${found.path}, is not the one that was allowed for the watch named ${plan.name} (its content is another now). Look at it, and run "watch allow" again, or allow this run with --allow-exec`,
+            `the program of ${label}, ${found.path}, is not the one that was allowed for the watch named ${plan.name} (its content is another now). Look at it, and run "watch allow" again, or allow this run with --allow-exec`,
           );
         }
-        programs[kind] = { exec, timeoutMs, ...found };
+        programs[route] = { label, exec, timeoutMs, action, ...found };
         const count = exec.length - 1;
+        const said = `watch ${plan.name}: ${label} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`;
+        if (!action) {
+          notice(said);
+          continue;
+        }
+        // What of the page it is given, and where.
+        const fromPage = (parts) =>
+          parts.filter((part) => part.field !== undefined);
+        const given = fromPage(action.args);
+        const variables = action.env.filter(
+          ([, part]) => part.field !== undefined,
+        );
         notice(
-          `watch ${plan.name}: on.${kind} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`,
+          `${said}${given.length > 0 ? `, ${given.length} of them from the page (${[...new Set(given.map((part) => part.field))].join(", ")})` : ""}${variables.length > 0 ? `, and ${variables.length} variable${variables.length === 1 ? "" : "s"} from the page (${variables.map(([variable]) => variable).join(", ")})` : ""}`,
         );
       }
     }
@@ -979,9 +1029,13 @@ export async function runWatchCommand({
           ? {
               stopWithin:
                 30 +
+                // The longest of those a line may wait for: the file's
+                // and the triggers'.
                 Math.max(
-                  programs.event?.timeoutMs ?? 0,
-                  programs.fault?.timeoutMs ?? 0,
+                  0,
+                  ...Object.entries(programs)
+                    .filter(([route]) => route !== "ended")
+                    .map(([, program]) => program.timeoutMs),
                 ) /
                   1000 +
                 (programs.ended?.timeoutMs ?? 0) / 1000,
@@ -1138,8 +1192,31 @@ export async function runWatchCommand({
   // whether the command is past the point where one may still start.
   let saidSave = null;
   let closing = false;
-  // The kinds whose program was found changed: not run again.
+  // The programs that are not run again, each by its route, and why: its
+  // file was found changed ("changed"), or a trigger's started too often
+  // ("max-runs").
   const off = {};
+  // What a trigger's own program keeps count of, by its route: the
+  // things a start waits or runs for, when each was last started for,
+  // the starts of late, and when a refused value was last told.
+  const actionLimits = { ...WATCH_ACTION_LIMITS, ...limits.action };
+  const actionState = {};
+  for (const [route, program] of Object.entries(programs ?? {})) {
+    if (program.action) {
+      actionState[route] = {
+        pending: new Set(),
+        started: new Map(),
+        starts: [],
+        rejectedAt: null,
+      };
+    }
+  }
+  // Events that started no program because one for the same thing waited,
+  // ran, or had run too lately, or because the trigger's program was off
+  // for starting too often; and events whose value was refused. Neither
+  // is for later: where keys are kept they count as seen.
+  let skipped = 0;
+  let rejected = 0;
   // Looks for a request of watch stop, one look at a time.
   let look = Promise.resolve(false);
   const stopAsked = () => {
@@ -1159,7 +1236,7 @@ export async function runWatchCommand({
   };
   // Gives a line to the lane, to wait for its program, where the file
   // names one for lines of its kind. memo is the key an event reports.
-  function offer(kind, line, memo = null) {
+  function offer(kind, line, memo = null, given = null) {
     if (!lane || !programs[kind]) {
       return;
     }
@@ -1170,8 +1247,12 @@ export async function runWatchCommand({
           text: `${JSON.stringify(line)}\n`,
           seq: line.seq,
           memo,
+          given,
         });
     if (answer !== "queued") {
+      if (given?.perKey !== undefined) {
+        actionState[kind].pending.delete(given.perKey);
+      }
       missed(memo);
       if (answer === "overflow") {
         notice(
@@ -1180,6 +1261,59 @@ export async function runWatchCommand({
         laneFault({ kind: "exec-overflow" }, { dispatch: false });
       }
     }
+  }
+  // Whether an event of a trigger with a program of its own gets that
+  // program, decided once its line was taken: what the program is given,
+  // or null where it is given nothing and the event is done with. A value
+  // that is no id, or does not match its field's pattern, is refused
+  // whole, and said once in a while. An event for a thing a start already
+  // waits or runs for, or was started for too lately, starts none.
+  function admit(route, line) {
+    const { action } = programs[route];
+    const state = actionState[route];
+    if (off[route] === "max-runs") {
+      skipped += 1;
+      return null;
+    }
+    if (off[route]) {
+      // Its file was found changed: the line is one that did not get its
+      // program, as offer says.
+      return {};
+    }
+    const resolved = resolveAction(action, line.fields, {
+      limits: actionLimits,
+    });
+    if (resolved.rejected) {
+      rejected += 1;
+      const now = performance.now();
+      if (
+        state.rejectedAt === null ||
+        now - state.rejectedAt >= actionLimits.rejectedEveryMs
+      ) {
+        state.rejectedAt = now;
+        // The field's name, never its value.
+        laneFault({
+          kind: "exec-rejected",
+          trigger: line.trigger,
+          of: line.seq,
+          field: resolved.rejected[0],
+        });
+      }
+      return null;
+    }
+    const perKey = actionKey(action, line.fields);
+    const last = state.started.get(perKey);
+    if (
+      state.pending.has(perKey) ||
+      (action.minIntervalMs > 0 &&
+        last !== undefined &&
+        performance.now() - last < action.minIntervalMs)
+    ) {
+      skipped += 1;
+      return null;
+    }
+    state.pending.add(perKey);
+    return { ...resolved, perKey };
   }
   // A line that was to get a program and does not: counted, and where
   // keys are kept its key stays off the disk, so that the next run finds
@@ -1232,8 +1366,31 @@ export async function runWatchCommand({
   }
   // Runs the program of one line: looked at again first, and where keys
   // are kept, written down before it starts.
-  async function runItem({ kind, text, seq, memo }) {
+  async function runItem(item) {
+    try {
+      await runProgramOf(item);
+    } finally {
+      // Nothing waits or runs for that thing any more.
+      if (item.given?.perKey !== undefined) {
+        actionState[item.kind].pending.delete(item.given.perKey);
+      }
+    }
+  }
+  // An event a trigger's program is not started for because it has
+  // started too often: done with, not kept for later.
+  function passedOver(memo) {
+    skipped += 1;
+    if (memo && remembered) {
+      remembered.release(memo);
+    }
+  }
+  async function runProgramOf({ kind, text, seq, memo, given }) {
     const program = programs[kind];
+    const { action } = program;
+    if (off[kind] === "max-runs" && !ending && granted) {
+      passedOver(memo);
+      return;
+    }
     if (ending || off[kind] || !granted) {
       missed(memo);
       return;
@@ -1243,10 +1400,10 @@ export async function runWatchCommand({
       limits: execLimits,
     });
     if (!unchanged && !off[kind]) {
-      off[kind] = true;
+      off[kind] = "changed";
       missed(memo);
       notice(
-        `watch ${name}: the program of on.${kind} is not what it was when the watcher started; it is not run again`,
+        `watch ${name}: the program of ${program.label} is not what it was when the watcher started; it is not run again`,
       );
       // A fault of on.fault's own program runs nothing.
       laneFault(
@@ -1258,9 +1415,34 @@ export async function runWatchCommand({
     // A request to stop that is there is heard before anything is
     // written down for this line.
     heardStop(await stopAsked());
+    if (off[kind] === "max-runs" && !ending) {
+      passedOver(memo);
+      return;
+    }
     if (ending || off[kind]) {
       missed(memo);
       return;
+    }
+    if (action) {
+      // A trigger's program is started so often in a time and no more:
+      // then it is off, and what would have started it is done with.
+      const state = actionState[kind];
+      const now = performance.now();
+      while (
+        state.starts.length > 0 &&
+        now - state.starts[0] >= actionLimits.startsMs
+      ) {
+        state.starts.shift();
+      }
+      if (state.starts.length >= actionLimits.starts) {
+        off[kind] = "max-runs";
+        passedOver(memo);
+        notice(
+          `watch ${name}: the program of ${program.label} was started, or tried, ${actionLimits.starts} times in ${actionLimits.startsMs / 60_000} minutes; it is not run again`,
+        );
+        laneFault({ kind: "exec-max-runs", trigger: routeTrigger(kind) });
+        return;
+      }
     }
     if (remembered) {
       if (memo) {
@@ -1283,13 +1465,24 @@ export async function runWatchCommand({
         return;
       }
     }
+    // Counted from the start itself, by a clock that does not jump, and
+    // taken back below where nothing was started after all.
+    const startedAt = performance.now();
+    const before = action ? actionState[kind].started.get(given.perKey) : null;
+    if (action) {
+      actionState[kind].starts.push(startedAt);
+      actionState[kind].started.set(given.perKey, startedAt);
+    }
     current = startProgram({
       file: program.path,
-      args: program.exec.slice(1),
-      input: text,
+      // A trigger's program gets its arguments with the ids in their
+      // places, variables of its own in a copy of the environment, and
+      // nothing to read unless its on asks for the line.
+      args: action ? given.args : program.exec.slice(1),
+      input: action && action.stdin !== "event" ? "" : text,
       timeoutMs: program.timeoutMs,
       cwd: homeDirectory,
-      env,
+      env: action ? { ...env, ...given.env } : env,
       platform,
       ...(spawnProgram ? { spawn: spawnProgram } : {}),
       limits: execLimits,
@@ -1299,6 +1492,27 @@ export async function runWatchCommand({
     if (!result.ok && result.reason === "spawn") {
       // It never started: the line did not get its program.
       missed(memo, { held: false });
+    }
+    if (action) {
+      const state = actionState[kind];
+      if (!result.ok && result.reason === "spawn") {
+        // Nothing was started for that thing: the time before its next
+        // start is as it was. The attempt still counts towards the
+        // trigger's limit: a program that cannot be started is tried so
+        // often and no more, as one that can is started.
+        if (before === undefined) {
+          state.started.delete(given.perKey);
+        } else {
+          state.started.set(given.perKey, before);
+        }
+      } else {
+        // The things started for longest ago are let go of.
+        state.started.delete(given.perKey);
+        state.started.set(given.perKey, startedAt);
+        while (state.started.size > actionLimits.perKeys) {
+          state.started.delete(state.started.keys().next().value);
+        }
+      }
     }
     await remembered?.ended().catch(() => {});
     if (!result.ok) {
@@ -1424,6 +1638,9 @@ export async function runWatchCommand({
           path: programs[kind].path,
           sha256: programs[kind].sha256,
           arguments: programs[kind].exec.length - 1,
+          ...(programs[kind].action
+            ? { fromPage: actionFields(programs[kind].action) }
+            : {}),
         });
       }
       written &&= await writeReading(read, {
@@ -1431,6 +1648,8 @@ export async function runWatchCommand({
         stamp,
         write,
         maxBytes: registry.limits.eventBytes,
+        programs,
+        actionLimits,
       });
       if (written) {
         for (const empty of emptyFields(read)) {
@@ -1588,24 +1807,54 @@ export async function runWatchCommand({
           }
           lastSeq = seqBase + event.seq;
           const line = eventLine(name, { ...event, seq: lastSeq });
-          // The line has a program by the file.
-          const kind = lane && programs[line.type] ? line.type : null;
+          // The line has a program by the file: its trigger's own, or
+          // else the file's for lines of its kind. One route, by the
+          // trigger: a trigger's program takes the place of on.event.
+          const ofTrigger =
+            line.type === "event" ? `trigger:${line.trigger}` : null;
+          const kind = !lane
+            ? null
+            : ofTrigger && programs[ofTrigger]
+              ? ofTrigger
+              : programs[line.type]
+                ? line.type
+                : null;
           const writing = writer.write(line);
           const taken = await unlessStopped(writing);
           // Acknowledged, by the next pull, only once its line was taken.
           if (ending || !taken) {
             // It may still be taken while the command ends.
-            lastWrite = { writing, seq: event.seq, kind };
+            // owed: an event that was to get a program, the file's or
+            // its trigger's own.
+            lastWrite = {
+              writing,
+              seq: event.seq,
+              kind,
+              owed: Boolean(kind) && line.type === "event",
+            };
             break;
           }
           cursor = got.cursor;
-          if (kind === "event" && got.memo) {
-            if (remembered) {
+          // What a trigger's own program is given for this event, or
+          // null where the event starts none and is done with.
+          const given =
+            kind && kind === ofTrigger && !(plan.exitOnFault && event.fault)
+              ? admit(kind, line)
+              : undefined;
+          if (kind && line.type === "event" && got.memo) {
+            if (!remembered) {
+              lineKeys[got.memo.trigger].add(got.memo.id);
+            } else {
               // Seen from now on, and kept only once its program is
               // about to start.
               got.memo.hold = remembered.hold(got.memo);
-            } else {
-              lineKeys[got.memo.trigger].add(got.memo.id);
+              if (given === null) {
+                // It starts none and is done with: kept at once. Held
+                // for a moment all the same, so that an older line of
+                // this key that missed its program does not speak for
+                // this one.
+                remembered.release(got.memo);
+              }
             }
           }
           // Taken: where keys are kept, this one is seen from now on.
@@ -1617,8 +1866,13 @@ export async function runWatchCommand({
             finish("fault", WATCH_EXIT.ended);
           } else if (plan.once && countsForOnce(event)) {
             finish("stopped", WATCH_EXIT.ok);
-          } else if (kind) {
-            offer(kind, line, got.memo ?? null);
+          } else if (kind && given !== null) {
+            offer(
+              kind,
+              line,
+              got.memo ?? null,
+              given?.perKey === undefined ? null : given,
+            );
           }
         }
         if (ending || !lostTab) {
@@ -1741,7 +1995,7 @@ export async function runWatchCommand({
     ]).finally(() => clearTimeout(timer));
     // Not where the line is an event that was to get a program: its key
     // stays unkept, so that the next start finds it again.
-    if (taken === true && lastWrite.kind !== "event") {
+    if (taken === true && !lastWrite.owed) {
       remembered.memory.taken?.(lastWrite.seq);
     }
   }
@@ -1775,6 +2029,8 @@ export async function runWatchCommand({
         reason: ending.reason,
         ...(ending.error ? { error: ending.error } : {}),
         ...(unrun > 0 ? { unrun } : {}),
+        ...(skipped > 0 ? { skipped } : {}),
+        ...(rejected > 0 ? { rejected } : {}),
       }
     : null;
   if (endedLine && !writer.gone) {

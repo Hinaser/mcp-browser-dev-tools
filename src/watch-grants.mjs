@@ -24,11 +24,13 @@ export const WATCH_GRANTS_VERSION = 1;
 export const WATCH_GRANTS = 200;
 
 // The most the file can hold: so many grants, each with a program for
-// every kind and a path of the greatest length, every character of it
-// written as an escape.
-const GRANTS_BYTES = 16 * 1024 * 1024;
+// every kind and for every trigger a watch may have, and a path of the
+// greatest length, every character of it written as an escape.
+export const WATCH_GRANTS_BYTES = 48 * 1024 * 1024;
 
 const NAME_PATTERN = /^[a-z0-9_-]{1,40}$/;
+// A trigger's own program, by the trigger's name.
+const TRIGGER_ROUTE = /^trigger:[a-z0-9][a-z0-9._-]{0,63}$/;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const ID_PATTERN = /^[0-9a-f]{12}$/;
 const TIME_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
@@ -53,7 +55,8 @@ const hasKeys = (value, keys) =>
 function validProgram(program) {
   return (
     hasKeys(program, ["on", "path", "sha256"]) &&
-    WATCH_EXEC_KINDS.includes(program.on) &&
+    typeof program.on === "string" &&
+    (WATCH_EXEC_KINDS.includes(program.on) || TRIGGER_ROUTE.test(program.on)) &&
     typeof program.path === "string" &&
     program.path.length <= 4096 &&
     isFixedPath(program.path) &&
@@ -174,7 +177,7 @@ export async function readGrants(root) {
   // that is something else is said to be, not read to the end.
   let bytes;
   try {
-    bytes = await readFileBytes(grantsFile(root), GRANTS_BYTES);
+    bytes = await readFileBytes(grantsFile(root), WATCH_GRANTS_BYTES);
   } catch (error) {
     if (error.code === "ENOENT") {
       return [];

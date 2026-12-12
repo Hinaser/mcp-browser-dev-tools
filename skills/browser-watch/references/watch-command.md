@@ -138,6 +138,35 @@ This flag is the user's to give. Show them the file and what it will click.
 - Programs run one at a time. A failed one is a `fault` line with `kind: "exec-failed"`. With `"afterGap": "fire"` a program is started at most once for one appearance of an item, and an event that did not get its program is reported again at the next start if its item is still there. The exception is an item a step already acted on: it is not acted on twice to get its program run.
 - The program must treat its stdin as text from a page: parse it as JSON, and never pass a field to a shell.
 
+### A trigger's own program
+
+A trigger can have an `on` of its own, whose program is told which item it is for:
+
+```json
+{
+  "name": "updated",
+  "items": ".ticket",
+  "fields": {
+    "key": { "selector": ".key", "match": "[A-Z]{2,10}-[0-9]{1,7}" },
+    "at": { "attr": "data-updated" }
+  },
+  "key": ["key", "at"],
+  "on": {
+    "exec": ["/Users/me/bin/open-ticket", "--key", "{key}"],
+    "env": { "WATCH_TICKET": "{key}" },
+    "per": ["key"],
+    "minIntervalMs": 60000
+  }
+}
+```
+
+- Only an **id** reaches the program: 1 to 64 characters of letters, digits, `_`, `-` and `.`, beginning with a letter or a digit, that matches the field's `match` pattern in full. A title or a name cannot be passed, and the pattern must be as tight as the ids are (`[A-Z]{2,10}-[0-9]{1,7}`): one that would take a sentence written with hyphens is refused. A value that fails starts no program (`exec-rejected` fault, `rejected` in the `ended` line), and nothing is cut or escaped to make it fit.
+- `{field}` is a whole string of `exec` (not the first) or a whole value of `env`; `"--key={key}"` is refused. Every field used needs `match`. Variables are named `WATCH_…`.
+- The program is given **nothing to read** unless `"stdin": "event"`. It runs in place of `on.event` for that trigger's events.
+- `per` (default: what tells the trigger's items apart, its `key` fields or else every field) says what the program is for: one at a time for the same values, and with `minIntervalMs` none for that long after a start (`skipped` in the `ended` line). 30 starts in 10 minutes turn the trigger's program off (`exec-max-runs`).
+- `--dry-run` shows for each match the `exec` it would be given, or `rejected`. `match` and a trigger's `on` are for the `watch` command only: the `watch` tool refuses them.
+- **To start an agent from it, pass the id only.** The agent fetches the item with its own tool and treats what it reads as data. Never put page text into a prompt, and do not turn on `"stdin": "event"` for a program that hands its stdin to a model.
+
 Where there is a shell, a pipe does the same without `on`:
 
 ```sh

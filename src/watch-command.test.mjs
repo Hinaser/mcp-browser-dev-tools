@@ -3705,3 +3705,601 @@ test("watch --help names every field of the watch file, and its example is one t
     }).prepare(plan.arm, undefined);
   }
 });
+
+// A trigger with a program of its own, which is given the ticket's key,
+// beside a trigger that has none.
+const board = (file, on = {}, more = {}) => ({
+  url: "https://example.com/inbox",
+  triggers: [
+    {
+      name: "updated",
+      items: ".ticket",
+      fields: {
+        key: { selector: ".key", match: "[A-Z]{2,10}-[0-9]{1,7}" },
+        at: { attr: "data-at" },
+      },
+      key: ["key", "at"],
+      on: {
+        exec: [file, "--key", "{key}"],
+        env: { WATCH_TICKET: "{key}" },
+        per: ["key"],
+        ...on,
+      },
+    },
+    { name: "rows", items: ".row" },
+  ],
+  ...more,
+});
+const ticket = (ref, key, at = "1") => item(ref, { key, at });
+// One run of a board: what each trigger sees is the test's to change.
+async function boardRun(t, definition, options, extra = {}) {
+  const seen = { updated: [], rows: [] };
+  const { spawn, started } = programRuns();
+  const run = await start(t, definition, options ?? allowed(definition), {
+    adapter: tab((name) => seen[name]),
+    spawnProgram: spawn,
+    ...extra,
+  });
+  return { run, seen, started };
+}
+const linesOf = (run, type) =>
+  run.out.state.lines.filter((line) => line.type === type);
+
+test("a trigger's own program is given the id as an argument and a variable, and nothing to read", async (t) => {
+  const file = await programFile(t);
+  const definition = board(
+    file,
+    {},
+    { on: { event: { exec: [file, "--row"] } } },
+  );
+  const { run, seen, started } = await boardRun(t, definition, undefined, {
+    homeDirectory: "/home/of/the/user",
+    env: { MARK: "as it was" },
+  });
+  await settled();
+  assert.deepEqual(run.out.state.lines[0].commands, [
+    "event",
+    "trigger:updated",
+  ]);
+  assert.match(
+    run.notices.join(""),
+    /trigger updated runs .* with 2 arguments, 1 of them from the page \(key\), and 1 variable from the page \(WATCH_TICKET\)/,
+  );
+
+  seen.updated.push(ticket("t1", "ABC-12"));
+  await run.change();
+  await until(() => started.length === 1, "the trigger's program");
+  const [first] = started;
+  assert.equal(first.file, file);
+  assert.deepEqual(first.args, ["--key", "ABC-12"]);
+  assert.equal(first.options.shell, false);
+  assert.equal(first.options.cwd, "/home/of/the/user");
+  // The watcher's own environment, and the variable for that program
+  // alone.
+  assert.equal(first.options.env.MARK, "as it was");
+  assert.equal(first.options.env.WATCH_TICKET, "ABC-12");
+  // Nothing of the page beside the id: the line is not handed over.
+  assert.equal(first.input, "");
+  first.exit(0);
+
+  // A trigger without a program of its own gets the file's, as before,
+  // with its line and no variable; the trigger's own took its place for
+  // the trigger's event, and was not followed by it.
+  seen.rows.push(item("r1", { text: "a row" }));
+  await run.change();
+  await until(() => started.length === 2, "the file's program");
+  assert.deepEqual(started[1].args, ["--row"]);
+  assert.equal(started[1].options.env.WATCH_TICKET, undefined);
+  assert.equal(started[1].input, textOf(linesOf(run, "event")[1]));
+  started[1].exit(0);
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(started.length, 2);
+  const [ended] = linesOf(run, "ended");
+  assert.equal(ended.skipped, undefined);
+  assert.equal(ended.rejected, undefined);
+
+  // Asked for, the line is given: it is text from the page.
+  const asked = await boardRun(t, board(file, { stdin: "event" }));
+  await settled();
+  asked.seen.updated.push(ticket("t1", "ABC-12"));
+  await asked.run.change();
+  await until(() => asked.started.length === 1, "the program");
+  assert.equal(asked.started[0].input, textOf(linesOf(asked.run, "event")[0]));
+  asked.started[0].exit(0);
+  asked.run.signal();
+  assert.equal(await asked.run.done, 0);
+});
+
+test("a value that is no id, or does not match its pattern, starts no program and is said once in a while", async (t) => {
+  const file = await programFile(t);
+  const definition = board(
+    file,
+    {},
+    { on: { event: { exec: [file, "--row"] } } },
+  );
+  const { run, seen, started } = await boardRun(t, definition);
+  await settled();
+  for (const [ref, key] of [
+    ["t1", "ABC-12; rm -rf ~"],
+    ["t2", "--help"],
+    ["t3", "abc-12"],
+  ]) {
+    seen.updated.push(ticket(ref, key));
+    await run.change();
+  }
+  // The events are reported as ever: it is the program that is not
+  // started, neither the trigger's nor the file's in its place.
+  assert.deepEqual(
+    linesOf(run, "event").map((line) => line.fields.key),
+    ["ABC-12; rm -rf ~", "--help", "abc-12"],
+  );
+  assert.deepEqual(started, []);
+  // One line says so, with the field's name and never its value.
+  const faults = linesOf(run, "fault");
+  assert.deepEqual(bare(faults, ["seq"]), [
+    {
+      type: "fault",
+      fault: {
+        kind: "exec-rejected",
+        trigger: "updated",
+        of: linesOf(run, "event")[0].seq,
+        field: "key",
+      },
+    },
+  ]);
+  assert.doesNotMatch(JSON.stringify(faults), /rm -rf/);
+
+  // One that is an id starts its program as ever.
+  seen.updated.push(ticket("t4", "ABC-12"));
+  await run.change();
+  await until(() => started.length === 1, "the program");
+  assert.deepEqual(started[0].args, ["--key", "ABC-12"]);
+  started[0].exit(0);
+  run.signal();
+  assert.equal(await run.done, 0);
+  const [ended] = linesOf(run, "ended");
+  assert.equal(ended.rejected, 3);
+  assert.equal(ended.unrun, undefined);
+});
+
+test("one thing has one program at a time, and no other for a while after", async (t) => {
+  const file = await programFile(t);
+  const { run, seen, started } = await boardRun(
+    t,
+    board(file, { minIntervalMs: 60_000 }),
+  );
+  await settled();
+  seen.updated.push(ticket("t1", "ABC-1", "1"));
+  await run.change();
+  await until(() => started.length === 1, "the first program");
+  // The same ticket again while its program runs, and another ticket.
+  seen.updated.push(ticket("t2", "ABC-1", "2"), ticket("t3", "ABC-2", "1"));
+  await run.change();
+  started[0].exit(0);
+  await until(() => started.length === 2, "the other ticket's program");
+  assert.deepEqual(started[1].args, ["--key", "ABC-2"]);
+  started[1].exit(0);
+  // And again once it has ended, within the time between two starts.
+  seen.updated.push(ticket("t4", "ABC-1", "3"));
+  await run.change();
+  await sleep(60);
+  assert.equal(started.length, 2);
+  // Every event was reported all the same.
+  assert.equal(linesOf(run, "event").length, 4);
+  run.signal();
+  assert.equal(await run.done, 0);
+  const [ended] = linesOf(run, "ended");
+  assert.equal(ended.skipped, 2);
+  assert.equal(ended.unrun, undefined);
+
+  // With no time between starts, the thing gets its program again once
+  // the one before has ended.
+  const again = await boardRun(t, board(file));
+  await settled();
+  again.seen.updated.push(ticket("t1", "ABC-1", "1"));
+  await again.run.change();
+  await until(() => again.started.length === 1, "the first program");
+  again.started[0].exit(0);
+  await sleep(20);
+  again.seen.updated.push(ticket("t2", "ABC-1", "2"));
+  await again.run.change();
+  await until(() => again.started.length === 2, "the second program");
+  again.started[1].exit(0);
+  again.run.signal();
+  assert.equal(await again.run.done, 0);
+  assert.equal(linesOf(again.run, "ended")[0].skipped, undefined);
+});
+
+test("a trigger's program that starts too often is turned off, and the others go on", async (t) => {
+  const file = await programFile(t);
+  const definition = board(
+    file,
+    {},
+    { on: { event: { exec: [file, "--row"] } } },
+  );
+  const { run, seen, started } = await boardRun(t, definition, undefined, {
+    limits: { action: { starts: 2 } },
+  });
+  await settled();
+  for (const [index, key] of ["ABC-1", "ABC-2", "ABC-3", "ABC-4"].entries()) {
+    seen.updated.push(ticket(`t${index}`, key));
+    await run.change();
+    if (index < 2) {
+      await until(() => started.length === index + 1, "a program");
+      started[index].exit(0);
+      await sleep(20);
+    }
+  }
+  await sleep(40);
+  assert.equal(started.length, 2);
+  assert.deepEqual(bare(linesOf(run, "fault"), ["seq"]), [
+    { type: "fault", fault: { kind: "exec-max-runs", trigger: "updated" } },
+  ]);
+  assert.match(
+    run.notices.join(""),
+    /the program of trigger updated was started, or tried, 2 times in 10 minutes; it is not run again/,
+  );
+  // The file's program for the other trigger is as it was.
+  seen.rows.push(item("r1"));
+  await run.change();
+  await until(() => started.length === 3, "the file's program");
+  assert.deepEqual(started[2].args, ["--row"]);
+  started[2].exit(0);
+  run.signal();
+  assert.equal(await run.done, 0);
+  const [ended] = linesOf(run, "ended");
+  // The one that found the limit, and the one after it.
+  assert.equal(ended.skipped, 2);
+  assert.equal(ended.unrun, undefined);
+});
+
+test("--dry-run shows what a trigger's program would be given, and starts nothing", async (t) => {
+  const file = await programFile(t);
+  const definition = board(file);
+  const seen = {
+    updated: [ticket("t1", "ABC-12"), ticket("t2", "not a key")],
+    rows: [item("r1")],
+  };
+  const { spawn, started } = programRuns();
+  // No permission is needed for a dry run.
+  const run = await start(
+    t,
+    definition,
+    { "dry-run": true },
+    { adapter: tab((name) => seen[name]), spawnProgram: spawn },
+  );
+  assert.equal(await run.done, 0);
+  assert.deepEqual(started, []);
+  assert.deepEqual(bare(linesOf(run, "program")), [
+    {
+      type: "program",
+      on: "trigger:updated",
+      path: file,
+      sha256: linesOf(run, "program")[0].sha256,
+      arguments: 2,
+      fromPage: ["key"],
+    },
+  ]);
+  assert.deepEqual(
+    linesOf(run, "match").map(({ trigger, exec, env, rejected }) => ({
+      trigger,
+      exec,
+      env,
+      rejected,
+    })),
+    [
+      {
+        trigger: "updated",
+        exec: [file, "--key", "ABC-12"],
+        env: { WATCH_TICKET: "ABC-12" },
+        rejected: undefined,
+      },
+      {
+        trigger: "updated",
+        exec: undefined,
+        env: undefined,
+        rejected: ["key"],
+      },
+      { trigger: "rows", exec: undefined, env: undefined, rejected: undefined },
+    ],
+  );
+});
+
+test("a trigger's program needs the permission a file's program needs, and watch allow shows what it is given", async (t) => {
+  const file = await programFile(t);
+  const definition = board(file);
+  const refused = async (given, options, pattern) => {
+    const { run, started } = await boardRun(t, given, options);
+    assert.equal(await run.done, 1);
+    assert.match(run.notices.join(""), pattern);
+    assert.deepEqual(run.adapter.opened, []);
+    assert.deepEqual(started, []);
+  };
+  await refused(
+    definition,
+    {},
+    /this watch file starts programs \(on\)\. Read it, and if that is what you want, allow this content with --allow-exec [0-9a-f]{64}/,
+  );
+  await refused(
+    definition,
+    { ...allowed(definition), once: true },
+    /a watch file with on does not go with --once/,
+  );
+  // What the file may not say is said before anything is opened.
+  const embedded = board(file, { exec: [file, "--key={key}"] });
+  await refused(embedded, allowed(embedded), /inside a longer string/);
+  const missing = board(path.join(path.dirname(file), "gone"));
+  await refused(
+    missing,
+    allowed(missing),
+    /the program of trigger updated, .*gone, cannot be used: it cannot be found/,
+  );
+
+  // Kept with watch allow, which shows where each value from the page
+  // goes and what it must look like.
+  const { home, write } = await homeFolder(t);
+  const stateDir = await stateDirectory(t);
+  await write("board", definition);
+  const command = (positional, options = {}) =>
+    start(t, {}, options, {
+      home,
+      stateDir,
+      positional,
+      adapter: tab(() => []),
+    });
+  const shown = await command(["allow", "board"]);
+  assert.equal(await shown.done, 0);
+  const [line] = shown.out.state.lines;
+  assert.deepEqual(line.programs, [
+    {
+      on: "trigger:updated",
+      path: file,
+      sha256: line.programs[0].sha256,
+      arguments: ["--key", "{key}"],
+      env: { WATCH_TICKET: "{key}" },
+      fromPage: { key: "[A-Z]{2,10}-[0-9]{1,7}" },
+      stdin: "none",
+    },
+  ]);
+  const confirmed = await command(["allow", "board"], {
+    confirm: line.confirm,
+  });
+  assert.equal(await confirmed.done, 0);
+  const run = await command(["board"]);
+  await settled();
+  assert.deepEqual(run.out.types(), ["armed"]);
+  assert.deepEqual(run.out.state.lines[0].commands, ["trigger:updated"]);
+  run.signal();
+  assert.equal(await run.done, 0);
+});
+
+test("an event that started no program because its value was refused is not for later", async (t) => {
+  const file = await programFile(t);
+  const stateDir = await stateDirectory(t);
+  const definition = board(file, {}, { afterGap: "fire" });
+  const first = await boardRun(t, definition, undefined, { stateDir });
+  await settled();
+  first.seen.updated.push(ticket("t1", "not a key"), ticket("t2", "ABC-7"));
+  await first.run.change();
+  await until(() => first.started.length === 1, "the program");
+  first.started[0].exit(0);
+  await sleep(20);
+  first.run.signal();
+  assert.equal(await first.run.done, 0);
+  assert.equal(linesOf(first.run, "ended")[0].rejected, 1);
+
+  // Started again with both still on the page: neither is new. One that
+  // was refused is done with, as one whose program ran.
+  const second = await boardRun(t, definition, undefined, { stateDir });
+  second.seen.updated.push(ticket("t1", "not a key"), ticket("t2", "ABC-7"));
+  await settled();
+  await second.run.change();
+  assert.deepEqual(second.out?.types?.() ?? second.run.out.types(), ["armed"]);
+  assert.deepEqual(second.started, []);
+  second.run.signal();
+  assert.equal(await second.run.done, 0);
+});
+
+test("an event whose line is taken while the command ends keeps its claim to its trigger's program", async (t) => {
+  const file = await programFile(t);
+  const stateDir = await stateDirectory(t);
+  const definition = board(file, {}, { afterGap: "fire" });
+  const first = await boardRun(t, definition, undefined, {
+    stateDir,
+    limits: { flushMs: 500 },
+  });
+  await settled();
+  // The reader stalls, a ticket comes, the watcher is told to stop, and
+  // then the reader takes what was waiting: the line was taken, and its
+  // program was never started.
+  first.run.out.state.stalled = true;
+  first.seen.updated.push(ticket("t1", "ABC-7"));
+  await first.run.change();
+  first.run.signal();
+  await sleep(50);
+  first.run.out.resume();
+  assert.equal(await first.run.done, 0);
+  assert.deepEqual(first.run.out.types(), ["armed", "event", "ended"]);
+  assert.deepEqual(first.started, []);
+  assert.equal(linesOf(first.run, "ended")[0].unrun, 1);
+
+  // The next start finds it again, as late, and starts its program.
+  const second = await boardRun(t, definition, undefined, { stateDir });
+  second.seen.updated.push(ticket("t1", "ABC-7"));
+  await settled();
+  await until(() => second.started.length === 1, "the program");
+  assert.deepEqual(second.started[0].args, ["--key", "ABC-7"]);
+  assert.equal(linesOf(second.run, "event")[0].late, true);
+  second.started[0].exit(0);
+  await sleep(20);
+  second.run.signal();
+  assert.equal(await second.run.done, 0);
+});
+
+test("a thing that already waits or runs starts no second program, whatever the time between starts", async (t) => {
+  const file = await programFile(t);
+  // No time between starts: what holds a second program back here is
+  // the first one alone.
+  const { run, seen, started } = await boardRun(t, board(file));
+  await settled();
+  seen.updated.push(ticket("t1", "ABC-1", "1"));
+  await run.change();
+  await until(() => started.length === 1, "the first program");
+  // While it runs: another ticket, which waits behind it, and then the
+  // same two tickets again, one of which runs and one of which waits.
+  seen.updated.push(ticket("t2", "ABC-2", "1"));
+  await run.change();
+  seen.updated.push(ticket("t3", "ABC-1", "2"), ticket("t4", "ABC-2", "2"));
+  await run.change();
+  assert.equal(started.length, 1);
+  started[0].exit(0);
+  await until(() => started.length === 2, "the waiting ticket's program");
+  assert.deepEqual(started[1].args, ["--key", "ABC-2"]);
+  started[1].exit(0);
+  await sleep(40);
+  assert.equal(started.length, 2);
+  assert.equal(linesOf(run, "event").length, 4);
+  // Once nothing waits or runs for it, it gets its program again.
+  seen.updated.push(ticket("t5", "ABC-1", "3"));
+  await run.change();
+  await until(() => started.length === 3, "the next program");
+  assert.deepEqual(started[2].args, ["--key", "ABC-1"]);
+  started[2].exit(0);
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(linesOf(run, "ended")[0].skipped, 2);
+});
+
+test("a trigger's items are told apart for its program as the watch tells them apart", async (t) => {
+  const file = await programFile(t);
+  // Neither key nor per: every field is what an item is.
+  const definition = {
+    url: "https://example.com/inbox",
+    triggers: [
+      {
+        name: "updated",
+        items: ".ticket",
+        fields: { key: { match: "[A-Z]+-[0-9]+" } },
+        on: { exec: [file, "{key}"] },
+      },
+    ],
+  };
+  const { run, seen, started } = await boardRun(t, definition);
+  await settled();
+  // Two tickets at once are two things: the second is not passed over
+  // for the first.
+  seen.updated.push(item("t1", { key: "ABC-1" }), item("t2", { key: "ABC-2" }));
+  await run.change();
+  await until(() => started.length === 1, "the first program");
+  started[0].exit(0);
+  await until(() => started.length === 2, "the second program");
+  started[1].exit(0);
+  assert.deepEqual(
+    started.map((program) => program.args),
+    [["ABC-1"], ["ABC-2"]],
+  );
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(linesOf(run, "ended")[0].skipped, undefined);
+});
+
+test("a program that could not be started does not hold its thing back, and is tried so often and no more", async (t) => {
+  const file = await programFile(t);
+  const definition = board(file, { minIntervalMs: 60_000 });
+  const seen = { updated: [], rows: [] };
+  const { spawn, started } = programRuns();
+  let failing = true;
+  const run = await start(t, definition, allowed(definition), {
+    adapter: tab((name) => seen[name]),
+    limits: { action: { starts: 4 } },
+    // The system refuses to start it, for a while.
+    spawnProgram: (...args) => {
+      if (failing) {
+        throw new Error("spawn EAGAIN");
+      }
+      return spawn(...args);
+    },
+  });
+  await settled();
+  const failures = () =>
+    linesOf(run, "fault").filter((line) => line.fault.kind === "exec-failed")
+      .length;
+  for (const [index, key] of ["ABC-1", "ABC-2"].entries()) {
+    seen.updated.push(ticket(`f${index}`, key));
+    await run.change();
+  }
+  await until(() => failures() === 2, "two failures");
+  // Nothing was started for ABC-1, so it gets its program at once, though
+  // the time between two starts is a minute.
+  failing = false;
+  seen.updated.push(ticket("t1", "ABC-1", "2"));
+  await run.change();
+  await until(() => started.length === 1, "the program");
+  assert.deepEqual(started[0].args, ["--key", "ABC-1"]);
+  started[0].exit(0);
+  await sleep(20);
+  // The tries count towards the trigger's limit all the same: a program
+  // that cannot be started is not tried without end. Two failed, one
+  // started, one more fails, and the fifth is not tried.
+  failing = true;
+  seen.updated.push(ticket("f3", "ABC-3"));
+  await run.change();
+  await until(() => failures() === 3, "a third failure");
+  seen.updated.push(ticket("f4", "ABC-4"));
+  await run.change();
+  await until(
+    () =>
+      linesOf(run, "fault").some((line) => line.fault.kind === "exec-max-runs"),
+    "the limit",
+  );
+  assert.equal(failures(), 3);
+  assert.match(
+    run.notices.join(""),
+    /was started, or tried, 4 times in 10 minutes; it is not run again/,
+  );
+  run.signal();
+  assert.equal(await run.done, 0);
+  const [ended] = linesOf(run, "ended");
+  assert.equal(ended.unrun, 3);
+  assert.equal(ended.skipped, 1);
+});
+
+test("a watch that runs by a kept permission gives its trigger's program the id as any other", async (t) => {
+  const file = await programFile(t);
+  const definition = board(file);
+  const { home, write } = await homeFolder(t);
+  const stateDir = await stateDirectory(t);
+  await write("board", definition);
+  const seen = { updated: [], rows: [] };
+  const { spawn, started } = programRuns();
+  const command = (positional, options = {}) =>
+    start(t, {}, options, {
+      home,
+      stateDir,
+      positional,
+      adapter: tab((name) => seen[name]),
+      spawnProgram: spawn,
+    });
+  const shown = await command(["allow", "board"]);
+  assert.equal(await shown.done, 0);
+  const confirmed = await command(["allow", "board"], {
+    confirm: shown.out.state.lines[0].confirm,
+  });
+  assert.equal(await confirmed.done, 0);
+
+  const run = await command(["board"]);
+  await settled();
+  seen.updated.push(ticket("t1", "ABC-12"), ticket("t2", "$(id)"));
+  await run.change();
+  await until(() => started.length === 1, "the program");
+  assert.deepEqual(started[0].args, ["--key", "ABC-12"]);
+  assert.equal(started[0].options.env.WATCH_TICKET, "ABC-12");
+  assert.equal(started[0].input, "");
+  started[0].exit(0);
+  await sleep(20);
+  run.signal();
+  assert.equal(await run.done, 0);
+  assert.equal(started.length, 1);
+  assert.equal(linesOf(run, "ended")[0].rejected, 1);
+});

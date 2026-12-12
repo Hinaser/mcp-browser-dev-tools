@@ -70,6 +70,13 @@ export async function openWatchMemory({
   // line is one that will not get its program (missed).
   const held = kept.map(() => new Map());
   let holds = 0;
+  // The number of each key's latest line, kept after that line was let
+  // go: an older line's miss that comes later still finds that a newer
+  // line of the key has had its say. For as many keys as are saved: past
+  // that, a miss counts again, and its item is reported once more at
+  // the next start, which a report may be. A miss is never dropped for
+  // want of this: that would lose the item's program for good.
+  const newest = kept.map(() => new Map());
   // A program is under way; and one of the run before may not have ended,
   // which this run has not said yet.
   let running = false;
@@ -223,6 +230,11 @@ export async function openWatchMemory({
     hold({ trigger, id }) {
       const entry = held[trigger].get(id) ?? { waiting: 0 };
       holds += 1;
+      newest[trigger].delete(id);
+      newest[trigger].set(id, holds);
+      if (newest[trigger].size > WATCH_STATE_KEYS) {
+        newest[trigger].delete(newest[trigger].keys().next().value);
+      }
       held[trigger].set(id, {
         waiting: entry.waiting + 1,
         missed: false,
@@ -244,7 +256,8 @@ export async function openWatchMemory({
     },
     miss({ trigger, id, hold }) {
       const entry = held[trigger].get(id);
-      if (entry && entry.latest !== hold) {
+      const latest = entry?.latest ?? newest[trigger].get(id);
+      if (latest !== undefined && latest !== hold) {
         return;
       }
       held[trigger].set(id, {

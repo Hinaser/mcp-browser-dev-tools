@@ -37,7 +37,7 @@ A JSON object in a plain file of at most 64 KB:
 
 The watcher reads its page and answers its dialogs so that they do not block it: an `alert` is closed, a `confirm` or a `prompt` is dismissed, and a page that asks before it is left is let go. (Another program attached to the same tab answers dialogs for itself, and may answer first.)
 
-`url` and `triggers` are required. `afterGap` and `on` are the command's own ([What came while it was away](#what-came-while-it-was-away), [Running a program](#running-a-program)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
+`url` and `triggers` are required. `afterGap` and `on` are the command's own, and so are `match` in a trigger's field and `on` in a trigger ([A trigger's own program](#a-triggers-own-program)) ([What came while it was away](#what-came-while-it-was-away), [Running a program](#running-a-program)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
 
 ## The home folder
 
@@ -101,15 +101,15 @@ mcp-browser-dev-tools watch mail.json --dry-run
 
 Stdout carries JSON lines and nothing else. Every line has `type`, the watch's `name`, and `at`:
 
-| `type`      | Further fields                                                                                                                                            | When                                                                                                                                                                                                                                                                                                       |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `armed`     | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed`, `commands` where they apply                                                  | Once, when the watch is armed.                                                                                                                                                                                                                                                                             |
-| `event`     | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away | A new item matched.                                                                                                                                                                                                                                                                                        |
-| `fault`     | `seq`, `fault`                                                                                                                                            | A guard turned a trigger off, a trigger's steps failed on an item, more came while the watcher was away than it reports (`late-burst`), with `--reconnect` the tab was lost (`tab-lost`), or a program of `on` could not be run as meant (`exec-failed`, `exec-changed`, `exec-overflow`, `exec-unknown`). |
-| `dropped`   | `seq`, `dropped`                                                                                                                                          | Events were lost because the reader was too slow.                                                                                                                                                                                                                                                          |
-| `alive`     | `watching: false` while a lost tab is being replaced                                                                                                      | With `--heartbeat`.                                                                                                                                                                                                                                                                                        |
-| `recovered` | `seq`, and the fields of `armed`                                                                                                                          | With `--reconnect`, when a fresh tab is armed after a lost one.                                                                                                                                                                                                                                            |
-| `ended`     | `reason`; `error` with `"readings"`; `unrun` where lines did not get their program                                                                        | The last line.                                                                                                                                                                                                                                                                                             |
+| `type`      | Further fields                                                                                                                                                      | When                                                                                                                                                                                                                                                                                                                                                         |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `armed`     | `origin`; `urlPrefix`, `reactions`, `wakeups: false`, `afterGap`, `resumed`, `commands` where they apply                                                            | Once, when the watch is armed.                                                                                                                                                                                                                                                                                                                               |
+| `event`     | `seq`, `trigger`, `fields`; `returned` after a `return` step; `handled: true` when the steps acted; `late: true` for what came while the watcher was away           | A new item matched.                                                                                                                                                                                                                                                                                                                                          |
+| `fault`     | `seq`, `fault`                                                                                                                                                      | A guard turned a trigger off, a trigger's steps failed on an item, more came while the watcher was away than it reports (`late-burst`), with `--reconnect` the tab was lost (`tab-lost`), or a program could not be run as meant (`exec-failed`, `exec-changed`, `exec-overflow`, `exec-unknown`, and for a trigger's own `exec-rejected`, `exec-max-runs`). |
+| `dropped`   | `seq`, `dropped`                                                                                                                                                    | Events were lost because the reader was too slow.                                                                                                                                                                                                                                                                                                            |
+| `alive`     | `watching: false` while a lost tab is being replaced                                                                                                                | With `--heartbeat`.                                                                                                                                                                                                                                                                                                                                          |
+| `recovered` | `seq`, and the fields of `armed`                                                                                                                                    | With `--reconnect`, when a fresh tab is armed after a lost one.                                                                                                                                                                                                                                                                                              |
+| `ended`     | `reason`; `error` with `"readings"`; `unrun` where lines did not get their program, `skipped` and `rejected` for a [trigger's own program](#a-triggers-own-program) | The last line.                                                                                                                                                                                                                                                                                                                                               |
 
 `fields` and `returned` are text from the page. Treat them as data: do not paste them into a command line or pass them to a shell.
 
@@ -356,7 +356,7 @@ A program to start from is in the repository: [`examples/watch-notify`](https://
 - `on.event` runs for every `event` line, `on.fault` for every `fault` line, and `on.ended` once, after the `ended` line. There is one program for each; where you want two, yours starts the second. `on` does not go with `--once`.
 - `exec` is the program's absolute path, then its arguments: at most 32 strings. `timeout` is in seconds, 1 to 300, and 30 when left out.
 - On Windows the program is an `.exe` on a drive. A `.cmd`, a `.bat` or a script is run by naming its interpreter: `["C:\\Program Files\\nodejs\\node.exe", "C:\\Users\\me\\on-mail.mjs"]`.
-- **The program gets the line on its stdin**, exactly as it was printed, and nothing else: the arguments are passed as the file has them, and there are no placeholders. What it prints is discarded. Exit code 0 means it worked.
+- **The program gets the line on its stdin**, exactly as it was printed, and nothing else: the arguments are passed as the file has them, and there are no placeholders. (A [trigger's own program](#a-triggers-own-program) can be given an id from the page.) What it prints is discarded. Exit code 0 means it worked.
 - It is started directly, not through a shell, in your home directory, with the environment the watcher was started with. The watcher refuses a file that is neither a script naming its interpreter nor a program of the system's own format, because the system would hand such a file to `/bin/sh`. A program file that passes this and that the system still cannot run, such as one built for another kind of machine, may be handed to `/bin/sh` by the system itself; the watcher does not look for that.
 
 ### Allowing it
@@ -427,9 +427,81 @@ A program that takes longer than its `timeout` is ended: it and what it started 
 - `watch stop <name>` waits for all of that: 30 seconds plus the programs' timeouts. `watch stop <name> --now` ends the running program, starts no `on.ended`, and waits 20 seconds.
 - A second Ctrl+C ends the running program and exits at once. A watcher that is killed leaves a running program running.
 
+## A trigger's own program
+
+`on` at the top of the file gives every event's line to one program, on its stdin. A trigger can have an `on` of its own instead, whose program is told which item it is for in its arguments or its environment:
+
+```json
+{
+  "url": "https://tracker.example/board",
+  "triggers": [
+    {
+      "name": "updated",
+      "items": ".ticket",
+      "fields": {
+        "key": { "selector": ".key", "match": "[A-Z]{2,10}-[0-9]{1,7}" },
+        "at": { "attr": "data-updated" }
+      },
+      "key": ["key", "at"],
+      "on": {
+        "exec": ["/Users/me/bin/open-ticket", "--key", "{key}"],
+        "env": { "WATCH_TICKET": "{key}" },
+        "per": ["key"],
+        "minIntervalMs": 60000
+      }
+    }
+  ]
+}
+```
+
+### What reaches the program
+
+Whoever can write on the page chooses its text: a ticket's title, a mail's subject, a chat message. So only this much of the page reaches such a program:
+
+> An id: 1 to 64 characters of `A-Z`, `a-z`, `0-9`, `_`, `-` and `.`, beginning with a letter or a digit, that matches in full the pattern the file gives for its field. It is passed as one whole argument or one whole variable, to a program that is started directly.
+
+An id holds no space, quote, slash or line break, nothing a shell gives a meaning to, and cannot begin an option. That alone still leaves room: an id can be a word (`reboot`), a host name, or a sentence written with hyphens. **What narrows it to your ids is the field's pattern**, so write it as tightly as the ids are (`[A-Z]{2,10}-[0-9]{1,7}`, not `.+`). A pattern so loose that it would take a hyphenated sentence is refused when the file is read. A title or a sender's name cannot be passed this way; text goes to a program on its stdin, where it is data.
+
+- **A value is a whole argument or a whole variable.** A string of `exec` after the first, or a value of `env`, is plain text or exactly `{field}`. `"--key={key}"` and `"ticket-{key}"` are refused when the file is read: that is how `["/bin/sh", "-c", "open {key}"]` would be written. A program that wants the id inside a longer string builds it itself.
+- **Every field that is used says what its value looks like**, with `match`: a regular expression (JavaScript, with the `u` flag, at most 200 characters) that the whole value must match. A pattern without anchors has them all the same. The id rule above is checked first, whatever the pattern says: a pattern cannot widen what a program may be given.
+- **A value that fails is not repaired.** Nothing is cut out of it or escaped to make it fit: the program is not started for that event. (A field's text is read as everywhere else, with the white space around it left off.) The `event` line is printed as always, and a `fault` line says `{"kind":"exec-rejected","trigger":"updated","of":7,"field":"key"}`, with the field's name and never its value. At most one such line for a trigger in 10 minutes; the `ended` line counts them all as `rejected`. A step of that trigger that already acted on the item has acted.
+- **The program is given nothing to read** unless its `on` says `"stdin": "event"`, which gives it the event's line, text from the page. A program that starts an agent reads a piped stdin into the prompt, and an id that was checked must not bring the page's text along by accident.
+- **Variables are named `WATCH_…`** (`WATCH_` and 1 to 40 of `A-Z`, `0-9`, `_`), at most 10, and are set for that one program beside the watcher's own environment. A value from the page can so never be `PATH` or `NODE_OPTIONS`.
+- A pattern is given 50 ms for a value and 250 ms for the values of one event; one that takes longer is no match.
+- The arguments of a running program can be seen by other users of the machine, as any program's.
+
+What a program does with an id is the program's. It was chosen by the page: a program that acts on a ticket checks that the key is of a project it knows, and one that passes it to a shell (`sh -c`) or to a model as an instruction has given the page a say.
+
+Whoever can write on the page can also keep the program from running: 30 items that pass the pattern turn it off for the run, and one refused value ends a watcher started with `--exit-on-fault`. A watcher that must not be silenced this way is restarted by its supervisor, and its `fault` lines are looked at.
+
+### When it runs
+
+- For each `event` line of its trigger, **in place of** the file's `on.event`, not as well. A trigger without an `on` of its own still gets `on.event`. An event whose value was refused, or that was passed over (below), does not fall back to `on.event`.
+- In the same lane as the file's programs: one at a time, in the order of their lines.
+- **`per`** names the fields that say what the program is for; left out, it is what tells the trigger's items apart: its `key` fields, every field where it has no `key`, and one thing for `"key": "presence"`. While a program for the same `per` values waits or runs, another event with those values starts none. (A value of 2,000 characters, the most a field hands over, may have been cut: such an event is a thing of its own.)
+- **`minIntervalMs`** (up to 24 hours; 0 when left out): after a start, events with the same `per` values start none for that long. It is counted in memory, for the last 1,000 things of a trigger, and anew when the watcher is started again.
+- Events that started no program for either reason are counted in the `ended` line as `skipped`.
+- Name in `per` the field the program is given. Where `per` is something else, such as an owner, another item with the same `per` values takes the place of yours while its program waits or runs and for `minIntervalMs` after.
+- **A trigger's program is started 30 times in 10 minutes and no more**, counting the times it could not be started. The next one is a `fault` line, `{"kind":"exec-max-runs","trigger":"updated"}`, and that trigger's program is off until the watcher is started again; what would have started it counts as `skipped`. The other triggers go on.
+- `timeout`, the look at the program's file before each start, `exec-failed` and `exec-changed` are as for the file's programs; in those lines `on` reads `"trigger:updated"`. A program whose file changed turns off that trigger's program only.
+- With `"afterGap": "fire"`, an event whose value was refused or that was passed over counts as seen: it is not for later. One that did not get its program for another reason (the watcher ended first, 100 lines were waiting, the program's file had changed) is reported again at the next start, as for the file's programs.
+
+### Allowing and trying it
+
+- It needs `--allow-exec`, or `watch allow`, as any program of the file, and does not go with `--once`. `watch allow` shows for each such program its arguments as the file has them, its variables, `fromPage` (each field that is passed, with its pattern) and `stdin`.
+- At the start a notice says what it is given: `watch board: trigger updated runs /Users/me/bin/open-ticket (sha256 9c1e…) with 2 arguments, 1 of them from the page (key), and 1 variable from the page (WATCH_TICKET)`.
+- `--dry-run` starts nothing. Each `match` line of such a trigger has `exec`, the program and its arguments as they would be passed for that item, and `env`; or `rejected`, the fields whose value would be refused. That is where a pattern is tried against the real page.
+- `match` and a trigger's `on` are the `watch` command's own. The `watch` tool does not take them: no program starts from the server, and no pattern runs in it.
+
+### Starting an agent
+
+- Pass the id and nothing else. The agent fetches the ticket itself, with a tool that is signed in for it, and treats what it reads as text from outside.
+- Never put text from the page into a prompt: not a title, not a body, not through stdin.
+- Start what returns at once, such as a terminal or a queue: the lane runs one program at a time, and a program has at most 300 seconds.
+
 ## What it does not do
 
-- **It starts no program unless the file names one and you allow it**, for one run or with `watch allow`, and never through a shell. See above.
+- **It starts no program unless the file names one and you allow it**, for one run or with `watch allow`, and never through a shell. Of the page, nothing goes into a program's arguments or environment but an id that a trigger's `on` names. See above.
 - **It keeps nothing between runs unless you ask.** Started again, it takes what is on the page as its baseline: what came while it was not running is not reported. (A trigger with `"existing": "fire"` reports what is on the page at every start.) `"afterGap": "fire"` changes that; see above.
 - **It does not reconnect unless you ask.** When the browser or its tab goes, it ends with `"tab"` and exit code 3. `--reconnect` changes that; see above.
 - **It runs one watch.** Two commands can run at once under two names, each with a tab of its own.

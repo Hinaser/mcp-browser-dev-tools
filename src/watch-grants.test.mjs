@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  truncate,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 
 import {
   WATCH_GRANTS,
+  WATCH_GRANTS_BYTES,
   findGrant,
   grantToken,
   readGrants,
@@ -110,6 +118,20 @@ test("a grant is kept for a name and a content, one for a name", async (t) => {
   assert.deepEqual(await revokeGrants(root, board.id), [board]);
   assert.deepEqual(await revokeGrants(root, hashOf(2)), [second]);
   assert.deepEqual(await readGrants(root), []);
+
+  // A trigger's own program is kept by the trigger's name.
+  const ofTrigger = await recordGrant(root, {
+    name: "tracker",
+    sha256: hashOf(5),
+    steps: false,
+    exec: true,
+    programs: [program, { ...program, on: "trigger:updated" }],
+  });
+  assert.deepEqual(
+    ofTrigger.programs.map(({ on }) => on),
+    ["event", "trigger:updated"],
+  );
+  assert.deepEqual(await revokeGrants(root, "tracker"), [ofTrigger]);
 
   // A grant that allows nothing, or is not for a watch name, is none.
   for (const bad of [
@@ -343,8 +365,8 @@ test("a grants file that is larger than it can be is said to be so before it is 
     programs: [],
   });
   const file = path.join(root, "allowed.json");
-  const huge = Buffer.alloc(16 * 1024 * 1024 + 1, 0x20);
-  await writeFile(file, huge);
+  // As long as that, without a byte of it being written.
+  await truncate(file, WATCH_GRANTS_BYTES + 1);
   await assert.rejects(
     readGrants(root),
     (error) =>
@@ -352,5 +374,5 @@ test("a grants file that is larger than it can be is said to be so before it is 
       // For its size, not for what a reading of it would have found.
       error.cause?.tooLarge === true,
   );
-  assert.equal((await stat(file)).size, huge.length);
+  assert.equal((await stat(file)).size, WATCH_GRANTS_BYTES + 1);
 });
