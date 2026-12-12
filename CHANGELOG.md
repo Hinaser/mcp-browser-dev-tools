@@ -8,6 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-12
+
+A watch hears at once of a change in a tab that is not in front, its dry
+run shows why a watch file finds nothing, and an agent finds the
+background watcher with a command it can run.
+
 ### Added
 
 - The `watch` command's `--dry-run` says, in each `trigger` line that could be read, how many shown elements `items` found before `where` (`read`), and for each field how many of them gave it a value (`valuesRead`). A `where` that keeps nothing (`"read":50,"matched":0`) is no longer told from an `items` selector that finds nothing only by trying the file again without `where`. A field that read nothing in any of the elements read is also named in a notice: its `selector` or `attr` probably finds nothing on that page, so a `where` on it would never hold. See [Trying a watch file](docs/watch-command.md#trying-a-watch-file).
@@ -17,6 +23,8 @@ release history retroactively.
 - An agent asked to say when something happens, without holding its session, finds the background watcher. `wait_for`, in the default tool list, points to the `watch` tool and its background command for a wait of minutes or more, and the `watch` tool's description gives that command as this server's install runs it: the full paths of its `node` and its `cli.mjs`, such as `/usr/local/bin/node /home/me/.npm/_npx/1a2b/node_modules/mcp-browser-dev-tools/cli.mjs watch`, where it read `mcp-browser-dev-tools watch`. That name, and `npx`, are often not on the `PATH` of the agent's shell when a client starts the server through `npx` or with a `PATH` of its own. Where the server was given another `CDP_BASE_URL` or `MCP_BROWSER_FAMILY=edge`, the description says to give the command the same. See [From an agent's background task](docs/watch-command.md#from-an-agents-background-task).
 - The tool reference says that Chrome and Edge run a watch's own tab, which is not in front, at a lower priority: on a machine whose cores are all busy it may open, read and act late, and arming gives up on a tab that takes more than 15 seconds to open, or 15 more to attach. See [Watching a Tab Across Calls](docs/tools.md#watching-a-tab-across-calls).
 - The `watch` command's notice for a trigger that starts fresh under `"afterGap": "fire"` names the trigger and says what it does with what is on the page now. It read `starting fresh, by existing, for rows: new in the watch file, or what their keys mean was changed`; it now reads, one line for each trigger, `trigger rows starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): what is on the page now is its baseline and is not reported`, or, with `"existing": "fire"`, `what is on the page now is reported, as at a first start`.
+
+- The README's Safety section says that the `watch` tool's description gives the full paths of the server's `node` and of its `cli.mjs`, which usually hold the user name, and that clients send tool descriptions to their model.
 
 ### Fixed
 
