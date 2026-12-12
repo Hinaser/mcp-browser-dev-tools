@@ -295,6 +295,64 @@ function resolveDefaultAddress(config) {
   return host || "127.0.0.1";
 }
 
+// How long a launch waits for the browser's endpoint unless told
+// otherwise.
+export const LAUNCH_WAIT_MS = 5_000;
+
+// Whether a launch with this port and address listens where the server
+// connects: with neither, or with the ones the server is set to. A port
+// or address of its own is a browser the server may not reach, though it
+// answers the launch's own check. The launch falls back to port 9222
+// where the configured address names none; the server connects to the
+// port that address means, so the two are compared as they are used.
+// Firefox takes no address.
+export function launchesOnConfiguredEndpoint(
+  config,
+  browserFamily,
+  { port, address } = {},
+) {
+  try {
+    const family = resolveLaunchFamily(config.browserFamily, browserFamily);
+    const configured = new URL(
+      family === "firefox" ? config.firefoxBidiWsUrl : config.cdpBaseUrl,
+    );
+    // A launched browser answers in the clear.
+    if (family === "firefox") {
+      // Firefox is started on this machine and has no session yet: an
+      // address on another host, or one that names a session to go on
+      // with, does not lead to it. The address may be written as http.
+      const root = ["", "/"].includes(configured.pathname);
+      if (
+        !(
+          (configured.protocol === "ws:" &&
+            (root || configured.pathname === "/session")) ||
+          (configured.protocol === "http:" && root)
+        ) ||
+        !isLoopbackHost(configured.hostname)
+      ) {
+        return false;
+      }
+    } else if (configured.protocol !== "http:") {
+      return false;
+    }
+    const launchPort =
+      normalizeIntegerValue(port, "port", { minimum: 1 }) ??
+      resolveDefaultPort(config, family);
+    if (launchPort !== (configured.port || "80")) {
+      return false;
+    }
+    const givenAddress =
+      family === "firefox" ? null : normalizeStringValue(address);
+    return (
+      !givenAddress ||
+      givenAddress.toLowerCase() === resolveDefaultAddress(config).toLowerCase()
+    );
+  } catch {
+    // What the launch itself refuses, with its reason.
+    return false;
+  }
+}
+
 function browserProcessMatchers(family) {
   if (family === "edge") {
     return [
@@ -584,7 +642,7 @@ export async function launchBrowser(
     address,
     userDataDir,
     unsafeArgs,
-    waitMs = 5_000,
+    waitMs = LAUNCH_WAIT_MS,
     skipDoctor = false,
     env = process.env,
   },

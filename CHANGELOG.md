@@ -8,6 +8,11 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Fixed
+
+- `ensure_browser` with a `url` and `port`, `address`, `waitMs` or `skipDoctor` loads the page once when it has to launch a browser. With any of those the launch was given the URL and the page was then opened again in a second tab: it loaded twice, which matters for a URL that acts or carries a token that works once. Now only a launch that is not waited for as long as usual (`skipDoctor`, or a `waitMs` under 5000), or on a `port` or `address` other than the server's own, is given the URL, and it is then the only one to open the page: the answer's `tab` is null, and a `note` says to find the tab with `list_tabs`, or names the endpoint the browser is on. Such a call failed before when the browser did not answer yet. Any other launch starts on a blank page and opens the page in a tab of its own, as a call without those options does.
+- When a browser was launched and opening the page in it then failed, `ensure_browser`'s error no longer says to call it again: the page may have opened though the answer was lost. It says to look with `list_tabs` first.
+
 ## [0.6.4] - 2026-12-12
 
 A watch hears at once of a change in a tab that is not in front, its dry

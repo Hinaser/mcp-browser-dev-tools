@@ -72,6 +72,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
   Protocol adapters may also include `attemptedEndpoint` when discovery retries or fallback probing occur
 - `ensure_browser`
   Ensures a compatible browser is reachable, launches one if needed, and can open a tab for the requested URL in a single MCP call
+  The page is loaded once. A browser that has to be launched starts on a blank page and the page is opened in a tab of its own, which is the answer's `tab`. A launch that is not waited for as long as usual (`skipDoctor`, or a `waitMs` under 5000), or on a `port` or `address` other than the server's own, is given the URL instead and is the only one to open it: `tab` is null, and `note` says to find its tab with `list_tabs`, or names the endpoint the browser is on
   In `auto` mode, pass `browserFamily`
   For Chrome or Edge launches, `userDataDir` is optional; if omitted, the broker auto-creates a temporary profile when an already-running browser process makes that necessary
   When `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, this tool also accepts `unsafeArgs` as an array of browser flags. Broker-managed launch flags such as the debug port and profile path still cannot be overridden.

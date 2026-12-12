@@ -8,7 +8,11 @@ import { stateTools } from "./tools/state-tools.mjs";
 import { watchTools } from "./tools/watch-tools.mjs";
 import { WatchRegistry } from "./watches.mjs";
 import { appendFile } from "node:fs/promises";
-import { launchBrowser as launchLocalBrowser } from "./browser-launch-service.mjs";
+import {
+  LAUNCH_WAIT_MS,
+  launchBrowser as launchLocalBrowser,
+  launchesOnConfiguredEndpoint,
+} from "./browser-launch-service.mjs";
 import {
   requestedBrowserFamily,
   shouldCreateBrowserTab,
@@ -236,15 +240,20 @@ export class McpBrowserDevToolsServer {
     // started on a blank page: given to the launch as well, the page loaded
     // twice, in two tabs, and a URL on the command line is read more
     // loosely than one opened over the debugging connection. Only when the
-    // tab can be counted on, though: a launch that is not waited for in the
-    // usual way, or on a port or address of its own, keeps the URL, so that
-    // the page opens even if the tab cannot be.
-    const opensOnBlank =
-      opensTab &&
-      args.port === undefined &&
-      args.address === undefined &&
-      args.waitMs === undefined &&
-      args.skipDoctor !== true;
+    // tab can be counted on, though: a launch that is not waited for, or
+    // for less than the usual time, or on a port or address the server is
+    // not set to, keeps the URL, so that the page opens though the browser
+    // may not be reached afterwards. Such a launch is then the only one to
+    // open the page.
+    const onServerEndpoint = launchesOnConfiguredEndpoint(
+      this.config,
+      browserFamily,
+      args,
+    );
+    const waitedFor =
+      args.skipDoctor !== true &&
+      (args.waitMs === undefined || args.waitMs >= LAUNCH_WAIT_MS);
+    const opensOnBlank = opensTab && waitedFor && onServerEndpoint;
     const { status: currentStatus, available } =
       await this.probeBrowser(browserFamily);
     let launch = null;
@@ -282,7 +291,17 @@ export class McpBrowserDevToolsServer {
     }
 
     let tab = null;
-    if (opensTab) {
+    let note;
+    if (opensTab && launch && !opensOnBlank && launch.launched !== false) {
+      // The browser was started on the page. Opening it here as well
+      // would load it twice, which matters for a URL that acts or carries
+      // a token that works once. Which of the browser's tabs the launch
+      // opened cannot be told for sure: one that was restored may be on
+      // the same address, and the page may have sent its own elsewhere.
+      note = onServerEndpoint
+        ? `The launch was given the url and opens it; the browser was not waited for (skipDoctor, or a waitMs under ${LAUNCH_WAIT_MS}), so its tab is not known yet. Find it with list_tabs; opening the url again would load the page twice.`
+        : `The launch was given the url and opens it, at ${launch.endpoint ?? "the port and address it was given"}, which is not the endpoint this server is set to: its tabs are listed here only if the server reaches that endpoint. Opening the url again would load the page twice.`;
+    } else if (opensTab) {
       try {
         tab = await this.browserAdapter.createTab(args.url, {
           browserFamily,
@@ -293,10 +312,11 @@ export class McpBrowserDevToolsServer {
         }
         // The browser was started on a blank page and the page was to
         // follow. Not tried again here: a tab that was made before the
-        // failure would be made twice. The next call finds the browser
-        // running and opens the page.
+        // failure would be made twice, and whether one was made is not
+        // known, since the answer may be what was lost. The caller looks
+        // before it asks again.
         throw new Error(
-          `the browser was launched but the page could not be opened in it (${error.message}); call ensure_browser again to open it`,
+          `the browser was launched but opening the page in it failed (${error.message}). The page may have opened all the same: look with list_tabs, and call ensure_browser again only if it has not`,
           { cause: error },
         );
       }
@@ -313,6 +333,7 @@ export class McpBrowserDevToolsServer {
       launch,
       status,
       tab,
+      ...(note ? { note } : {}),
     };
   }
 

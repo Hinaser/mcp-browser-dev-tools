@@ -748,18 +748,27 @@ test("ensure_browser launches a browser when none is reachable", async () => {
 
 test("ensure_browser opens its page once when it has to launch", async () => {
   let launched = null;
+  let alreadyRunning = false;
+  let opensFail = false;
+  let unanswering = false;
+  let openAttempts = 0;
   const opened = [];
   const browserAdapter = createFakeManager();
+  const answers = () => launched !== null && !unanswering;
   browserAdapter.getBrowserStatus = async () => ({
-    available: launched !== null,
+    available: answers(),
     browserFamily: "auto",
     browsers: {
-      chromium: { available: launched !== null },
+      chromium: { available: answers() },
       firefox: { available: false },
     },
   });
   const createTab = browserAdapter.createTab;
   browserAdapter.createTab = async (url, options) => {
+    openAttempts += 1;
+    if (opensFail) {
+      throw new Error("fetch failed");
+    }
     opened.push(url);
     return createTab.call(browserAdapter, url, options);
   };
@@ -771,7 +780,11 @@ test("ensure_browser opens its page once when it has to launch", async () => {
       launched = args;
       return {
         browserFamily: "chromium",
-        doctorReport: { browserStatus: { available: true } },
+        endpoint: `http://127.0.0.1:${args.port ?? 9222}`,
+        ...(alreadyRunning ? { launched: false } : {}),
+        doctorReport: args.skipDoctor
+          ? null
+          : { browserStatus: { available: true } },
       };
     },
   });
@@ -808,16 +821,50 @@ test("ensure_browser opens its page once when it has to launch", async () => {
   assert.equal(launched.url, "https://example.com/app");
   assert.deepEqual(opened, []);
 
-  // A launch that is not waited for, or on a port or address of its own,
-  // keeps the URL: the tab cannot be counted on there.
+  // An option that leaves the launch waited for, where the server
+  // connects, changes nothing: the page is still opened once, over the
+  // connection.
   for (const extra of [
-    { skipDoctor: true },
-    { port: 9333 },
+    { port: 9222 },
     { address: "127.0.0.1" },
-    { waitMs: 0 },
+    { waitMs: 5000 },
+    { waitMs: 60_000 },
+    { skipDoctor: false },
   ]) {
     launched = null;
+    opened.length = 0;
     await call({
+      browserFamily: "chromium",
+      url: "https://example.com/app",
+      ...extra,
+    });
+    assert.equal(launched.url, undefined, JSON.stringify(extra));
+    assert.deepEqual(opened, ["https://example.com/app"]);
+  }
+
+  // A launch that is not waited for, or for less than the usual time, or
+  // on a port or address the server is not set to, keeps the URL: the tab
+  // cannot be counted on there, and a browser that comes up late still
+  // opens the page. The launch is then the only one to open it. Before,
+  // it was opened again in a second tab, and loaded twice.
+  for (const [extra, says] of [
+    [{ skipDoctor: true }, /was not waited for/],
+    [{ waitMs: 0 }, /was not waited for/],
+    [{ waitMs: 1 }, /was not waited for/],
+    [
+      { waitMs: 4999 },
+      /was not waited for \(skipDoctor, or a waitMs under 5000\)/,
+    ],
+    [
+      { port: 9333 },
+      /at http:\/\/127\.0\.0\.1:9333, which is not the endpoint/,
+    ],
+    [{ address: "localhost" }, /which is not the endpoint/],
+    [{ port: 9333, skipDoctor: true }, /which is not the endpoint/],
+  ]) {
+    launched = null;
+    opened.length = 0;
+    const kept = await call({
       browserFamily: "chromium",
       url: "https://example.com/app",
       ...extra,
@@ -827,7 +874,50 @@ test("ensure_browser opens its page once when it has to launch", async () => {
       "https://example.com/app",
       JSON.stringify(extra),
     );
+    assert.deepEqual(opened, [], JSON.stringify(extra));
+    assert.equal(kept.error, undefined, JSON.stringify(extra));
+    assert.equal(kept.result.structuredContent.tab, null);
+    assert.equal(kept.result.structuredContent.launched, true);
+    assert.match(kept.result.structuredContent.note, says);
+    assert.match(kept.result.structuredContent.note, /load the page twice/);
   }
+
+  // A launch that found the profile's browser running started nothing, so
+  // nothing has opened the page: it is opened here, as before.
+  alreadyRunning = true;
+  launched = null;
+  opened.length = 0;
+  const reused = await call({
+    browserFamily: "chromium",
+    url: "https://example.com/app",
+    skipDoctor: true,
+  });
+  assert.deepEqual(opened, ["https://example.com/app"]);
+  assert.equal(reused.result.structuredContent.launched, false);
+  assert.equal(reused.result.structuredContent.note, undefined);
+  assert.equal(
+    reused.result.structuredContent.tab.url,
+    "https://example.com/app",
+  );
+
+  // The browser a launch was given the page for is not asked for a tab,
+  // also while it does not answer: such a call failed before.
+  alreadyRunning = false;
+  opensFail = true;
+  unanswering = true;
+  launched = null;
+  openAttempts = 0;
+  const unanswered = await call({
+    browserFamily: "chromium",
+    url: "https://example.com/app",
+    skipDoctor: true,
+  });
+  assert.equal(unanswered.error, undefined);
+  assert.equal(unanswered.result.structuredContent.available, false);
+  assert.equal(unanswered.result.structuredContent.launched, true);
+  assert.equal(unanswered.result.structuredContent.tab, null);
+  assert.match(unanswered.result.structuredContent.note, /list_tabs/);
+  assert.equal(openAttempts, 0);
 });
 
 test("ensure_browser refuses a page it may not open before launching anything", async () => {
@@ -920,7 +1010,7 @@ test("ensure_browser says so when the browser it launched does not take the page
   assert.equal(attempts, 1);
   assert.match(
     response.error.message,
-    /was launched but the page could not be opened in it \(fetch failed\); call ensure_browser again/,
+    /was launched but opening the page in it failed \(fetch failed\)\. The page may have opened all the same: look with list_tabs, and call ensure_browser again only if it has not/,
   );
 });
 
