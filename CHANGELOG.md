@@ -8,9 +8,14 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- The `watch` command's `--dry-run` says, in each `trigger` line that could be read, how many shown elements `items` found before `where` (`read`), and for each field how many of them gave it a value (`valuesRead`). A `where` that keeps nothing (`"read":50,"matched":0`) is no longer told from an `items` selector that finds nothing only by trying the file again without `where`. A field that read nothing in any of the elements read is also named in a notice: its `selector` or `attr` probably finds nothing on that page, so a `where` on it would never hold. See [Trying a watch file](docs/watch-command.md#trying-a-watch-file).
+
 ### Changed
 
 - The tool reference says that Chrome and Edge run a watch's own tab, which is not in front, at a lower priority: on a machine whose cores are all busy it may open, read and act late, and arming gives up on a tab that takes more than 15 seconds to open, or 15 more to attach. See [Watching a Tab Across Calls](docs/tools.md#watching-a-tab-across-calls).
+- The `watch` command's notice for a trigger that starts fresh under `"afterGap": "fire"` names the trigger and says what it does with what is on the page now. It read `starting fresh, by existing, for rows: new in the watch file, or what their keys mean was changed`; it now reads, one line for each trigger, `trigger rows starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): what is on the page now is its baseline and is not reported`, or, with `"existing": "fire"`, `what is on the page now is reported, as at a first start`.
 
 ### Fixed
 

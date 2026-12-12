@@ -249,8 +249,10 @@ test("the watch command watches a page in a real browser", async (t) => {
           {
             name: "mail",
             items: ".row",
-            fields: { text: {} },
-            where: { text: { includes: "invoice" } },
+            // The rows have no sender: from reads nothing in any of them.
+            fields: { text: {}, from: { selector: ".sender" } },
+            key: ["text"],
+            where: { text: { equals: "invoice 2" } },
             // A step that acts: a dry run needs no permission for it.
             steps: [{ tool: "click", arguments: {} }],
           },
@@ -272,28 +274,36 @@ test("the watch command watches a page in a real browser", async (t) => {
         {
           type: "match",
           trigger: "mail",
-          key: '["invoice 1"]',
-          fields: { text: "invoice 1" },
-        },
-        {
-          type: "match",
-          trigger: "mail",
           key: '["invoice 2"]',
-          fields: { text: "invoice 2" },
+          fields: { text: "invoice 2", from: null },
+        },
+        // Three rows read, one of them passed where.
+        {
+          type: "trigger",
+          trigger: "mail",
+          read: 3,
+          matched: 1,
+          valuesRead: { text: 3, from: 0 },
         },
         {
-          type: "match",
-          trigger: "mail",
-          key: '["invoice 3"]',
-          fields: { text: "invoice 3" },
+          type: "trigger",
+          trigger: "none",
+          read: 0,
+          matched: 0,
+          valuesRead: { text: 0 },
         },
-        { type: "trigger", trigger: "mail", matched: 3 },
-        { type: "trigger", trigger: "none", matched: 0 },
         { type: "ended", reason: "read" },
       ],
     );
     assert.equal((await watchTabs()).length, 0);
-    assert.doesNotMatch(reading.notices(), /invoice|127\.0\.0\.1|\.row/);
+    assert.match(
+      reading.notices(),
+      /field from of trigger mail read nothing in any of the 3 items/,
+    );
+    assert.doesNotMatch(
+      reading.notices(),
+      /invoice|127\.0\.0\.1|\.row|\.sender/,
+    );
   });
 
   await t.test(

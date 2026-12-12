@@ -197,7 +197,7 @@ This is how you hear about a page while you wait for the user, without the user 
 
 ## When something is off
 
-- **Nothing fires:** the baseline probably took what you wanted (`existing`), or `where` filters it out, or the tab is `away` (`list_watches`). For the command, `--dry-run` shows what matches now; if it matches nothing, try it once without `where` to see the fields as the page really spells them (`where` compares the whole text, and case counts).
+- **Nothing fires:** the baseline probably took what you wanted (`existing`), or `where` filters it out, or the tab is `away` (`list_watches`). For the command, `--dry-run` shows what matches now. If it matches nothing, look at its `trigger` line: `error` is a selector that cannot be used; `read: 0` is an `items` selector that finds nothing shown; a field at `0` in `valuesRead` is that field's `selector` or `attr`; `invalid` counts items with no value for a key field; otherwise `where` keeps nothing, so try it once without `where` to see the fields as the page really spells them (`where` compares the whole text, and case counts).
 - **Everything fires, again and again:** the key is unstable. Take the changing field out of `key`, or use `"presence"`. The server turns a trigger off when more than 5 new items come at once (`burst`), or when its steps have run 10 times in 10 minutes and are due again (`max-runs`); the fault tells you which.
 - **A step did nothing:** look at `stale` (the item changed before the action) and `ignored` (no `if` branch matched).
 - **Arming a tab of its own fails with "ended up at ...":** a redirect, usually to a sign-in page. Ask the user to sign in there in that browser, then arm again.
