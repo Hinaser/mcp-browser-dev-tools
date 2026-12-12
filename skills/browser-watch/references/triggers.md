@@ -10,6 +10,7 @@ A `run_steps` handler, a `watch` tool trigger and a trigger of a watch file are 
 - [Guards and faults](#guards-and-faults)
 - [The `watch` step](#the-watch-step)
 - [The `watch` tool](#the-watch-tool)
+- [An endpoint in place of elements](#an-endpoint-in-place-of-elements)
 - [Limits](#limits)
 
 ## Fields
@@ -115,6 +116,35 @@ Pulling: `{ "since": "<cursor>", "timeoutMs": 30000 }` (at most 600000). `unwatc
 Every event has `seq` and `at`.
 
 A watch reads its tab only while the tab is on the origin it was armed on (and inside `urlPrefix`); elsewhere `list_watches` shows it as `away`. With `"tab": "own"` the reply has the tab's `sessionId`, which other tools can name (a screenshot of what the watch sees, say); a tool called without `sessionId` never lands on a watch's tab; the tab is closed when the watch ends.
+
+## An endpoint in place of elements
+
+In the `watch` tool and the command, on Chrome and Edge: a trigger can take its items from a JSON endpoint of the page's own site. Prefer it where the site has one: a list in the page shows only the rows in view, and its markup changes.
+
+```json
+{
+  "name": "issue",
+  "source": "fetch",
+  "fetch": { "url": "/api/boards/42/issues", "everyMs": 60000 },
+  "items": "$.issues",
+  "fields": {
+    "id": { "path": "$.key" },
+    "status": { "path": "$.fields.status.name" }
+  },
+  "key": ["id", "status"]
+}
+```
+
+| Field                                | Meaning                                                                                                                                                                                                |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `source`                             | `"fetch"`.                                                                                                                                                                                             |
+| `fetch.url`                          | A path from the site's root, or a whole address: of the origin the watch is on, and under `urlPrefix` unless `fetch.outsidePrefix` is `true`. Another site is refused, and a redirect is not followed. |
+| `fetch.everyMs`                      | How often it is asked: 10000 to 3600000, default 60000. A change of the page does not make it sooner.                                                                                                  |
+| `items`                              | The path to a list in the answer: `$`, then at most 8 steps of `.name` or `[number]`. No wildcards or filters.                                                                                         |
+| `fields`                             | Required. Each `{ "path": "$.a.b" }`, from an entry. A value is a string, `true`/`false` or a whole number written in digits (up to 2^53 − 1); anything else reads nothing, `1.0` and `1e2` included.  |
+| `where`, `key`, `existing`, `refire` | As for elements.                                                                                                                                                                                       |
+
+The page makes the request, signed in as it is, for as long as the watch lives (it counts against the site's rate limits, and repeats whatever a `GET` does there): a `GET` with its cookies, an answer of status 200 and a JSON type, at most 2 MB, within 8 seconds. No `steps`. The first request is part of arming and fails it with a reason; later, five failures in a row end the watch with `"readings"`. To find the endpoint, look at the page's requests (`get_network_requests`) while its list loads, and try the trigger with the command's `--dry-run`.
 
 ## Limits
 

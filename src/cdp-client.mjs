@@ -159,6 +159,11 @@ function toErrorMessage(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
+// The world a trigger's endpoint is asked for in, and how long the
+// browser is waited for to tell of it.
+const ENDPOINT_WORLD = "mcp-browser-dev-tools-endpoint";
+const ENDPOINT_WORLD_WAIT_MS = 2000;
+
 function normalizeTarget(target) {
   return {
     targetId: target.id,
@@ -625,6 +630,8 @@ export class CdpSession {
     // keyed by session and frame id, and the frame keys refs use.
     this.frameSessions = new Map();
     this.frameContexts = new Map();
+    // frameId -> the world a trigger's endpoint is asked in there.
+    this.endpointWorlds = new Map();
     this.frameKeys = new FrameKeys();
     this.actingAsFront = null;
     // Set for a tab that is acted on in the background and must never come
@@ -814,6 +821,19 @@ export class CdpSession {
     const scope = sessionId ?? "";
     if (method === "Runtime.executionContextCreated") {
       const { id, auxData } = params.context ?? {};
+      // The world a trigger's endpoint is asked in, in the tab's own
+      // frames: known by the id no other process's context can have.
+      if (
+        sessionId === null &&
+        params.context?.name === ENDPOINT_WORLD &&
+        auxData?.frameId &&
+        typeof params.context.uniqueId === "string"
+      ) {
+        this.endpointWorlds.set(auxData.frameId, {
+          id,
+          uniqueId: params.context.uniqueId,
+        });
+      }
       if (auxData?.isDefault && auxData.frameId) {
         this.frameContexts.set(`${scope}:${auxData.frameId}`, id);
         // A frame document that was already loaded gets the recorder late
@@ -830,12 +850,22 @@ export class CdpSession {
         ).catch(() => {});
       }
     } else if (method === "Runtime.executionContextDestroyed") {
+      if (sessionId === null) {
+        for (const [frameId, world] of this.endpointWorlds) {
+          if (world.id === params.executionContextId) {
+            this.endpointWorlds.delete(frameId);
+          }
+        }
+      }
       for (const [key, id] of this.frameContexts) {
         if (key.startsWith(`${scope}:`) && id === params.executionContextId) {
           this.frameContexts.delete(key);
         }
       }
     } else if (method === "Runtime.executionContextsCleared") {
+      if (sessionId === null) {
+        this.endpointWorlds.clear();
+      }
       for (const key of Array.from(this.frameContexts.keys())) {
         if (key.startsWith(`${scope}:`)) {
           this.frameContexts.delete(key);
@@ -1907,6 +1937,83 @@ export class CdpSession {
       // A dry run's counts: what was read before where.
       ...(options.counts ? { counts: true } : {}),
     });
+  }
+
+  // One reading of a trigger whose items come from an endpoint of the
+  // page's own site: the page asks for it, in a world of this server's
+  // own, where the page's script cannot have put anything in the way of
+  // what the browser gives a script to make a request with. Asked for by
+  // name, the browser gives that world in the top frame's document as it
+  // is now.
+  // signal: whoever asked has given up, and what has not been sent to
+  // the page by then is not sent.
+  async readEndpoint(spec, options = {}, { signal } = {}) {
+    const wanted = () => {
+      if (signal?.aborted) {
+        throw new Error("the reading of an endpoint was given up");
+      }
+    };
+    wanted();
+    const { frameTree } = await this.send("Page.getFrameTree");
+    wanted();
+    const frameId = frameTree.frame.id;
+    const { executionContextId } = await this.send("Page.createIsolatedWorld", {
+      frameId,
+      worldName: ENDPOINT_WORLD,
+    });
+    wanted();
+    // The world is named to the browser by the id that is its alone. The
+    // number it was given by is of one process: after a move to another
+    // site it can be the number of a world there, which the page of that
+    // site owns. The browser tells of each world as it is made; one it
+    // has not told of within the time, or that is gone by now, is not
+    // asked.
+    const until = performance.now() + ENDPOINT_WORLD_WAIT_MS;
+    let world = this.endpointWorlds.get(frameId);
+    while (world?.id !== executionContextId && performance.now() < until) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      wanted();
+      world = this.endpointWorlds.get(frameId);
+    }
+    if (world?.id !== executionContextId) {
+      throw new Error(
+        "the browser did not say which world the reading of an endpoint runs in",
+      );
+    }
+    const response = await this.send("Runtime.evaluate", {
+      expression: buildPageContextExpression(
+        {
+          browserFamily: cdpBrowserFamily(this.config),
+          action: "endpoint",
+          url: spec.url,
+          trigger: {
+            name: spec.name,
+            items: spec.items,
+            fields: spec.fields,
+            where: spec.where,
+            key: spec.key,
+          },
+          maxBytes: spec.maxBytes,
+          timeoutMs: spec.timeoutMs,
+          // The pin: the page checks it before it asks for anything, and
+          // again before it takes the answer.
+          ...(options.origin ? { origin: options.origin } : {}),
+          ...(options.urlPrefix ? { urlPrefix: options.urlPrefix } : {}),
+          ...(options.counts ? { counts: true } : {}),
+        },
+        { serialize: true },
+      ),
+      uniqueContextId: world.uniqueId,
+      awaitPromise: true,
+      returnByValue: true,
+    });
+    if (
+      response.exceptionDetails ||
+      typeof response.result?.value !== "string"
+    ) {
+      throw new Error("the page did not answer the reading of an endpoint");
+    }
+    return JSON.parse(response.result.value);
   }
 
   // query: { trigger } for its fields and key now, { condition } for
@@ -3762,6 +3869,10 @@ export class CdpSessionManager {
 
   async readTriggerItem(sessionId, ref, query) {
     return this.getSession(sessionId).readTriggerItem(ref, query);
+  }
+
+  async readEndpoint(sessionId, spec, options, extra) {
+    return this.getSession(sessionId).readEndpoint(spec, options, extra);
   }
 
   pendingRequests(sessionId) {

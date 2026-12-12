@@ -2288,6 +2288,15 @@ export class FirefoxBidiSessionManager {
     return this.runSnapshotAction(sessionId, { action: "query", ...options });
   }
 
+  // A trigger that reads an endpoint is not there on Firefox yet: the
+  // request must be made in a world of the server's own, which is not
+  // built for it here.
+  async readEndpoint() {
+    throw new Error(
+      "a trigger that reads an endpoint (source: fetch) needs Chrome or Edge",
+    );
+  }
+
   // What run_steps handlers look for, in the top document.
   async readTriggers(sessionId, triggers, options = {}) {
     return this.runSnapshotAction(sessionId, {

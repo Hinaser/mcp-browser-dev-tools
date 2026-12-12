@@ -1,5 +1,6 @@
 import { validateValue } from "./json-schema.mjs";
 import { parseFrameRef, startsWithRef } from "./page-context.mjs";
+import { withinUrlPrefix } from "./url-prefix.mjs";
 
 export const MAX_HANDLERS = 5;
 
@@ -43,6 +44,7 @@ const fieldSchema = {
   properties: {
     selector: { type: "string" },
     attr: { type: "string" },
+    path: { type: "string" },
   },
   additionalProperties: false,
 };
@@ -53,6 +55,17 @@ const handlerSchema = {
   type: "object",
   properties: {
     name: { type: "string" },
+    source: { type: "string", enum: ["page", "fetch"] },
+    fetch: {
+      type: "object",
+      properties: {
+        url: { type: "string" },
+        everyMs: { type: "integer" },
+        outsidePrefix: { type: "boolean" },
+      },
+      required: ["url"],
+      additionalProperties: false,
+    },
     items: { type: "string" },
     fields: fieldsSchema,
     key: {},
@@ -267,10 +280,128 @@ function prepareHandlerSteps(steps, context, pathPrefix, depth) {
   });
 }
 
-// Validates run_steps' handlers before anything runs.
+// A trigger that reads an endpoint of the page's own site (source:
+// "fetch"): how often at least and at most and by default, how large an
+// answer and how long a wait, how many failures in a row end the watch,
+// and how deep a path goes.
+export const ENDPOINT_LIMITS = {
+  minEveryMs: 10_000,
+  maxEveryMs: 3_600_000,
+  everyMs: 60_000,
+  maxBytes: 2 * 1024 * 1024,
+  timeoutMs: 8000,
+  failures: 5,
+  pathSteps: 8,
+  urlChars: 2000,
+  fields: 20,
+};
+
+// A path into what an endpoint answers, as the steps it takes: "$", then
+// ".name" for an object's member and "[3]" for a list's place. No
+// wildcards, filters or expressions: the page is sent steps, never a
+// text to read as one.
+function parsePath(text, where) {
+  const steps = [];
+  const pattern = /\.([A-Za-z0-9_-]+)|\[(0|[1-9][0-9]{0,3})\]/y;
+  if (typeof text === "string" && text.startsWith("$")) {
+    pattern.lastIndex = 1;
+    while (pattern.lastIndex < text.length) {
+      const match = pattern.exec(text);
+      if (!match) {
+        steps.length = ENDPOINT_LIMITS.pathSteps + 1;
+        break;
+      }
+      steps.push(match[1] ?? Number(match[2]));
+    }
+    if (steps.length <= ENDPOINT_LIMITS.pathSteps) {
+      return steps;
+    }
+  }
+  throw new Error(
+    `${where} must be a path into the answer: $, then up to ${ENDPOINT_LIMITS.pathSteps} steps of .name (letters, digits, _ and -) or [number], such as $.issues or $.fields.updated`,
+  );
+}
+
+// A trigger whose items are the entries of a list an endpoint answers
+// with, checked. There is no element: no selector, no attribute, no step.
+function prepareEndpointTrigger(handler, handlerPath) {
+  const {
+    minEveryMs,
+    maxEveryMs,
+    everyMs: defaultEveryMs,
+    urlChars,
+  } = ENDPOINT_LIMITS;
+  if (!handler.fetch) {
+    throw new Error(
+      `${handlerPath}.fetch is needed with source "fetch": { "url": "/api/items" }`,
+    );
+  }
+  const {
+    url,
+    everyMs = defaultEveryMs,
+    outsidePrefix = false,
+  } = handler.fetch;
+  // From the site's root, or whole: a path that is read from where the
+  // page happens to be would lead elsewhere as the page moves.
+  if (
+    url.length > urlChars ||
+    !(/^\/(?!\/)/.test(url.trim()) || /^https?:\/\//i.test(url.trim()))
+  ) {
+    throw new Error(
+      `${handlerPath}.fetch.url must be a path from the site's root (/api/items) or a whole address of the page's own site, of at most ${urlChars} characters`,
+    );
+  }
+  if (everyMs < minEveryMs || everyMs > maxEveryMs) {
+    throw new Error(
+      `${handlerPath}.fetch.everyMs is in milliseconds, ${minEveryMs} to ${maxEveryMs} (${defaultEveryMs} when left out)`,
+    );
+  }
+  if (handler.steps !== undefined) {
+    throw new Error(
+      `${handlerPath}.steps: a trigger that reads an endpoint has no element to act on or read, so it takes no steps`,
+    );
+  }
+  const fields = handler.fields ?? {};
+  if (Object.keys(fields).length === 0) {
+    throw new Error(
+      `${handlerPath}.fields must name at least one field, each with the path to its value in an entry: { "id": { "path": "$.id" } }`,
+    );
+  }
+  if (Object.keys(fields).length > ENDPOINT_LIMITS.fields) {
+    throw new Error(
+      `${handlerPath}.fields allows at most ${ENDPOINT_LIMITS.fields} fields for a trigger that reads an endpoint`,
+    );
+  }
+  const fieldPaths = {};
+  for (const [name, spec] of Object.entries(fields)) {
+    if (name === "__proto__") {
+      throw new Error(`${handlerPath}.fields cannot name a field __proto__`);
+    }
+    if (spec.selector !== undefined || spec.attr !== undefined) {
+      throw new Error(
+        `${handlerPath}.fields.${name} takes path, not selector or attr: its trigger reads an endpoint's answer`,
+      );
+    }
+    fieldPaths[name] = parsePath(
+      spec.path,
+      `${handlerPath}.fields.${name}.path`,
+    );
+  }
+  return {
+    source: "fetch",
+    fetch: { url: url.trim(), everyMs, outsidePrefix },
+    itemsPath: parsePath(handler.items, `${handlerPath}.items`),
+    fields,
+    fieldPaths,
+  };
+}
+
+// Validates run_steps' handlers before anything runs. A trigger that
+// reads an endpoint is for what lives longer than one call: taken only
+// with allowEndpoints.
 export function prepareHandlers(
   handlers,
-  { getTools, sessionId, path = "arguments.handlers" },
+  { getTools, sessionId, path = "arguments.handlers", allowEndpoints = false },
 ) {
   if (handlers.length > MAX_HANDLERS) {
     throw new Error(`${path} allows at most ${MAX_HANDLERS} handlers`);
@@ -288,24 +419,43 @@ export function prepareHandlers(
       throw new Error(`${handlerPath}.name repeats ${handler.name}`);
     }
     names.add(handler.name);
-    if (!handler.items.trim() || startsWithRef(handler.items)) {
+    // An endpoint's entries in place of the page's elements.
+    let endpoint = null;
+    if (handler.source === "fetch") {
+      if (!allowEndpoints) {
+        throw new Error(
+          `${handlerPath}.source: a trigger that reads an endpoint is for the watch tool and the watch command, which live longer than one call`,
+        );
+      }
+      endpoint = prepareEndpointTrigger(handler, handlerPath);
+    } else if (handler.fetch !== undefined) {
+      throw new Error(`${handlerPath}.fetch goes with "source": "fetch"`);
+    }
+    if (endpoint) {
+      // Its items is a path, checked above.
+    } else if (!handler.items.trim() || startsWithRef(handler.items)) {
       throw new Error(
         `${handlerPath}.items must be a selector for elements that may appear, not a ref`,
       );
     }
-    if (parseFrameRef(handler.items)) {
+    if (!endpoint && parseFrameRef(handler.items)) {
       throw new Error(`${handlerPath}.items cannot reach into a frame`);
     }
 
-    const fields = handler.fields ?? { text: {} };
+    const fields = endpoint?.fields ?? handler.fields ?? { text: {} };
     if (Object.keys(fields).length === 0) {
       throw new Error(`${handlerPath}.fields must name at least one field`);
     }
-    for (const [name, spec] of Object.entries(fields)) {
+    for (const [name, spec] of Object.entries(endpoint ? {} : fields)) {
+      if (spec.path !== undefined) {
+        throw new Error(
+          `${handlerPath}.fields.${name}.path is for a trigger that reads an endpoint ("source": "fetch")`,
+        );
+      }
       assertInsideItem(spec.selector, `${handlerPath}.fields.${name}.selector`);
     }
     for (const name of Object.keys(handler.where ?? {})) {
-      if (!(name in fields)) {
+      if (!Object.hasOwn(fields, name)) {
         throw new Error(`${handlerPath}.where.${name} is not one of fields`);
       }
     }
@@ -314,7 +464,9 @@ export function prepareHandlers(
       if (
         !Array.isArray(key) ||
         key.length === 0 ||
-        key.some((name) => typeof name !== "string" || !(name in fields))
+        key.some(
+          (name) => typeof name !== "string" || !Object.hasOwn(fields, name),
+        )
       ) {
         throw new Error(
           `${handlerPath}.key must be "presence" or a list of names from fields`,
@@ -331,6 +483,14 @@ export function prepareHandlers(
 
     return {
       name: handler.name,
+      ...(endpoint
+        ? {
+            source: "fetch",
+            fetch: endpoint.fetch,
+            itemsPath: endpoint.itemsPath,
+            fieldPaths: endpoint.fieldPaths,
+          }
+        : {}),
       items: handler.items,
       fields,
       where: handler.where ?? {},
@@ -347,6 +507,200 @@ export function prepareHandlers(
         : null,
     };
   });
+}
+
+// One address is asked by one at a time, and not again until the
+// shortest interval after that request was over, by all who share a gate,
+// however many triggers and watches name it. Those who wait for it are
+// served in the order they came: none is passed over for one that came
+// later, and none waits for one that is gone.
+export class EndpointGate {
+  constructor({
+    everyMs = ENDPOINT_LIMITS.minEveryMs,
+    // How long the one whose turn it is may leave a free address unasked
+    // before the next takes it: where it has not come at all, and where
+    // it has come and is still at what it does before it asks.
+    claimMs = 2000,
+    holdMs = 30_000,
+    // When one who found the address free, and is not next, comes back.
+    retryMs = 250,
+    // A request that is not over by then is taken to be lost.
+    busyMs = 60_000,
+    now = () => performance.now(),
+  } = {}) {
+    Object.assign(this, { everyMs, claimMs, holdMs, retryMs, busyMs, now });
+    // address -> { lastAt, busy: Set of { who, since },
+    //              waiting: [{ who, alive, comingAt }] }
+    this.addresses = new Map();
+  }
+
+  state(address) {
+    let state = this.addresses.get(address);
+    if (!state) {
+      state = { lastAt: -Infinity, busy: new Set(), waiting: [] };
+      this.addresses.set(address, state);
+    }
+    return state;
+  }
+
+  // who is at the look in which it means to ask: while it waits for its
+  // turn, the turn is kept for it that much longer.
+  coming(address, who) {
+    const waiter = this.addresses
+      .get(address)
+      ?.waiting.find((each) => each.who === who);
+    if (waiter && waiter.comingAt === undefined) {
+      waiter.comingAt = this.now();
+    }
+  }
+
+  // { ok: true, done, undo } when who may ask now: done says the request
+  // is over (the next is counted from then), undo that none was made
+  // after all. Else { ok: false, at }: when to come back. first is a
+  // request that is not held back, and counts as an asking for those
+  // after it.
+  take(
+    address,
+    who,
+    { first = false, alive = () => true, busy = () => false } = {},
+  ) {
+    const now = this.now();
+    this.forget(now);
+    const state = this.state(address);
+    for (const turn of state.busy) {
+      if (now - turn.since >= this.busyMs) {
+        state.busy.delete(turn);
+      }
+    }
+    // Asked by somebody now: by each whose request is not over, a first
+    // request beside another's included.
+    const asking = state.busy.size > 0;
+    const freeAt = state.lastAt + this.everyMs;
+    // Those that are gone wait no more; nor does the one at the head who
+    // has left a free address unasked for too long.
+    state.waiting = state.waiting.filter((waiter, index) => {
+      if (waiter.who === who) {
+        return true;
+      }
+      if (!waiter.alive()) {
+        return false;
+      }
+      if (index > 0 || asking) {
+        return true;
+      }
+      // (One that is at a look now is on its way: it asks when that
+      // look is over, at the start of its next.)
+      if (waiter.comingAt === undefined && waiter.busy()) {
+        waiter.comingAt = now;
+      }
+      const overdue =
+        waiter.comingAt === undefined
+          ? now >= freeAt + this.claimMs
+          : now >= Math.max(waiter.comingAt, freeAt) + this.holdMs;
+      return !overdue;
+    });
+    const place = state.waiting.findIndex((waiter) => waiter.who === who);
+    const free = !asking && now >= freeAt;
+    if (first || (free && (state.waiting.length === 0 || place === 0))) {
+      if (place >= 0) {
+        state.waiting.splice(place, 1);
+      }
+      const mine = { who, since: now };
+      state.busy.add(mine);
+      let over = false;
+      // lastAt is when a request was last over, and only that: a turn
+      // that asked nothing changes nothing another's request has set.
+      const end = (asked) => {
+        if (over) {
+          return;
+        }
+        over = true;
+        state.busy.delete(mine);
+        if (asked) {
+          state.lastAt = Math.max(state.lastAt, this.now());
+        }
+      };
+      return { ok: true, done: () => end(true), undo: () => end(false) };
+    }
+    if (place < 0) {
+      state.waiting.push({ who, alive, busy, comingAt: undefined });
+    }
+    const head = state.waiting[0];
+    return {
+      ok: false,
+      at: asking
+        ? // Not before a whole interval from now: it is still being asked.
+          now + this.everyMs
+        : now < freeAt
+          ? freeAt
+          : // Free, and another's turn: soon, or a little later where
+            // that one is on its way.
+            now + (head?.comingAt === undefined ? this.retryMs : 1000),
+    };
+  }
+
+  // who waits no more, wherever it waited.
+  leave(who) {
+    for (const state of this.addresses.values()) {
+      state.waiting = state.waiting.filter((waiter) => waiter.who !== who);
+    }
+  }
+
+  // Addresses nobody waits for, asked long ago, are of no use to anyone.
+  forget(now) {
+    if (this.addresses.size < 64) {
+      return;
+    }
+    for (const [address, state] of this.addresses) {
+      if (
+        state.busy.size === 0 &&
+        state.waiting.every((waiter) => !waiter.alive()) &&
+        now - state.lastAt >= this.everyMs
+      ) {
+        this.addresses.delete(address);
+      }
+    }
+  }
+}
+
+// The address an endpoint trigger asks, settled against the origin its
+// watch is pinned to: of that origin and no other, with no user name,
+// and under urlPrefix where the watch has one, unless the trigger says
+// that its endpoint lies outside it. It is asked as settled here, however
+// the page's own address changes afterwards. Throws for one that is not.
+export function settleEndpoint(handler, origin, urlPrefix, where) {
+  let url;
+  try {
+    url = new URL(handler.fetch.url, `${origin}/`);
+  } catch {
+    throw new Error(`${where} is not an address`);
+  }
+  if (
+    !["http:", "https:"].includes(url.protocol) ||
+    url.origin !== origin ||
+    url.username !== "" ||
+    url.password !== ""
+  ) {
+    throw new Error(
+      `${where} must be an address of the page's own site (${origin}): a watch asks no other for anything`,
+    );
+  }
+  if (urlPrefix && !handler.fetch.outsidePrefix) {
+    if (!withinUrlPrefix(url.href, urlPrefix)) {
+      throw new Error(
+        `${where} is outside urlPrefix. Where the endpoint is meant to lie elsewhere on the site, say so: "outsidePrefix": true in fetch`,
+      );
+    }
+    // Under the prefix as the address is written, and as a server may
+    // read it: some take an encoded slash for a slash, and "..;" for "..".
+    if (/%2f|%5c|;/i.test(url.pathname)) {
+      throw new Error(
+        `${where} has an encoded slash or a ";" in its path, which a server may read as a way out of urlPrefix. Where the endpoint is meant to be so, say so: "outsidePrefix": true in fetch`,
+      );
+    }
+  }
+  url.hash = "";
+  return url.href;
 }
 
 // Thrown through the step that was waiting when a handler returns: the
@@ -381,6 +735,10 @@ export class LeftOrigin extends Error {
 
 // A reading the page did not answer in time.
 export class ReadingTimedOut extends Error {}
+
+// A trigger's endpoint failed so many times in a row: not something the
+// next look mends, however well the page's own elements are read.
+export class EndpointFailing extends Error {}
 
 // A reading that was under way while the page's document was replaced:
 // the browser gives it up ("Inspected target navigated or closed", an
@@ -473,8 +831,17 @@ export class HandlerSet {
     memory = null,
     checkpoint = null,
     onChange = null,
+    endpointGate = null,
+    spent = null,
   }) {
     this.onFire = onFire;
+    // Who may ask an endpoint's address when: shared by the watches of
+    // one server.
+    this.endpointGate = endpointGate;
+    // For a watch that its first item uses up: whether it has reported
+    // one. The reading that did is its last: no other is begun in the
+    // same look.
+    this.spent = spent;
     this.checkpoint = checkpoint;
     // Whether somebody keeps what this set has seen or done.
     this.keeps = memory !== null;
@@ -495,6 +862,18 @@ export class HandlerSet {
     // what onFire is told.
     this.onFault = onFault;
     this.signal = signal;
+    // A set that is told to stop waits for no address any more.
+    if (endpointGate && signal) {
+      signal.addEventListener(
+        "abort",
+        () => {
+          for (const entry of this.entries ?? []) {
+            endpointGate.leave(entry);
+          }
+        },
+        { once: true },
+      );
+    }
     this.readTimeoutMs = readTimeoutMs;
     this.sessionId = sessionId;
     this.browserAdapter = browserAdapter;
@@ -522,6 +901,18 @@ export class HandlerSet {
         runs: kept?.runs ?? [],
         off: kept?.off === true,
         truncated: false,
+        // For a trigger that reads an endpoint: the address it asks, once
+        // that is settled; when it is asked next, by a clock that does
+        // not jump; whether it has answered yet; and how many times in a
+        // row it has not.
+        endpoint: null,
+        dueAt: 0,
+        answered: false,
+        failed: 0,
+        // A request the page has not answered yet; and the answer given
+        // while the watch was being armed, where that is still to be told.
+        asking: false,
+        held: null,
       };
     });
     this.documentId = null;
@@ -651,69 +1042,337 @@ export class HandlerSet {
   // returns, and an error naming the handler when one of its steps fails.
   async check() {
     const active = this.entries.filter((entry) => !entry.off);
-    if (this.checking || active.length === 0 || this.stopped) {
+    // The page's elements are read at every check; an endpoint is asked
+    // when its time has come, and no sooner.
+    const ofPage = active.filter((entry) => entry.handler.source !== "fetch");
+    const ofEndpoints = active.filter(
+      (entry) => entry.handler.source === "fetch",
+    );
+    const now = performance.now();
+    // What an endpoint answered while its watch was being armed, where
+    // that is still to be told: told first, from that answer.
+    const held = this.holding
+      ? []
+      : ofEndpoints.filter((entry) => entry.held !== null);
+    const due = ofEndpoints.filter(
+      (entry) => !held.includes(entry) && now >= entry.dueAt,
+    );
+    if (this.checking) {
       return false;
+    }
+    // Whether this check saw the tab inside its pin: it read the page, or
+    // the page answered for an endpoint.
+    this.looked = false;
+    if (ofPage.length + held.length + due.length === 0 || this.stopped) {
+      return false;
+    }
+    // Those that wait for their turn at an address are on their way.
+    for (const entry of due) {
+      this.endpointGate?.coming(entry.endpoint, entry);
     }
     this.checking = true;
     try {
-      const reading = await this.readPage(
-        this.browserAdapter
-          .readTriggers(
-            this.sessionId,
-            active.map(({ handler }) => ({
-              name: handler.name,
-              items: handler.items,
-              fields: handler.fields,
-              where: handler.where,
-              key: handler.key,
-            })),
-            this.pin,
-          )
-          .catch((error) => {
-            throw DOCUMENT_REPLACED.test(error?.message ?? "")
-              ? new ReadingInterrupted(error.message, { cause: error })
-              : error;
-          }),
-      );
-      if (!reading) {
-        return false;
-      }
-      if (this.stopped) {
-        return false;
-      }
-      if (this.origin && (reading.origin !== this.origin || reading.outside)) {
-        throw new LeftOrigin(
-          this.urlPrefix ?? this.origin,
-          reading.origin !== this.origin
-            ? reading.origin
-            : "another page of the site",
-        );
-      }
-      // In a new document nothing seen before is still there: what looks
-      // the same, such as the cookie banner of the next page, is new.
-      const documentId = reading.documentId ?? null;
-      if (documentId !== this.documentId) {
-        this.documentId = documentId;
-        for (const { seen, here } of this.entries) {
-          if (this.onFire) {
-            here.clear();
-            continue;
-          }
-          for (const key of seen.keys()) {
-            seen.set(key, false);
-          }
-        }
-      }
       let acted = false;
-      for (const [index, entry] of active.entries()) {
-        acted = (await this.react(entry, reading.triggers[index])) || acted;
+      // Before the page is read: a reading of the page that fails must
+      // not leave an answer untold.
+      for (const entry of held) {
+        if (this.stopped || this.spent?.()) {
+          break;
+        }
+        const read = entry.held;
+        entry.held = null;
+        acted = (await this.react(entry, read)) || acted;
         this.trim(entry);
       }
+      // The endpoints before the page's elements: one that waited for its
+      // turn at an address takes it as its look begins, however long the
+      // page then takes to read.
+      for (const entry of due) {
+        if (this.stopped || this.spent?.()) {
+          break;
+        }
+        // (Or no longer due: a request this server had given up on was
+        // over meanwhile, and the next is counted from then.)
+        if (entry.off || performance.now() < entry.dueAt) {
+          continue;
+        }
+        const read = await this.readEndpoint(entry);
+        if (read) {
+          if (entry.resumed && this.holding) {
+            entry.held = read;
+          }
+          acted = (await this.react(entry, read)) || acted;
+          this.trim(entry);
+        }
+      }
+      if (ofPage.length > 0 && !this.stopped && !this.spent?.()) {
+        acted = (await this.checkPage(ofPage)) || acted;
+        this.looked = true;
+      }
       return acted;
+    } catch (error) {
+      // An endpoint this check did not get to is not asked at the very
+      // next look: whatever failed is given the time to pass.
+      const later = performance.now() + ENDPOINT_LIMITS.minEveryMs;
+      for (const entry of due) {
+        if (entry.dueAt <= now) {
+          // Nor does it keep a place in the line for an address.
+          this.endpointGate?.leave(entry);
+          entry.dueAt = later;
+        }
+      }
+      throw error;
     } finally {
       this.checking = false;
       this.onChange?.();
     }
+  }
+
+  // One reading of the page's elements, for the handlers that read them.
+  async checkPage(active) {
+    const reading = await this.readPage(
+      this.browserAdapter
+        .readTriggers(
+          this.sessionId,
+          active.map(({ handler }) => ({
+            name: handler.name,
+            items: handler.items,
+            fields: handler.fields,
+            where: handler.where,
+            key: handler.key,
+          })),
+          this.pin,
+        )
+        .catch((error) => {
+          throw DOCUMENT_REPLACED.test(error?.message ?? "")
+            ? new ReadingInterrupted(error.message, { cause: error })
+            : error;
+        }),
+    );
+    if (!reading) {
+      return false;
+    }
+    if (this.stopped) {
+      return false;
+    }
+    if (this.origin && (reading.origin !== this.origin || reading.outside)) {
+      throw new LeftOrigin(
+        this.urlPrefix ?? this.origin,
+        reading.origin !== this.origin
+          ? reading.origin
+          : "another page of the site",
+      );
+    }
+    // In a new document nothing seen before is still there: what looks
+    // the same, such as the cookie banner of the next page, is new. (What
+    // an endpoint answered is not of a document: it stays as it was.)
+    const documentId = reading.documentId ?? null;
+    if (documentId !== this.documentId) {
+      this.documentId = documentId;
+      for (const { handler, seen, here } of this.entries) {
+        if (handler.source === "fetch") {
+          continue;
+        }
+        if (this.onFire) {
+          here.clear();
+          continue;
+        }
+        for (const key of seen.keys()) {
+          seen.set(key, false);
+        }
+      }
+    }
+    let acted = false;
+    for (const [index, entry] of active.entries()) {
+      acted = (await this.react(entry, reading.triggers[index])) || acted;
+      this.trim(entry);
+    }
+    return acted;
+  }
+
+  // Settles the address each endpoint trigger asks (settleEndpoint).
+  settleEndpoints(origin, urlPrefix = null) {
+    for (const [index, entry] of this.entries.entries()) {
+      if (entry.handler.source === "fetch") {
+        entry.endpoint = settleEndpoint(
+          entry.handler,
+          origin,
+          urlPrefix,
+          `triggers[${index}].fetch.url`,
+        );
+      }
+    }
+  }
+
+  // When the next endpoint is to be asked, by performance.now(): null
+  // where none is.
+  nextEndpointAt() {
+    const times = this.entries
+      .filter((entry) => !entry.off && entry.handler.source === "fetch")
+      // (An answer that is still to be told is told at the next look.)
+      .map((entry) => (entry.held !== null && !this.holding ? 0 : entry.dueAt));
+    return times.length > 0 ? Math.min(...times) : null;
+  }
+
+  // One reading of an endpoint trigger: what its endpoint answered, as a
+  // reading of a trigger, or null where it did not answer as it should,
+  // which is counted. One request at a time for a trigger, and a time
+  // that was missed is not made up: the next is counted from this one.
+  // An endpoint that has never answered fails the reading outright, as
+  // where a watch is being armed; one that has, ends the watch only when
+  // it fails so many times in a row.
+  async readEndpoint(entry) {
+    const { handler } = entry;
+    const { maxBytes, timeoutMs, failures } = ENDPOINT_LIMITS;
+    if (entry.endpoint === null) {
+      throw new Error(
+        `the endpoint of ${handler.name} has no address to ask: its watch is for no page yet`,
+      );
+    }
+    let got;
+    // The turn at the address, given back where the page asked nothing.
+    let turn = null;
+    if (entry.asking) {
+      // The page has not answered the last asking, which this server
+      // gave up on: no second request beside it.
+      entry.dueAt = performance.now() + handler.fetch.everyMs;
+      got = { failed: "the page has not answered the request before" };
+    } else {
+      // Its turn at the address, taken in the moment before the request:
+      // two triggers that are due together cannot both have it. (A
+      // trigger's first request is the baseline its watch is armed with,
+      // and is asked at once.)
+      turn = this.endpointGate?.take(entry.endpoint, entry, {
+        first: !entry.answered,
+        alive: () => !this.stopped && !entry.off,
+        busy: () => this.checking,
+      });
+      if (turn && !turn.ok) {
+        entry.dueAt = turn.at;
+        return null;
+      }
+      entry.asking = true;
+      // Given up on when this server stops waiting for it, or the set
+      // stops: what has not been sent to the page by then is not sent.
+      const given = new AbortController();
+      const stop = () => given.abort();
+      this.signal?.addEventListener("abort", stop, { once: true });
+      const work = Promise.resolve()
+        .then(() =>
+          this.browserAdapter.readEndpoint(
+            this.sessionId,
+            {
+              name: handler.name,
+              url: entry.endpoint,
+              items: handler.itemsPath,
+              fields: handler.fieldPaths,
+              where: handler.where,
+              key: handler.key,
+              maxBytes,
+              // The page gives up before this server gives up on the page.
+              timeoutMs: Math.max(
+                1,
+                Math.min(timeoutMs, Math.floor(this.readTimeoutMs * 0.8)),
+              ),
+            },
+            this.pin,
+            { signal: given.signal },
+          ),
+        )
+        .then(
+          (result) => {
+            // A page that asked nothing leaves the address as free as it
+            // was; one that asked, whatever became of the answer, has
+            // used its turn.
+            if (result?.outside && !result.asked) {
+              turn?.undo();
+            } else {
+              turn?.done();
+            }
+            return result;
+          },
+          (error) => {
+            turn?.done();
+            throw error;
+          },
+        )
+        .finally(() => {
+          entry.asking = false;
+          this.signal?.removeEventListener("abort", stop);
+          // A whole interval after this one was over, however late that
+          // was: also where this server had given up on it long before.
+          entry.dueAt = Math.max(
+            entry.dueAt,
+            performance.now() + handler.fetch.everyMs,
+          );
+        });
+      try {
+        got = await this.readPage(work);
+        if (!got) {
+          // The set was told to stop while it waited.
+          given.abort();
+        }
+      } catch (error) {
+        given.abort();
+        // Before its first answer, what is wrong is said as it is: a
+        // browser that has no such reading, a tab that is gone.
+        if (!entry.answered) {
+          throw DOCUMENT_REPLACED.test(error?.message ?? "") &&
+            !(error instanceof ReadingTimedOut)
+            ? new ReadingInterrupted(error.message, { cause: error })
+            : error;
+        }
+        // The page did not answer this server in time, the document was
+        // replaced under the request, or the browser refused: as an
+        // endpoint that did not answer.
+        got = {
+          failed:
+            error instanceof ReadingTimedOut
+              ? "the page did not answer in time"
+              : "the page could not ask it",
+        };
+      } finally {
+        entry.dueAt = performance.now() + handler.fetch.everyMs;
+      }
+    }
+    if (!got || this.stopped) {
+      return null;
+    }
+    if (
+      this.origin &&
+      !got.failed &&
+      (got.origin !== this.origin || got.outside)
+    ) {
+      throw new LeftOrigin(
+        this.urlPrefix ?? this.origin,
+        got.origin !== this.origin ? got.origin : "another page of the site",
+      );
+    }
+    if (got.outside) {
+      // Not pinned, and outside all the same: nothing was asked.
+      return null;
+    }
+    if (typeof got.origin === "string") {
+      // The page answered, inside the pin: it is there, whatever its
+      // endpoint said.
+      this.looked = true;
+    }
+    if (got.failed || !got.trigger) {
+      const reason = `the endpoint of ${handler.name} could not be read: ${
+        typeof got.failed === "string" ? got.failed : "the page gave no answer"
+      }`;
+      entry.failed += 1;
+      if (!entry.answered) {
+        throw new Error(reason);
+      }
+      if (entry.failed >= failures) {
+        throw new EndpointFailing(`${reason} (${entry.failed} times in a row)`);
+      }
+      return null;
+    }
+    entry.failed = 0;
+    entry.answered = true;
+    return got.trigger;
   }
 
   // A handler with memory keeps so many keys: beyond that the ones seen
@@ -806,7 +1465,12 @@ export class HandlerSet {
         if (!back.has(key)) {
           seen.set(key, true);
         }
-      } else if (complete && (!this.onFire || entry.here.has(key))) {
+      } else if (
+        complete &&
+        // (What an endpoint answers is of no document: a whole answer
+        // without a key says that it is gone, wherever the tab has been.)
+        (!this.onFire || handler.source === "fetch" || entry.here.has(key))
+      ) {
         seen.set(key, false);
         if (handler.refire === "onReturn") {
           // Seen to be gone: if it comes back, that is a new appearance,
@@ -965,7 +1629,9 @@ export class HandlerSet {
         id: item.id,
       });
     try {
-      if (!(await this.isFresh(handler, item))) {
+      // (An endpoint's entry is no element: there is nothing to look at
+      // again.)
+      if (handler.source !== "fetch" && !(await this.isFresh(handler, item))) {
         seen.delete(item.id);
         this.stale += 1;
         return;

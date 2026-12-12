@@ -149,6 +149,12 @@ export function watchUsage() {
     "text, or with attr that attribute. where keeps the items whose fields",
     "equal or include a text; key names the fields that tell items apart.",
     "",
+    "Where the page has a JSON endpoint of its own site, a trigger can read",
+    'that in place of elements: "source": "fetch", "fetch": { "url":',
+    '"/api/items", "everyMs": 60000 }, "items": "$.items", and fields by',
+    '{ "path": "$.id" }. The page asks for it, signed in as it is, at most',
+    "every 10 seconds; no other site is asked and no redirect followed.",
+    "",
     "Try it, then start it as a background command:",
     `  ${PACKAGE_NAME} watch thread.json --dry-run`,
     "      prints what each trigger matches now",
@@ -1666,7 +1672,7 @@ export async function runWatchCommand({
           prepared.triggers.find((trigger) => trigger.name === name)
             ?.existing === "fire";
         notice(
-          `watch ${plan.name}: trigger ${name} starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): ${
+          `watch ${plan.name}: trigger ${name} starts fresh, because it is new in the watch file or changed (its items, fields, where or key, its endpoint's address, or the file's url or urlPrefix): ${
             reports
               ? "what is on the page now is reported, as at a first start"
               : "what is on the page now is its baseline and is not reported"
@@ -2239,7 +2245,13 @@ export async function runWatchCommand({
       if (written) {
         for (const empty of emptyFields(read)) {
           notice(
-            `watch ${name}: ${empty.field} of trigger ${empty.trigger} read nothing in any of the ${empty.read} item${empty.read === 1 ? "" : "s"}: check its selector and attr`,
+            `watch ${name}: ${empty.field} of trigger ${empty.trigger} read nothing in any of the ${empty.read} item${empty.read === 1 ? "" : "s"}: check its ${
+              plan.arm.triggers.find(
+                (trigger) => trigger?.name === empty.trigger,
+              )?.source === "fetch"
+                ? "path (a value is a string, true or false, or a whole number)"
+                : "selector and attr"
+            }`,
           );
         }
         let verified = true;

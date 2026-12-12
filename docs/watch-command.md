@@ -177,6 +177,35 @@ mcp-browser-dev-tools watch mail.json --dry-run
 - It exits with 0 when the page was read and every trigger could be used, also with no matches; with 1 when a trigger has an `error`, or all its matches lack a key field, which is what would stop a real start too.
 - `--timeout` and a signal end it as they end a watch. `--once`, `--heartbeat`, `--reconnect`, `--exit-with-pid` and `--exit-on-fault` do not go with it.
 
+## Reading an endpoint
+
+Where the page has a JSON endpoint behind it, a trigger can take its items from that in place of the page's elements. The page asks for it, signed in as it is, so the file holds no token:
+
+```json
+{
+  "url": "https://tracker.example/board/42",
+  "ready": { "selector": "main" },
+  "afterGap": "fire",
+  "triggers": [
+    {
+      "name": "issue",
+      "source": "fetch",
+      "fetch": { "url": "/api/boards/42/issues", "everyMs": 60000 },
+      "items": "$.issues",
+      "fields": {
+        "id": { "path": "$.key" },
+        "status": { "path": "$.fields.status.name" }
+      },
+      "key": ["id", "status"]
+    }
+  ]
+}
+```
+
+`items` is the path to a list in the answer, and each field's `path` leads to its value in an entry. The address must be of the page's own site, a redirect is not followed, and the endpoint is asked every `everyMs` milliseconds (10 seconds at least, a minute when left out), whatever the page does. The rules are those of the `watch` tool: see [An endpoint in place of elements](tools.md#an-endpoint-in-place-of-elements).
+
+`--dry-run` asks once and prints what each entry gives, and `watch verify` does the same check as for elements: a list with an entry, and an entry with a value for every field. A field whose path leads to nothing, or to an object, reads nothing and is named. A start whose first request fails ends with exit code 1; `--verbose` says why. With `"afterGap": "fire"` the kept keys belong to the endpoint's address too: change it, and the trigger starts fresh. A trigger's own program works as for elements, with the same rule for the id it is given.
+
 ## Output
 
 Stdout carries JSON lines and nothing else. Every line has `type`, the watch's `name`, and `at`:
@@ -617,4 +646,5 @@ Whoever can write on the page can also keep the program from running: once it wa
 - **It does not reconnect unless you ask.** When the browser or its tab goes, it ends with `"tab"` and exit code 3. `--reconnect` changes that; see above.
 - **It runs one watch.** Two commands can run at once under two names, each with a tab of its own.
 - **It does not guard its tab from other programs.** An agent's MCP server attached to the same browser sees the watcher's tab as any other tab, and can act on it or close it.
+- **It asks no site but the page's own.** A trigger that reads an endpoint asks an address of the origin its page is on, by `GET`, and follows no redirect.
 - Firefox is not supported: it takes one automation session, and an agent's server may hold it.

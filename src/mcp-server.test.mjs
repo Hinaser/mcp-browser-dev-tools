@@ -2025,8 +2025,10 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // with every tool listed), and to 34,650 for the six descriptions
     // above (631 here, as more_tools is not in this list). And to 34,710
     // for wait_for's pointer to the watch tool (78) and for the watch
-    // tool's saying that its command is this server's (22).
-    listed.length <= 34_715,
+    // tool's saying that its command is this server's (22). And to
+    // 34,840 for the watch tool's trigger that reads an endpoint (121):
+    // nothing else in the list says that a watch can.
+    listed.length <= 34_840,
     `tool definitions are ${listed.length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

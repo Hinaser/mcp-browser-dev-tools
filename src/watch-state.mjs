@@ -331,9 +331,26 @@ export function triggerDefinitionHash({ url, urlPrefix, trigger }) {
         trigger.fields,
         trigger.where ?? null,
         trigger.key,
+        // Of a trigger that reads an endpoint: that it does, and the
+        // address it asks. (How often is not part of what its keys mean.)
+        ...(trigger.source === "fetch"
+          ? ["fetch", endpointAddress(url, trigger.fetch?.url)]
+          : []),
       ]),
     )
     .digest("hex");
+}
+
+// An endpoint's address as its watch asks it: against the origin of the
+// file's url. As written where that cannot be read.
+function endpointAddress(url, address) {
+  try {
+    const whole = new URL(address, `${new URL(url).origin}/`);
+    whole.hash = "";
+    return whole.href;
+  } catch {
+    return String(address);
+  }
 }
 
 // A key as it is kept: the first 16 bytes of an HMAC under the secret.

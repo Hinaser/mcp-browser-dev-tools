@@ -48,7 +48,7 @@ The `watch`, `unwatch` and `list_watches` tools are often not in the listed tool
 - **`existing`** says what to do with what is already there: `"fire"` reports it, `"baseline"` only remembers it. The default differs: `"fire"` in `run_steps` handlers, `"baseline"` in the `watch` tool and the command. Think about it each time: a "Deployed" left over from the last run looks the same as this run's.
 - `steps` are a short list run inside the item: `if`, `return`, and where acting is allowed `click`, `hover`, `type`, `select`. Every selector in them is looked for inside the item, so a trigger cannot aim at the rest of the page. What the browser does with a click can still reach further: a link navigates, a button submits its form, a label checks its control wherever that is. Look at what a step clicks.
 
-The full field table, limits and fault kinds are in [references/triggers.md](references/triggers.md). Read it before writing anything beyond these basics.
+The full field table, limits and fault kinds are in [references/triggers.md](references/triggers.md). Read it before writing anything beyond these basics. Where the site has a JSON endpoint behind the page, a watch can read that in place of elements (`"source": "fetch"`, same file).
 
 ## Handlers: what may get in the way
 

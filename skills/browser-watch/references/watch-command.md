@@ -48,6 +48,8 @@ A JSON object, at most 64 KB. Any field not listed here is refused, so a misspel
 }
 ```
 
+A trigger can read a JSON endpoint of the page's own site in place of its elements (`"source": "fetch"`): see [An endpoint in place of elements](triggers.md#an-endpoint-in-place-of-elements). `--dry-run` and `watch verify` ask it once.
+
 ## Options
 
 | Option                   | Meaning                                                                                                                  |

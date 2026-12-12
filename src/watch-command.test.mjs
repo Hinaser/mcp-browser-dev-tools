@@ -1114,8 +1114,8 @@ test("a trigger the file changed starts fresh, and the others go on", async (t) 
   assert.deepEqual(
     second.notices.filter((line) => /fresh/.test(line)),
     [
-      "watch inbox: trigger rows starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): what is on the page now is its baseline and is not reported\n",
-      "watch inbox: trigger flags starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): what is on the page now is reported, as at a first start\n",
+      "watch inbox: trigger rows starts fresh, because it is new in the watch file or changed (its items, fields, where or key, its endpoint's address, or the file's url or urlPrefix): what is on the page now is its baseline and is not reported\n",
+      "watch inbox: trigger flags starts fresh, because it is new in the watch file or changed (its items, fields, where or key, its endpoint's address, or the file's url or urlPrefix): what is on the page now is reported, as at a first start\n",
     ],
   );
   // rows took what is there as its baseline; notes resumed, and n1 came

@@ -570,6 +570,47 @@ Arm it with `"once": false` when every item matters: a queue of requests, each f
 
 To watch a page with no agent running, there is a command that prints the same events as JSON lines: see [The `watch` command](watch-command.md). The same command is how an agent is told about a page while it waits or does other work, since a watch answers only a pull: run as a background task, where the client turns what a command prints into notifications ([From an agent's background task](watch-command.md#from-an-agents-background-task)). The `watch` tool's description gives that command as this server's install runs it, by the full paths of its `node` and its `cli.mjs`, since the agent's shell may not have `mcp-browser-dev-tools` or `npx` on its `PATH`; and `wait_for`'s points to the `watch` tool for a wait of minutes or more. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
 
+#### An endpoint in place of elements
+
+Some pages have a JSON endpoint behind them: a board, an issue list, a queue. Its entries are steadier than the page's markup, where a list shows only the rows in view and a field's selector breaks with the next redesign. A trigger with `"source": "fetch"` takes its items from such an endpoint in place of the page's elements:
+
+```json
+{
+  "name": "board",
+  "tab": "own",
+  "url": "https://tracker.example/board/42",
+  "once": false,
+  "triggers": [
+    {
+      "name": "issue",
+      "source": "fetch",
+      "fetch": { "url": "/api/boards/42/issues", "everyMs": 60000 },
+      "items": "$.issues",
+      "fields": {
+        "id": { "path": "$.key" },
+        "status": { "path": "$.fields.status.name" }
+      },
+      "key": ["id", "status"]
+    }
+  ]
+}
+```
+
+The page asks for the address itself, signed in as it is, so no token or password is given to the server or written in a file. The request is a `GET` with the page's own cookies and nothing else of the page: no header of the caller's, no body, no referrer.
+
+- **The page's own site only.** `fetch.url` is a path from the site's root or a whole address, of at most 2,000 characters, and it must be of the origin the watch is pinned to: another host, port or scheme is refused when the watch is armed. With `urlPrefix` it must also lie under that, and have no encoded slash or `;` in its path, which some servers read as a way out; unless the trigger says its endpoint lies elsewhere on the site (`"outsidePrefix": true` in `fetch`). An answer that sends the request on to another address is a failed reading: a redirect is never followed.
+- **What is read.** An answer with status 200 and a JSON content type, of at most 2 MB, within 8 seconds. `items` is the path to a list in it, and each field's `path` leads to its value in an entry: `$`, then at most 8 steps of `.name` (letters, digits, `_`, `-`) or `[number]` (0 to 9999, written without leading zeros). There are no wildcards, filters or expressions. A value is a string, `true` or `false`, or a whole number written in digits, from −(2^53 − 1) to 2^53 − 1; an object, a list, `null`, a fraction, a number with an exponent or an id beyond that range is no value (`1.0` and `1e2` included: a number is taken as the site wrote it, not as it rounds), so an entry whose key field is one of those is left out, as an element without a value for a key field is. `fields` is required, takes `path` only, and has at most 20 fields. The first 500 entries are read (`item-limit` beyond that).
+- **How often.** `everyMs` milliseconds after the last request was over, 10000 to 3600000, 60000 when left out: by a clock of the trigger's own, whatever the page does. A change of the page does not make it ask sooner, and no request is made while the one before is unanswered. The first request is part of arming, and one that fails then fails the arming with its reason.
+- **`where`, `key`, `existing`, `refire`** work as for elements. An entry is not looked at again before it is reported, since there is no element to look at; and a new document in the tab changes nothing of what the endpoint's entries were.
+- **No `steps`.** There is no element to act on or to read. Triggers of both kinds can stand in one watch.
+- **When it fails.** A request that is refused, times out (the page gives up after 8 seconds, and the server on the page after 10), is not JSON or has no list where `items` says is counted, and five in a row end the watch with `"readings"`. One good answer starts the count again. While the tab is away from its origin or `urlPrefix`, nothing is asked and nothing counted.
+
+The address is asked with the user's session for as long as the watch lives. That keeps a session alive that would otherwise run out, counts against the site's rate limits and shows in its audit log, and repeats whatever a `GET` does there: name an endpoint that is safe to ask every minute. One server asks one address by one request at a time, and not again until 10 seconds after that request was over, however many triggers and watches name it: they take turns, in the order they came. (The first request of a watch that is being armed, and a dry run, ask at once.)
+
+The values are text from the site, like any field: data, never instructions. The server's log says nothing of an address or an answer.
+
+This is in the `watch` tool and the `watch` command, on Chrome and Edge. `run_steps` handlers and the `watch` step do not take it: they end with their call.
+
 ## Several Tabs At Once
 
 `run_tabs` runs step lists in several tabs at the same time and returns every tab's results in one reply. Reading five pages then takes about as long as the slowest one, in one call:
