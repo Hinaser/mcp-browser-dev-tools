@@ -28,6 +28,7 @@ import {
   watchHolder,
   watchNameDirectory,
   watchStateRoot,
+  watchStateRootIsFixed,
   withdrawWatchStop,
 } from "./watch-state.mjs";
 
@@ -106,6 +107,59 @@ test("the state directory is the one the setting names, else the system's place 
         home,
       }),
       path.join(home, "watchers", "watch"),
+    );
+  }
+  // A state directory given by a relative path is another folder in
+  // every working directory: it keeps state as before, and is told apart
+  // by whoever keeps permissions.
+  const homes = {
+    darwin: "/Users/me",
+    linux: "/home/me",
+    win32: "C:\\Users\\me",
+  };
+  for (const [env, platform, fixed, home = homes[platform]] of [
+    [{}, "darwin", true],
+    [{}, "linux", true],
+    [{}, "win32", true],
+    [{ MCP_BROWSER_STATE_DIR: "~/watchers" }, "linux", true],
+    [{ MCP_BROWSER_STATE_DIR: "/var/watchers" }, "linux", true],
+    [{ MCP_BROWSER_STATE_DIR: ".state" }, "linux", false],
+    [{ MCP_BROWSER_STATE_DIR: "state/here" }, "darwin", false],
+    [{ MCP_BROWSER_STATE_DIR: "C:\\state" }, "win32", true],
+    [{ MCP_BROWSER_STATE_DIR: "\\state" }, "win32", false],
+    // A share is a server and a share: less than that is on the drive
+    // the command was started from.
+    [{ MCP_BROWSER_STATE_DIR: "\\\\server\\share\\state" }, "win32", true],
+    [{ MCP_BROWSER_STATE_DIR: "//server" }, "win32", false],
+    [{ XDG_STATE_HOME: "/var/state" }, "linux", true],
+    [{ XDG_STATE_HOME: "state" }, "linux", false],
+    // Only the setting of its own has ~ read as the home directory:
+    // elsewhere it is a folder called ~, in the working directory.
+    [{ XDG_STATE_HOME: "~/state" }, "linux", false],
+    [{ LOCALAPPDATA: "~/AppData" }, "win32", false],
+    // Not what the state directory comes from on that system.
+    [{ XDG_STATE_HOME: "state" }, "darwin", true],
+    [{ LOCALAPPDATA: "AppData" }, "win32", false],
+    [{ LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local" }, "win32", true],
+    // What is given wins over what it would come from.
+    [
+      { MCP_BROWSER_STATE_DIR: "/var/watchers", XDG_STATE_HOME: "state" },
+      "linux",
+      true,
+    ],
+    // A home directory that is a relative path makes what comes from it
+    // one too.
+    [{}, "darwin", false, "home/me"],
+    [{}, "linux", false, "home/me"],
+    [{}, "win32", false, "Users\\me"],
+    [{ MCP_BROWSER_STATE_DIR: "~/watchers" }, "linux", false, "home/me"],
+    [{ MCP_BROWSER_STATE_DIR: "/var/watchers" }, "linux", true, "home/me"],
+    [{ XDG_STATE_HOME: "/var/state" }, "linux", true, "home/me"],
+  ]) {
+    assert.equal(
+      watchStateRootIsFixed({ env, platform, home }),
+      fixed,
+      `${JSON.stringify(env)} on ${platform} with home ${home}`,
     );
   }
   // A name's directory can never be the secret, or a device on Windows.

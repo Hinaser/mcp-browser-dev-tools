@@ -183,6 +183,21 @@ export function triggersAct(triggers) {
   return false;
 }
 
+// How many steps of each tool that acts the triggers hold, for showing
+// what a watch file may do: { click: 2, type: 1 }.
+export function actingStepCounts(triggers) {
+  const counts = {};
+  for (const trigger of Array.isArray(triggers) ? triggers : []) {
+    for (const [step] of allSteps(trigger?.steps, "steps")) {
+      if (!WATCH_STEP_TOOLS.has(step?.tool)) {
+        const tool = String(step?.tool);
+        counts[tool] = (counts[tool] ?? 0) + 1;
+      }
+    }
+  }
+  return counts;
+}
+
 function assertObservingSteps(steps, path) {
   for (const [index, step] of (steps ?? []).entries()) {
     const stepPath = `${path}[${index}]`;

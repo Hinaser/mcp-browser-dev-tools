@@ -18,6 +18,7 @@ test("parseCliArgs defaults to serve", () => {
     command: "serve",
     positional: [],
     options: {},
+    repeated: [],
   });
 });
 
@@ -42,8 +43,47 @@ test("parseCliArgs parses positional arguments and flags", () => {
         "wait-ms": "2000",
         "no-doctor": true,
       },
+      repeated: [],
     },
   );
+});
+
+test("parseCliArgs keeps a value whole, and says which options were given twice", () => {
+  // Split at the first "=" only: before, what followed a second one was
+  // dropped, so a wrong value could pass for the right one.
+  assert.deepEqual(
+    parseCliArgs([
+      "watch",
+      "allow",
+      "mail",
+      "--confirm=abc=typo",
+      "--url=https://example.com/?a=b&c=d",
+      "--empty=",
+    ]),
+    {
+      command: "watch",
+      positional: ["allow", "mail"],
+      options: {
+        confirm: "abc=typo",
+        url: "https://example.com/?a=b&c=d",
+        empty: "",
+      },
+      repeated: [],
+    },
+  );
+  const twice = parseCliArgs([
+    "watch",
+    "mail",
+    "--allow-exec",
+    "one",
+    "--once",
+    "--allow-exec=two",
+    "--once",
+    "--allow-exec",
+    "three",
+  ]);
+  assert.deepEqual(twice.options, { "allow-exec": "three", once: true });
+  assert.deepEqual(twice.repeated, ["allow-exec", "once"]);
 });
 
 test("runCli prints usage for top-level --help", async () => {
@@ -85,7 +125,7 @@ test("runCli prints the watch command's own help, which the package carries in p
   assert.equal(await printed(["watch", "thread.json", "--help"]), help);
   assert.equal(await printed(["help", "watch"]), help);
   for (const part of [
-    "Usage: mcp-browser-dev-tools watch <file> [options]",
+    "Usage: mcp-browser-dev-tools watch <file or name> [options]",
     "The watch file is a JSON object of at most 64 KB",
     '"afterGap": "fire"',
     "mcp-browser-dev-tools watch thread.json --dry-run",

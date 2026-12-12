@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -18,11 +17,20 @@ import {
   readOn,
   startProgram,
 } from "./watch-exec.mjs";
+import { findGrant } from "./watch-grants.mjs";
+import {
+  homeWatchFile,
+  homeWatchesDirectory,
+  isHomeWatchName,
+  readFileBytes,
+  watchHomeRoot,
+} from "./watch-home.mjs";
 import { openWatchMemory } from "./watch-memory.mjs";
 import {
   WatchNameTaken,
   openWatchStore,
   watchStateRoot,
+  watchStateRootIsFixed,
 } from "./watch-state.mjs";
 import {
   WATCH_LANDED_ELSEWHERE,
@@ -62,8 +70,9 @@ export function watchUsage() {
   return [
     `${PACKAGE_NAME} ${PACKAGE_VERSION}`,
     "",
-    `Usage: ${PACKAGE_NAME} watch <file> [options]`,
+    `Usage: ${PACKAGE_NAME} watch <file or name> [options]`,
     `       ${PACKAGE_NAME} watch ls | stop <name> [--now] | rm <name>`,
+    `       ${PACKAGE_NAME} watch allow <file or name> [--confirm VALUE]`,
     "",
     "Opens a tab of its own in the browser that is running (Chrome or Edge, at",
     "CDP_BASE_URL), reads it as the watch tool does, and prints one JSON line",
@@ -74,15 +83,22 @@ export function watchUsage() {
     "  url             the page to open (required)",
     "  triggers        what to report (required): a list of {name, items,",
     "                  fields, where, key, steps}, as in the watch tool; steps",
-    "                  that act need --allow-steps",
+    "                  that act need --allow-steps, or watch allow",
     "  urlPrefix       read the tab only while it is on the pages under this",
     "  ready           wait_for fields (no expression) to wait for first",
     "  readyTimeoutMs  how long to wait for ready",
     '  afterGap        "fire": report at the next start, as late, what came',
     '                  while no watcher ran ("baseline", the default: do not)',
-    "  on              programs to start for the lines; they need --allow-exec",
+    "  on              programs to start for the lines; they need --allow-exec,",
+    "                  or watch allow",
     "Any other field is refused. What is on the page when the watch is armed",
     "is the baseline, and is not reported.",
+    "",
+    "Keep a watch file that should last as <name>.json in the home folder's",
+    "watches (~/.mcp-browser-dev-tools/watches, each folder yours alone:",
+    'mkdir -m 700; MCP_BROWSER_HOME names another): "watch <name>" runs it,',
+    "from any folder and any session, and watch ls lists it. A file elsewhere",
+    "is given by its path (./mail for one called like a watch there).",
     "",
     "For the replies in a chat thread, where each message holds its sender",
     "and its text:",
@@ -127,6 +143,13 @@ export function watchUsage() {
     'command line. "watch stop <name>" stops a watcher and closes its tab;',
     "stopping the background task instead can leave the tab open.",
     '"watch rm <name>" forgets what afterGap kept.',
+    "",
+    '"watch allow <file or name>" shows what a file may do beyond reading',
+    "its page (steps that act, programs) and, given back the value it shows",
+    "with --confirm, keeps that permission for the name until the file or a",
+    "program changes. It is the user's to give: show them the line, and let",
+    'them confirm. "watch allow --list" and "--revoke <name>" list and take',
+    "back.",
     "",
     "Options:",
     ...WATCH_OPTION_LINES,
@@ -214,10 +237,28 @@ function duration(value, option, { maxMs = Infinity } = {}) {
   return ms;
 }
 
+// A watch file's bytes, with what went wrong in the owner's words.
+async function readWatchFile(file) {
+  try {
+    return await readFileBytes(file, WATCH_FILE_BYTES);
+  } catch (error) {
+    throw new Error(
+      error.tooLarge
+        ? `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`
+        : `the watch file could not be read (${error.code})`,
+      { cause: error },
+    );
+  }
+}
+
 // What the command line and the watch file ask for. Its errors quote the
 // file and the command line, which are the owner's, and nothing from a
 // page.
-export async function readWatchPlan(positional, options) {
+export async function readWatchPlan(
+  positional,
+  options,
+  { env = process.env, homeDirectory = os.homedir() } = {},
+) {
   const files = [...positional];
   const flags = {};
   for (const [key, value] of Object.entries(options)) {
@@ -235,10 +276,10 @@ export async function readWatchPlan(positional, options) {
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name>. watch --help describes the file",
+      "give one watch file, or the name of one in the home folder: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name> | allow <file>. watch --help describes the file",
     );
   }
-  const [file] = files;
+  const [word] = files;
   const dryRun = flags["dry-run"] === true;
   for (const option of [
     "once",
@@ -254,35 +295,49 @@ export async function readWatchPlan(positional, options) {
     }
   }
 
-  // Opened without waiting, and looked at before it is read: a pipe would
-  // be waited on, and a large file read whole, before anything could stop
-  // the command. What is looked at is what is read.
-  let bytes;
-  let handle = null;
-  try {
-    handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const info = await handle.stat();
-    if (!info.isFile()) {
-      throw Object.assign(new Error("not a file"), { code: "not a file" });
+  // A word that can name a watch of the home folder names that watch
+  // where the folder has one: the user's own folder answers for a bare
+  // name before the working directory does, whose files may have come
+  // with a repository. Anything else, and a name the home folder does
+  // not have, is a file's path, as before.
+  let file = word;
+  let fromHome = false;
+  let homeRoot = null;
+  if (isHomeWatchName(word)) {
+    homeRoot = watchHomeRoot({ env, home: homeDirectory });
+    const inHome = await homeWatchFile({ root: homeRoot, name: word });
+    if (inHome !== null) {
+      file = inHome;
+      fromHome = true;
     }
-    if (info.size > WATCH_FILE_BYTES) {
-      throw Object.assign(new Error("too large"), { tooLarge: true });
-    }
-    bytes = await handle.readFile();
-  } catch (error) {
-    throw new Error(
-      error.tooLarge
-        ? `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`
-        : `the watch file could not be read (${error.code})`,
-      { cause: error },
-    );
-  } finally {
-    await handle?.close().catch(() => {});
   }
-  if (bytes.length > WATCH_FILE_BYTES) {
-    throw new Error(
-      `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`,
+  // Read by where it really is, links followed first, so that the path
+  // that is shown for it (watch allow) is the path that was read.
+  let bytes;
+  let realFile;
+  try {
+    const resolved = await realpath(file, { encoding: "buffer" }).catch(
+      (error) => {
+        throw new Error(`the watch file could not be read (${error.code})`, {
+          cause: error,
+        });
+      },
     );
+    realFile = resolved.toString("utf8");
+    // A path that is not text would be read back as another path.
+    if (!Buffer.from(realFile, "utf8").equals(resolved)) {
+      throw new Error(
+        "the watch file's real path has bytes that are no text; give it a name that can be written out",
+      );
+    }
+    bytes = await readWatchFile(realFile);
+  } catch (error) {
+    throw homeRoot !== null && !fromHome && error.cause?.code === "ENOENT"
+      ? new Error(
+          `${error.message}, and no watch named ${word} is in ${homeWatchesDirectory(homeRoot)}`,
+          { cause: error.cause },
+        )
+      : error;
   }
   let definition;
   try {
@@ -342,7 +397,9 @@ export async function readWatchPlan(positional, options) {
   }
 
   // Steps that act are allowed by the hash of the file's content, so that
-  // what was read is what runs.
+  // what was read is what runs: by an option, for this run, or by what
+  // watch allow recorded for this name and this content. An option that
+  // is given and wrong is refused, whatever was recorded.
   const hash = createHash("sha256").update(bytes).digest("hex");
   const acting = triggersAct(definition.triggers);
   const allowed = flags["allow-steps"];
@@ -351,13 +408,6 @@ export async function readWatchPlan(positional, options) {
       `--allow-steps takes the SHA-256 of the watch file as it is now: ${hash}`,
     );
   }
-  // A dry run runs no step, so it needs no permission for them.
-  if (acting && allowed === undefined && !dryRun) {
-    throw new Error(
-      `this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps ${hash}`,
-    );
-  }
-
   // Programs are allowed the same way, by an option of their own.
   const allowedExec = flags["allow-exec"];
   if (allowedExec !== undefined && allowedExec !== hash) {
@@ -365,14 +415,55 @@ export async function readWatchPlan(positional, options) {
       `--allow-exec takes the SHA-256 of the watch file as it is now: ${hash}`,
     );
   }
-  if (on && allowedExec === undefined && !dryRun) {
+  // A dry run runs no step and starts no program, so it needs no
+  // permission for them.
+  const stepsAsked = acting && allowed === undefined && !dryRun;
+  const execAsked = Boolean(on) && allowedExec === undefined && !dryRun;
+  let grant = null;
+  let unreadable = "";
+  if (stepsAsked || execAsked) {
+    if (!watchStateRootIsFixed({ env, home: homeDirectory })) {
+      // A folder of the working directory is not the user's word.
+      unreadable =
+        " (a state directory that is given by a relative path keeps no permissions)";
+    } else {
+      try {
+        grant = await findGrant(watchStateRoot({ env, home: homeDirectory }), {
+          name,
+          sha256: hash,
+        });
+      } catch (error) {
+        // What cannot be read allows nothing.
+        unreadable = ` (what watch allow recorded could not be read: ${error.message})`;
+      }
+    }
+  }
+  const kept = `or keep the permission for the watch named ${name} with "watch allow"`;
+  if (stepsAsked && !grant?.steps) {
     throw new Error(
-      `this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec ${hash}`,
+      `this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps ${hash}, ${kept}${unreadable}`,
+    );
+  }
+  if (execAsked && !grant?.exec) {
+    throw new Error(
+      `this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec ${hash}, ${kept}${unreadable}`,
     );
   }
 
   return {
     name,
+    file,
+    realFile,
+    fromHome,
+    sha256: hash,
+    // The programs that were allowed with the file, where its programs
+    // run by what watch allow recorded and not by the option: they are
+    // then the only ones that may run.
+    grantedPrograms: execAsked ? grant.programs : null,
+    // The grant this start goes by, where it goes by one: looked for
+    // again once the name is this run's, since it may have been taken
+    // back meanwhile.
+    grantId: grant && (stepsAsked || execAsked) ? grant.id : null,
     acting,
     on,
     once: flags.once === true,
@@ -397,6 +488,31 @@ export async function readWatchPlan(positional, options) {
       ...(acting ? { reactions: "act" } : {}),
     },
   };
+}
+
+// What a start checks of a plan's watch before it opens a tab, with no
+// browser: the triggers, their steps, the pages. Throws what a start
+// would say. For watch allow, which allows nothing a start would refuse.
+export function checkWatchPlan(
+  plan,
+  { env = process.env, Registry = WatchRegistry } = {},
+) {
+  const {
+    FIREFOX_BIDI_WS_URL: unused,
+    MCP_BROWSER_FAMILY: family,
+    ...rest
+  } = env;
+  void unused;
+  void family;
+  const config = loadConfig({ ...rest, MCP_BROWSER_FAMILY: "chromium" });
+  // Nothing is asked of the browser: neither is started.
+  const server = new McpBrowserDevToolsServer({ config, browserAdapter: {} });
+  new Registry({
+    browserAdapter: {},
+    getTools: () => server.stepToolMap,
+    limits: { idleMs: null, endedKeepMs: null },
+    allowReactions: plan.acting,
+  }).prepare(plan.arm, undefined);
 }
 
 // Writes one JSON line at a time. A line counts as taken when the stream
@@ -596,6 +712,8 @@ function defaultOnSignal(listener) {
 export async function runWatchCommand({
   positional = [],
   options = {},
+  // The options the command line gave more than once.
+  repeated = [],
   env = process.env,
   output = process.stdout,
   errorOutput = process.stderr,
@@ -610,6 +728,16 @@ export async function runWatchCommand({
   platform = process.platform,
   homeDirectory = os.homedir(),
 } = {}) {
+  // An option that is given twice says two things, and which one was
+  // meant is not for the command to pick: a permission least of all.
+  if (repeated.length > 0) {
+    try {
+      errorOutput.write(`watch: --${repeated[0]} was given more than once\n`);
+    } catch {
+      // Nobody reads the notices.
+    }
+    return WATCH_EXIT.failed;
+  }
   // What is kept for watch names is listed, stopped and removed by
   // commands of their own. (A watch file with such a name is ./ls.)
   if (WATCH_ADMIN_COMMANDS.includes(positional[0])) {
@@ -620,6 +748,10 @@ export async function runWatchCommand({
       output,
       errorOutput,
       limits,
+      readPlan: readWatchPlan,
+      checkPlan: (plan) => checkWatchPlan(plan, { env, Registry }),
+      homeDirectory,
+      platform,
     });
   }
   const startedAt = Date.now();
@@ -672,7 +804,10 @@ export async function runWatchCommand({
   // { exec, timeoutMs, path, sha256, size, id } by kind, or null.
   let programs = null;
   try {
-    plan = await readWatchPlan(positional, options);
+    plan = await readWatchPlan(positional, options, { env, homeDirectory });
+    if (plan.fromHome) {
+      notice(`watch ${plan.name}: the watch file is ${plan.file}`);
+    }
     const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
     if (!["", "auto", "chromium", "edge"].includes(family)) {
       throw new Error(
@@ -724,6 +859,21 @@ export async function runWatchCommand({
           throw new Error(
             `the program of on.${kind}, ${exec[0]}, cannot be used: ${error.message}`,
             { cause: error },
+          );
+        }
+        // A permission that was kept is for the programs as they were
+        // then: another file at that place was not allowed.
+        if (
+          plan.grantedPrograms &&
+          !plan.grantedPrograms.some(
+            (granted) =>
+              granted.on === kind &&
+              granted.path === found.path &&
+              granted.sha256 === found.sha256,
+          )
+        ) {
+          throw new Error(
+            `the program of on.${kind}, ${found.path}, is not the one that was allowed for the watch named ${plan.name} (its content is another now). Look at it, and run "watch allow" again, or allow this run with --allow-exec`,
           );
         }
         programs[kind] = { exec, timeoutMs, ...found };
@@ -791,12 +941,32 @@ export async function runWatchCommand({
     notice(`watch ${name}: what it has seen could not be saved`);
     finish("error", WATCH_EXIT.failed);
   };
+  // Whether this run may start programs. One that goes by what watch
+  // allow recorded may only once it holds its name and has found the
+  // permission still there: a run that is stopped before that, or finds
+  // it taken back, starts none, the one of on.ended included.
+  let granted = plan.grantId === null;
   // Names this run among the watchers of its name, for watch stop.
   const instance = randomBytes(8).toString("hex");
   const openState = async () => {
-    const root = watchStateRoot({ env });
+    const root = watchStateRoot({ env, home: homeDirectory });
     try {
       store = await openStore({ root, name: plan.name });
+      // The name is this run's from here on, and watch stop finds it. A
+      // permission that was taken back, or given to another content,
+      // while this run was starting is gone for it too.
+      if (plan.grantId !== null) {
+        const grant = await findGrant(root, {
+          name: plan.name,
+          sha256: plan.sha256,
+        }).catch(() => null);
+        if (grant?.id !== plan.grantId) {
+          throw ownersError(
+            `what watch allow recorded for the watch named ${plan.name} was taken back or changed while it started; nothing was done`,
+          );
+        }
+        granted = true;
+      }
       // Requests to stop that were meant for a watcher before this one.
       await store.clearStopRequests();
       await store.writeRecord({
@@ -819,6 +989,9 @@ export async function runWatchCommand({
           : {}),
       });
     } catch (error) {
+      if (error.owners) {
+        throw error;
+      }
       throw error instanceof WatchNameTaken
         ? ownersError(
             `${error.message}. Stop that one first, or give this one another --name`,
@@ -1061,7 +1234,7 @@ export async function runWatchCommand({
   // are kept, written down before it starts.
   async function runItem({ kind, text, seq, memo }) {
     const program = programs[kind];
-    if (ending || off[kind]) {
+    if (ending || off[kind] || !granted) {
       missed(memo);
       return;
     }
@@ -1612,7 +1785,7 @@ export async function runWatchCommand({
   // whether or not stdout takes that line. What goes wrong with it is a
   // notice: no line follows ended, and the reason stands.
   const lastProgram = (async () => {
-    if (!lane || !programs.ended || !endedLine || stopNow) {
+    if (!lane || !programs.ended || !endedLine || stopNow || !granted) {
       return;
     }
     const program = programs.ended;

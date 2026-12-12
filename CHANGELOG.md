@@ -8,8 +8,19 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- A home folder for watch files, `~/.mcp-browser-dev-tools/watches/` (`MCP_BROWSER_HOME` names another). `mcp-browser-dev-tools watch mail` runs `watches/mail.json` from it, from any folder and any session, where a watch file written to a temporary folder was gone after a restart and unknown to the next session. A word that can be a watch name is that watch where the home folder has one, and a file's path otherwise, as before; no folder of the working directory is looked into for a name, so a checked-out repository cannot answer for a name the home folder has. The folders must be the user's alone. `watch ls` lists the folder's watch files too, with `"state": "new"` for one that never ran. See [The home folder](docs/watch-command.md#the-home-folder).
+- `watch allow <file or name>` keeps the permission that `--allow-steps` and `--allow-exec` give for one run. It first shows what the file may do beyond reading its page (the steps that act, and each program with its resolved path, its own hash and its arguments), with a value that stands for all of it, and records the permission only when that value is given back with `--confirm`. A permission is for one watch name and one content, for steps and programs separately, and for the programs as they were: a start by a kept permission refuses a program whose file has changed since. `watch allow --list` and `watch allow --revoke <name>` list and take back, without reading the watch file. `watch ls` shows `allowed` for a file whose content is allowed. See [Keeping a permission](docs/watch-command.md#keeping-a-permission).
+
+### Changed
+
+- The `watch` command's refusal of a file whose steps act, or that starts programs, names `watch allow` beside the option, and a watch file that cannot be found says where a watch of that name was looked for.
+
 ### Fixed
 
+- The command line keeps an option's value whole: `--name=a=b` was read as `a`, and what followed the second `=` was dropped. The `watch` command refuses an option that is given more than once, where the last one silently won.
+- `watch ls` and the other commands that list wait for their lines to be taken before the command exits: through a slow pipe, the last lines of a long list were lost.
 - `ensure_browser` with a `url` and `port`, `address`, `waitMs` or `skipDoctor` loads the page once when it has to launch a browser. With any of those the launch was given the URL and the page was then opened again in a second tab: it loaded twice, which matters for a URL that acts or carries a token that works once. Now only a launch that is not waited for as long as usual (`skipDoctor`, or a `waitMs` under 5000), or on a `port` or `address` other than the server's own, is given the URL, and it is then the only one to open the page: the answer's `tab` is null, and a `note` says to find the tab with `list_tabs`, or names the endpoint the browser is on. Such a call failed before when the browser did not answer yet. Any other launch starts on a blank page and opens the page in a tab of its own, as a call without those options does.
 - When a browser was launched and opening the page in it then failed, `ensure_browser`'s error no longer says to call it again: the page may have opened though the answer was lost. It says to look with `list_tabs` first.
 

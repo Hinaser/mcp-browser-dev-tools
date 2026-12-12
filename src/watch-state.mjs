@@ -61,6 +61,41 @@ export class WatchStateUnusable extends Error {
   }
 }
 
+// Whether a path names the same place from every working directory: an
+// absolute one, which on Windows also names its drive, or its server and
+// its share.
+export function isFixedPath(file, platform = process.platform) {
+  return typeof file !== "string"
+    ? false
+    : platform === "win32"
+      ? /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(file)
+      : file.startsWith("/");
+}
+
+// Whether the state directory is the same from every working directory:
+// what watchStateRoot takes it from, before that is made absolute. One
+// that is given by a relative path is another folder in each directory, a
+// checked-out repository's among them: such a folder keeps locks and
+// saved keys as before, and no permissions.
+export function watchStateRootIsFixed({
+  env = process.env,
+  platform = process.platform,
+  home = os.homedir(),
+} = {}) {
+  const fixed = (file) => isFixedPath(file, platform);
+  const given = (env.MCP_BROWSER_STATE_DIR ?? "").trim();
+  if (given) {
+    return given === "~" || given.startsWith("~/") ? fixed(home) : fixed(given);
+  }
+  if (platform === "darwin") {
+    return fixed(home);
+  }
+  const from = (
+    (platform === "win32" ? env.LOCALAPPDATA : env.XDG_STATE_HOME) ?? ""
+  ).trim();
+  return from ? fixed(from) : fixed(home);
+}
+
 // The directory watchers keep their state in.
 export function watchStateRoot({
   env = process.env,
@@ -117,7 +152,7 @@ function watchLockFile(root, name) {
 
 // Makes a directory that only its owner can use, or refuses one that is
 // not: whoever can write there can stop a watcher or forge its state.
-async function privateDirectory(directory, { real = false } = {}) {
+export async function privateDirectory(directory, { real = false } = {}) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // A name's directory is a directory of its own, not a link to one:
   // what is removed for a name must be what was kept for it.
@@ -149,7 +184,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Reads a file of the state directory. Opened without waiting, and looked
 // at before it is read: something that is not a plain file, a pipe say,
 // would hold the watcher while it has the name. A missing file is ENOENT.
-async function readPlainFile(file, encoding) {
+export async function readPlainFile(file, encoding) {
   const handle = await open(
     file,
     constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
@@ -168,7 +203,7 @@ async function readPlainFile(file, encoding) {
 
 // Replaces a file as one step: written whole under another name, synced,
 // and renamed into place.
-async function replaceFile(file, text) {
+export async function replaceFile(file, text) {
   const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   const handle = await open(temporary, "wx", 0o600);
   try {
@@ -323,7 +358,7 @@ async function takeLock(file, name, tries) {
   }
 }
 
-async function takeFileLock(file, name, tries = LOCK_TRIES) {
+export async function takeFileLock(file, name, tries = LOCK_TRIES) {
   let DatabaseSync;
   try {
     ({ DatabaseSync } = await import("node:sqlite"));

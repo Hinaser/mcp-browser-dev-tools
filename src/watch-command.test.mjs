@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import {
+  chmod,
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
   realpath,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -140,8 +143,10 @@ async function start(t, definition, options = {}, extra = {}) {
     positional: extra.positional ?? [file],
     options,
     // Never the state directory of whoever runs the tests.
+    // Nor their home folder.
     env: {
       MCP_BROWSER_STATE_DIR: extra.stateDir ?? path.join(directory, "state"),
+      MCP_BROWSER_HOME: extra.home ?? path.join(directory, "home"),
       ...extra.env,
     },
     output: out.stream,
@@ -168,6 +173,7 @@ async function start(t, definition, options = {}, extra = {}) {
     ...(extra.processAlive ? { processAlive: extra.processAlive } : {}),
     ...(extra.spawnProgram ? { spawnProgram: extra.spawnProgram } : {}),
     ...(extra.homeDirectory ? { homeDirectory: extra.homeDirectory } : {}),
+    ...(extra.repeated ? { repeated: extra.repeated } : {}),
   });
   const finished = { done: false };
   done.then(
@@ -2021,6 +2027,502 @@ test("watch ls, stop and rm say what they take", async (t) => {
   }
 });
 
+// A home folder with watch files in it, by name.
+async function homeFolder(t, files = {}) {
+  const home = await mkdtemp(path.join(tmpdir(), "watch-home-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const watches = path.join(home, "watches");
+  await mkdir(watches, { mode: 0o700 });
+  const write = async (name, definition) => {
+    const text = JSON.stringify(definition);
+    await writeFile(path.join(watches, `${name}.json`), text);
+    return createHash("sha256").update(text).digest("hex");
+  };
+  for (const [name, definition] of Object.entries(files)) {
+    await write(name, definition);
+  }
+  return { home, watches, write };
+}
+
+test("watch <name> runs the watch file of that name in the home folder", async (t) => {
+  // Told from the working directory's file by its prefix, which the
+  // armed line repeats.
+  const inHome = { ...rows, urlPrefix: "https://example.com/inbox" };
+  const { home, watches } = await homeFolder(t, { mail: inHome });
+  const stateDir = await stateDirectory(t);
+  // A working directory with a file of the same bare name, as a
+  // repository could bring one along.
+  const checkout = await mkdtemp(path.join(tmpdir(), "watch-checkout-"));
+  const before = process.cwd();
+  t.after(async () => {
+    process.chdir(before);
+    await rm(checkout, { recursive: true, force: true });
+  });
+  await writeFile(path.join(checkout, "mail"), JSON.stringify(rows));
+  await writeFile(path.join(checkout, "local"), JSON.stringify(rows));
+  process.chdir(checkout);
+  const armedBy = async (positional) => {
+    const run = await start(t, {}, {}, { home, stateDir, positional });
+    await settled();
+    assert.deepEqual(run.out.types(), ["armed"]);
+    const [armed] = run.out.state.lines;
+    run.signal();
+    assert.equal(await run.done, 0);
+    return {
+      name: armed.name,
+      from: armed.urlPrefix ? "home" : "path",
+      notices: run.notices,
+    };
+  };
+
+  // The home folder answers for a bare name it has, before the working
+  // directory does.
+  const named = await armedBy(["mail"]);
+  assert.equal(named.name, "mail");
+  assert.equal(named.from, "home");
+  assert.match(
+    named.notices.join(""),
+    /watch mail: the watch file is .*watches.mail\.json/,
+  );
+  // A path is a path, and so is a name the home folder does not have.
+  const byPath = await armedBy(["./mail"]);
+  assert.equal(byPath.from, "path");
+  assert.doesNotMatch(byPath.notices.join(""), /the watch file is/);
+  assert.equal((await armedBy(["local"])).from, "path");
+
+  const refused = async (positional, pattern, env = {}) => {
+    const none = await start(t, {}, {}, { home, positional, env });
+    assert.equal(await none.done, 1);
+    assert.match(none.notices.join(""), pattern);
+    assert.deepEqual(none.adapter.opened, []);
+    return none;
+  };
+  await refused(
+    ["nope"],
+    /could not be read \(ENOENT\), and no watch named nope is in .*watches/,
+  );
+  // Not a name the home folder is asked for: a word that begins like an
+  // option, a path.
+  for (const word of ["-x", "nope.json"]) {
+    const none = await refused([word], /could not be read \(ENOENT\)\n$/);
+    assert.doesNotMatch(none.notices.join(""), /no watch named/);
+  }
+  await refused(
+    ["mail"],
+    /MCP_BROWSER_HOME must be an absolute path, or begin with ~\//,
+    { MCP_BROWSER_HOME: "relative/home" },
+  );
+  if (process.platform !== "win32") {
+    // What is in the folder under that name must be a file, and one that
+    // is there: a link that leads nowhere is not passed over for the
+    // working directory's file.
+    await symlink(path.join(watches, "gone"), path.join(watches, "local.json"));
+    assert.equal((await armedBy(["local"])).from, "path");
+    // Whoever can write the folder chooses what a name runs.
+    await chmod(watches, 0o770);
+    await refused(["mail"], /can be written by its group or by others/);
+    await chmod(watches, 0o700);
+  }
+});
+
+test("watch allow shows what a watch file may do, and keeps the permission once what it showed is given back", async (t) => {
+  const program = await programFile(t);
+  const acting = {
+    ...dismissing,
+    on: { event: { exec: [program, "--inbox"] } },
+  };
+  const { home, write } = await homeFolder(t);
+  const hash = await write("mail", acting);
+  const stateDir = await stateDirectory(t);
+  const { spawn, started } = programRuns();
+  const command = (positional, options = {}, extra = {}) =>
+    start(t, {}, options, {
+      home,
+      stateDir,
+      positional,
+      spawnProgram: spawn,
+      limits: FAST,
+      ...extra,
+    });
+  const allow = async (words, options = {}, code = 0, extra = {}) => {
+    const run = await command(["allow", ...words], options, extra);
+    assert.equal(await run.done, code, run.notices.join(""));
+    assert.deepEqual(run.adapter.opened, []);
+    return run;
+  };
+  const grants = async () => (await allow([], { list: true })).out.state.lines;
+  const refusedStart = async (options, pattern, words = ["mail"]) => {
+    const run = await command(words, options);
+    assert.equal(await run.done, 1);
+    assert.match(run.notices.join(""), pattern);
+    assert.deepEqual(run.adapter.opened, []);
+  };
+  const sha256 = async (file) =>
+    createHash("sha256")
+      .update(await readFile(file))
+      .digest("hex");
+  const programHash = await sha256(program);
+
+  // Nothing is allowed yet, and the refusal names both ways.
+  await refusedStart(
+    {},
+    new RegExp(
+      `allow this content with --allow-steps ${hash}, or keep the permission for the watch named mail with "watch allow"`,
+    ),
+  );
+
+  // Asked without the value, it shows and records nothing.
+  const shown = await allow(["mail"]);
+  const [{ confirm }] = shown.out.state.lines;
+  assert.match(confirm, /^[0-9a-f]{64}$/);
+  assert.notEqual(confirm, hash);
+  assert.deepEqual(shown.out.state.lines, [
+    {
+      type: "grant",
+      name: "mail",
+      file: await realpath(path.join(home, "watches", "mail.json")),
+      sha256: hash,
+      url: "https://example.com/inbox",
+      steps: { click: 1 },
+      programs: [
+        {
+          on: "event",
+          path: program,
+          sha256: programHash,
+          arguments: ["--inbox"],
+        },
+      ],
+      confirm,
+      allowed: false,
+    },
+  ]);
+  assert.match(
+    shown.notices.join(""),
+    new RegExp(
+      `nothing was changed.*give the same command again with --confirm ${confirm}`,
+    ),
+  );
+  assert.deepEqual(await grants(), []);
+
+  // Neither another value nor the file's own hash allows anything.
+  for (const value of ["0".repeat(64), hash]) {
+    const wrong = await allow(["mail"], { confirm: value }, 1);
+    assert.match(wrong.notices.join(""), /Nothing was allowed/);
+  }
+  // The value is for that name: the same file under another has its own.
+  const other = await allow(["mail"], { name: "other", confirm }, 1);
+  assert.match(other.notices.join(""), /Nothing was allowed/);
+  assert.deepEqual(await grants(), []);
+
+  if (process.platform !== "win32") {
+    // And for the program as it was shown: another one at that place by
+    // the time the value is given back is not what was looked at.
+    const original = await readFile(program);
+    await writeFile(program, "#!/bin/sh\nexit 1\n");
+    const swapped = await allow(["mail"], { confirm }, 1);
+    assert.match(swapped.notices.join(""), /Nothing was allowed/);
+    assert.deepEqual(await grants(), []);
+    await writeFile(program, original);
+  }
+
+  // What was shown, given back, is allowed.
+  const granted = await allow(["mail"], { confirm });
+  assert.equal(granted.out.state.lines[0].allowed, true);
+  const [grant] = await grants();
+  assert.match(grant.at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(
+    { ...grant, at: null },
+    {
+      type: "grant",
+      id: granted.out.state.lines[0].id,
+      name: "mail",
+      sha256: hash,
+      steps: true,
+      exec: true,
+      programs: [{ on: "event", path: program, sha256: programHash }],
+      at: null,
+    },
+  );
+  // Asked again, it says so, and changes nothing.
+  const again = await allow(["mail"]);
+  assert.equal(again.out.state.lines[0].allowed, true);
+  assert.match(
+    again.notices.join(""),
+    /is allowed all of the line above already/,
+  );
+  assert.deepEqual(await grants(), [grant]);
+  const listed = await command(["ls"]);
+  assert.equal(await listed.done, 0);
+  assert.deepEqual(listed.out.state.lines, [
+    {
+      name: "mail",
+      state: "new",
+      file: path.join(home, "watches", "mail.json"),
+      allowed: ["steps", "exec"],
+    },
+  ]);
+
+  // The watch starts without either option, acting and with its program.
+  const run = await command(["mail"]);
+  await settled();
+  assert.deepEqual(run.out.types(), ["armed"]);
+  assert.equal(run.out.state.lines[0].reactions, "act");
+  assert.match(run.notices.join(""), /on\.event runs /);
+  run.signal();
+  assert.equal(await run.done, 0);
+
+  // An option that is given and wrong is refused all the same.
+  await refusedStart(
+    { "allow-exec": "0".repeat(64) },
+    /--allow-exec takes the SHA-256 of the watch file as it is now/,
+  );
+  // The permission is the name's: the same content under another name
+  // has none.
+  await refusedStart(
+    { name: "other" },
+    /keep the permission for the watch named other/,
+  );
+  // And it is kept where the user keeps it, not in a folder of whatever
+  // directory the command is started in.
+  const relative = { env: { MCP_BROWSER_STATE_DIR: "relative/state" } };
+  const nowhere = await command(["mail"], {}, relative);
+  assert.equal(await nowhere.done, 1);
+  assert.match(
+    nowhere.notices.join(""),
+    /a state directory that is given by a relative path keeps no permissions/,
+  );
+  const unkept = await allow(["mail"], { confirm }, 1, relative);
+  assert.match(unkept.notices.join(""), /keeps no permissions/);
+
+  // A permission that is taken back while a start is under way is gone
+  // for that start too: it is looked for again once the name is taken.
+  const late = await command(
+    ["mail"],
+    {},
+    {
+      openStore: async (where) => {
+        const { revokeGrants } = await import("./watch-grants.mjs");
+        await revokeGrants(where.root, "mail");
+        return openWatchStore(where);
+      },
+    },
+  );
+  assert.equal(await late.done, 1);
+  assert.match(
+    late.notices.join(""),
+    /what watch allow recorded for the watch named mail was taken back or changed while it started; nothing was done/,
+  );
+  assert.deepEqual(late.adapter.opened, []);
+  assert.deepEqual(await grants(), []);
+  await allow(["mail"], { confirm });
+
+  // Nothing is allowed that a start would refuse: a file that cannot
+  // run does not take the place of the permission of one that can.
+  const kept = await grants();
+  const brokenHash = await write("mail", {
+    triggers: acting.triggers,
+    on: acting.on,
+  });
+  const broken = await allow(["mail"], {}, 1);
+  assert.match(broken.notices.join(""), /needs url/);
+  assert.deepEqual(broken.out.state.lines, []);
+  // Not with the value that would stand for it either.
+  const { grantToken } = await import("./watch-grants.mjs");
+  const forced = await allow(
+    ["mail"],
+    {
+      confirm: grantToken({
+        name: "mail",
+        sha256: brokenHash,
+        steps: true,
+        exec: true,
+        programs: [{ on: "event", path: program, sha256: programHash }],
+      }),
+    },
+    1,
+  );
+  assert.match(forced.notices.join(""), /needs url/);
+  assert.deepEqual(await grants(), kept);
+  await write("mail", acting);
+  assert.equal(kept.length, 1);
+  assert.equal((await allow(["mail"])).out.state.lines[0].allowed, true);
+
+  // The state directory is one place for the whole of a start, also
+  // where it is given from the home directory.
+  const elsewhere = await mkdtemp(path.join(tmpdir(), "watch-elsewhere-"));
+  t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  const fromHome = {
+    env: { MCP_BROWSER_STATE_DIR: "~/kept" },
+    homeDirectory: elsewhere,
+  };
+  await allow(["mail"], { confirm }, 0, fromHome);
+  const there = await command(["mail"], {}, fromHome);
+  await settled();
+  assert.deepEqual(there.out.types(), ["armed"]);
+  there.signal();
+  assert.equal(await there.done, 0);
+  assert.deepEqual(await readdir(path.join(elsewhere, "kept", "watch")), [
+    "allowed.json",
+    "allowed.lock",
+    "w-mail.lock",
+  ]);
+
+  // A run that goes by a kept permission starts no program before it
+  // holds its name and has found the permission still there: not the one
+  // of on.ended either, when it is stopped on the way.
+  await write("closing", { ...rows, on: { ended: { exec: [program] } } });
+  const closing = (await allow(["closing"])).out.state.lines[0].confirm;
+  await allow(["closing"], { confirm: closing });
+  let stopped = null;
+  stopped = await command(
+    ["closing"],
+    {},
+    {
+      openStore: async (where) => {
+        const { revokeGrants } = await import("./watch-grants.mjs");
+        await revokeGrants(where.root, "closing");
+        stopped.signal();
+        return openWatchStore(where);
+      },
+    },
+  );
+  await stopped.done;
+  assert.deepEqual(started, []);
+  assert.deepEqual(stopped.adapter.opened, []);
+  await allow(["closing"], { confirm: closing });
+  // Nor when it ends before it asked for its name at all.
+  const gone = await command(
+    ["closing"],
+    { "exit-with-pid": "4242" },
+    { processAlive: () => false },
+  );
+  await gone.done;
+  assert.deepEqual(started, []);
+  // Once it has both, the program runs as it does by the option.
+  const held = await command(["closing"]);
+  await settled();
+  held.signal();
+  await until(() => started.length === 1, "the program of on.ended");
+  started[0].exit(0);
+  assert.equal(await held.done, 0);
+  await allow([], { revoke: "closing" });
+  await rm(path.join(home, "watches", "closing.json"));
+
+  // Another program at that place was not allowed.
+  if (process.platform !== "win32") {
+    const original = await readFile(program);
+    await writeFile(program, "#!/bin/sh\nexit 1\n");
+    await refusedStart(
+      {},
+      /the program of on\.event, .* is not the one that was allowed for the watch named mail/,
+    );
+    // Allowed for one run, it is taken as it is, as before.
+    const once = await command(["mail"], {
+      "allow-steps": hash,
+      "allow-exec": hash,
+    });
+    await settled();
+    assert.deepEqual(once.out.types(), ["armed"]);
+    once.signal();
+    assert.equal(await once.done, 0);
+    await writeFile(program, original);
+  }
+
+  // A file that changed has another hash: it is asked for again.
+  const edited = await write("mail", { ...acting, readyTimeoutMs: 5000 });
+  await refusedStart({}, new RegExp(`--allow-steps ${edited}`));
+  const stale = await command(["ls"]);
+  assert.equal(await stale.done, 0);
+  assert.equal(stale.out.state.lines[0].allowed, undefined);
+  // Allowing the new content lets go of the old: a name has one grant.
+  const next = (await allow(["mail"])).out.state.lines[0].confirm;
+  await allow(["mail"], { confirm: next });
+  await write("mail", acting);
+  await refusedStart({}, new RegExp(`--allow-steps ${hash}`));
+  await allow(["mail"], { confirm });
+
+  // Steps alone are allowed as steps alone.
+  await write("banner", dismissing);
+  const banner = (await allow(["banner"])).out.state.lines[0];
+  assert.equal(banner.programs, undefined);
+  await allow(["banner"], { confirm: banner.confirm });
+  assert.deepEqual(
+    (await grants()).map(({ name, steps, exec }) => ({ name, steps, exec })),
+    [
+      { name: "mail", steps: true, exec: true },
+      { name: "banner", steps: true, exec: false },
+    ],
+  );
+
+  // Taken back by name, with no file read; then nothing is left to take.
+  await rm(path.join(home, "watches", "banner.json"));
+  const revoked = await allow([], { revoke: "banner" });
+  assert.match(revoked.notices.join(""), /banner is no longer allowed/);
+  await allow([], { revoke: "banner" }, 1);
+  // And by the content's hash.
+  await allow([], { revoke: hash });
+  assert.deepEqual(await grants(), []);
+  await refusedStart({}, /watch allow/);
+
+  // A file that needs no permission gets none.
+  await write("plain", rows);
+  const plain = await allow(["plain"]);
+  assert.match(plain.notices.join(""), /needs no permission/);
+  assert.equal(plain.out.state.lines[0].allowed, false);
+  assert.equal(plain.out.state.lines[0].confirm, undefined);
+
+  // What it takes.
+  for (const [words, options, pattern] of [
+    [[], {}, /give mcp-browser-dev-tools watch allow <file or name>/],
+    [["mail", "plain"], {}, /give mcp-browser-dev-tools watch allow/],
+    [["mail"], { list: true }, /give mcp-browser-dev-tools watch allow/],
+    [[], { revoke: true }, /give mcp-browser-dev-tools watch allow/],
+    [["mail"], { confirm: true }, /give mcp-browser-dev-tools watch allow/],
+    [["mail"], { sha256: hash }, /watch allow does not take --sha256/],
+    [["nope"], {}, /no watch named nope is in/],
+  ]) {
+    const run = await allow(words, options, 1);
+    assert.match(run.notices.join(""), pattern);
+  }
+  // An option that is given twice is not picked from.
+  const twice = await command(["allow", "mail"], { confirm }, {});
+  assert.equal(await twice.done, 0);
+  const repeatedRun = await start(
+    t,
+    {},
+    { confirm },
+    {
+      home,
+      stateDir,
+      positional: ["allow", "mail"],
+      repeated: ["confirm"],
+    },
+  );
+  assert.equal(await repeatedRun.done, 1);
+  assert.match(
+    repeatedRun.notices.join(""),
+    /watch: --confirm was given more than once/,
+  );
+
+  // What cannot be read as this program wrote it allows nothing, and is
+  // not written over.
+  const file = path.join(stateDir, "watch", "allowed.json");
+  await writeFile(file, '{"version":1,"grants":[{"name":"mail"}]}');
+  await refusedStart(
+    {},
+    /what watch allow recorded could not be read: allowed\.json in the state directory is not what watch allow wrote/,
+  );
+  const unreadable = await allow(["mail"], { confirm }, 1);
+  assert.match(
+    unreadable.notices.join(""),
+    /the state directory cannot be used/,
+  );
+  assert.equal(
+    await readFile(file, "utf8"),
+    '{"version":1,"grants":[{"name":"mail"}]}',
+  );
+});
+
 test("--exit-with-pid stops the watcher when that process is gone", async (t) => {
   let alive = true;
   const asked = [];
@@ -2303,6 +2805,7 @@ test("on.event starts the file's program for each event, one at a time, with the
   // The watcher's own environment, with nothing added.
   assert.deepEqual(first.options.env, {
     MCP_BROWSER_STATE_DIR: stateDir,
+    MCP_BROWSER_HOME: path.join(path.dirname(run.file), "home"),
     MARK: "as it was",
   });
   assert.equal(first.input, textOf(run.out.state.lines[1]));

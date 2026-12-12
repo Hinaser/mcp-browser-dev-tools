@@ -12,6 +12,8 @@ done
 
 It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is new in 0.6.0.
 
+A watch file kept in the [home folder](#the-home-folder) is run by its name: `mcp-browser-dev-tools watch mail`.
+
 ## The watch file
 
 A JSON object in a plain file of at most 64 KB:
@@ -37,6 +39,27 @@ The watcher reads its page and answers its dialogs so that they do not block it:
 
 `url` and `triggers` are required. `afterGap` and `on` are the command's own ([What came while it was away](#what-came-while-it-was-away), [Running a program](#running-a-program)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
 
+## The home folder
+
+A watch file can lie anywhere and be given by its path. One that should outlive the session that wrote it, and be found by the next one, goes into the home folder:
+
+```text
+~/.mcp-browser-dev-tools/
+  watches/mail.json
+```
+
+```sh
+mcp-browser-dev-tools watch mail --dry-run
+mcp-browser-dev-tools watch mail
+```
+
+- A word that can be a watch name (1 to 40 characters of `a-z`, `0-9`, `-` and `_`, not beginning with `-`) is the watch of that name in the home folder, `watches/<word>.json`, where the folder has one, and a notice says which file that is. Anything else is a file's path, as before, and so is a name the home folder does not have. Your own folder answers for a bare name before the working directory does: a file called `mail` that came with a repository is not what `watch mail` runs once you have a watch named `mail`, and is run as `watch ./mail`.
+- `MCP_BROWSER_HOME` names another folder: an absolute path (on Windows with its drive), or one beginning with `~/`. A relative path is refused, since it would mean another folder in every working directory.
+- Nothing makes the folder for you yet: make it, and `watches` in it, yours alone (`mkdir -m 700`). A folder that belongs to another user, or that its group or others can write, is refused: whoever can write there chooses what a name runs. On Windows nothing of that is looked at: keep the folder under your own profile.
+- No folder of the working directory is looked into for a name. A watch file that comes with a repository is run by its path, which says where it comes from. A watch file is `<name>.json` in exactly that spelling, a plain file or a link to one.
+- The names Windows keeps for devices (`con`, `prn`, `aux`, `nul`, `com0` to `com9`, `lpt0` to `lpt9`) are not looked up, on any system.
+- Nothing read from a page is written into the home folder, and neither is anything of the browser's profile. What the command keeps for a name (its lock, the keys it has seen, what was allowed) stays in the [state directory](#names-and-what-is-kept-on-disk).
+
 ## Options
 
 | Option                   | Meaning                                                                                                                                                                 |
@@ -45,8 +68,8 @@ The watcher reads its page and answers its dialogs so that they do not block it:
 | `--once`                 | Stop after the first item reported.                                                                                                                                     |
 | `--timeout <time>`       | Stop after this long, counted from the start: seconds, or a number with `s`, `m` or `h`, at most `24h`.                                                                 |
 | `--heartbeat <time>`     | Print an `alive` line whenever nothing else was printed for this long.                                                                                                  |
-| `--allow-steps <sha256>` | Let the file's steps act on the page. See below.                                                                                                                        |
-| `--allow-exec <sha256>`  | Let the file's `on` start programs. See below.                                                                                                                          |
+| `--allow-steps <sha256>` | Let the file's steps act on the page, for this run. See below.                                                                                                          |
+| `--allow-exec <sha256>`  | Let the file's `on` start programs, for this run. See below.                                                                                                            |
 | `--reconnect`            | When the watch's tab or the browser goes, wait for the browser and open a fresh tab. See below.                                                                         |
 | `--exit-with-pid <pid>`  | Stop when the process with that id is gone, looked at every 2 seconds. For a watcher that should not outlive the session that started it.                               |
 | `--exit-on-fault`        | End with `"fault"` and exit code 3 after the first `fault` line, for a supervisor that should look at any fault. A lost tab that `--reconnect` replaces does not count. |
@@ -183,13 +206,13 @@ watch: a watcher named mail is running. Stop that one first, or give this one an
 
 The name's lock is held by the system for as long as the process lives and is freed when it ends, however it ends, so a watcher that was killed never blocks the next one. `--dry-run` takes no name and can run beside the watcher it rehearses.
 
-The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a lock file `watch/w-<name>.lock` there, and while a watcher runs or has saved keys a folder `watch/w-<name>/` with a record of the running watcher (its process id and start time), the empty file a `watch stop` leaves as its request, and, only with `"afterGap": "fire"`, its saved keys. The saved keys are hashes made with a random secret, `watch/secret`, which is written the first time keys are saved; beside them are the trigger names of your file and a hash of each trigger's definition. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
+The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a lock file `watch/w-<name>.lock` there, and while a watcher runs or has saved keys a folder `watch/w-<name>/` with a record of the running watcher (its process id and start time), the empty file a `watch stop` leaves as its request, and, only with `"afterGap": "fire"`, its saved keys. What [`watch allow`](#keeping-a-permission) recorded is in `watch/allowed.json`, beside its lock: watch names, hashes, and the paths of the programs that were allowed. The saved keys are hashes made with a random secret, `watch/secret`, which is written the first time keys are saved; beside them are the trigger names of your file and a hash of each trigger's definition. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
 
 The lock needs a file system that locks files; a home directory on a network share may not. Point `MCP_BROWSER_STATE_DIR` at a local folder then.
 
 ## Listing, stopping and forgetting watchers
 
-Three commands read the state directory. They never talk to a browser.
+Three commands read the state directory. They never talk to a browser, and `watch ls` also reads the home folder.
 
 ```sh
 mcp-browser-dev-tools watch ls
@@ -197,11 +220,11 @@ mcp-browser-dev-tools watch stop mail
 mcp-browser-dev-tools watch rm mail
 ```
 
-- **`watch ls`** prints one JSON line for each name that has a folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). `state` is `"running"`, `"stopped"`, or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
+- **`watch ls`** prints one JSON line for each name that has something kept or a watch file in the home folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). At most 500 of the home folder's watch files are listed, and a notice says when entries were left that were not looked at. A name with a file in the home folder has `file`, and `allowed` (`["steps"]`, `["exec"]` or both) when the file as it is now was allowed with [`watch allow`](#keeping-a-permission). `state` is `"running"`, `"stopped"`, `"new"` (a watch file in the home folder that never ran, or left nothing), or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
 - **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds (longer for a watcher that runs programs: [below](#when-the-watcher-ends)) and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it. It stops whichever watcher holds the name when it asks: under a supervisor that restarts the watcher at once, stop the supervisor.
-- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays.
+- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays, and so do the watch file and what `watch allow` recorded.
 
-A watch file that is itself called `ls`, `stop` or `rm` is given with a path: `watch ./ls`.
+A watch file that is itself called `ls`, `stop`, `rm` or `allow` is given with a path: `watch ./ls`.
 
 ## What came while it was away
 
@@ -261,12 +284,56 @@ By default a watcher whose tab was closed, crashed or lost its browser ends with
 A watch file's steps may only read (`if`, `return`) unless you allow more. A file whose steps `click`, `hover`, `type` or `select` does not start, and says:
 
 ```text
-watch: this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps 3f2a…
+watch: this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps 3f2a…, or keep the permission for the watch named mail with "watch allow"
 ```
 
-Read the file, then run it with that hash. The permission is for that content: a file that was changed since has another hash and does not start. The watch is then one that acts, with every fence of [A watch that acts](tools.md#watching-a-tab-across-calls): it is pinned to the page it was sent to (or to `urlPrefix`), acts on nothing while it is being armed, sends no action twice for one appearance of an item, and its tab reads as visible and focused to its page.
+Read the file, then run it with that hash, or [keep the permission](#keeping-a-permission). The permission is for that content: a file that was changed since has another hash and does not start. The watch is then one that acts, with every fence of [A watch that acts](tools.md#watching-a-tab-across-calls): it is pinned to the page it was sent to (or to `urlPrefix`), acts on nothing while it is being armed, sends no action twice for one appearance of an item, and its tab reads as visible and focused to its page.
 
 The hash shows you what will act and ties the permission to it. It is no protection against a program that can already run commands as you: such a program can pass the flag itself, or drive the browser directly.
+
+## Keeping a permission
+
+`--allow-steps` and `--allow-exec` are for one run. `watch allow` keeps the permission for a watch name, so that the watch starts without them until its file changes:
+
+```sh
+mcp-browser-dev-tools watch allow mail
+```
+
+```json
+{
+  "type": "grant",
+  "name": "mail",
+  "file": "/Users/me/.mcp-browser-dev-tools/watches/mail.json",
+  "sha256": "3f2a…",
+  "url": "https://mail.example.com/inbox",
+  "steps": { "click": 1 },
+  "programs": [
+    {
+      "on": "event",
+      "path": "/Users/me/bin/on-mail",
+      "sha256": "9c1e…",
+      "arguments": ["--inbox"]
+    }
+  ],
+  "confirm": "b71d…",
+  "allowed": false
+}
+```
+
+```text
+watch allow: nothing was changed. The line above is what the watch named mail may do beyond reading its page. If that is what you want, give the same command again with --confirm b71d…
+```
+
+- **It shows first, and allows only what it showed.** Without `--confirm` nothing is recorded: the line says which file was read (its real path), the page it opens, how many steps of which kind act on the page, and each program with its resolved path, its own SHA-256 and its arguments. `confirm` stands for all of that: the name, the file's content, and each program as it was found. Given that value back, the command reads the file and the programs again and records the permission only if they still make the same value: a program that was replaced in between, or another `--name`, is not what you looked at. `allowed` says whether exactly that is allowed already.
+- **It is for one name and one content.** The same file under another `--name` has no permission, and a file that changed is asked for again. A name has one grant: allowing another content lets go of the one before.
+- **Steps and programs are allowed separately,** as the file had them: a permission for steps never starts a program.
+- **The programs are allowed as they were.** A start by a kept permission refuses a program whose file is no longer the one that was shown, and says to run `watch allow` again. (`--allow-exec` takes a program as it is at each start, as before.)
+- `watch allow --list` prints what is allowed, one JSON line for each name. `watch allow --revoke=<name>` takes it back; it also takes a grant's `id` or a file's hash (a word that is a watch's name is that watch, whatever else it could be), and reads neither the file nor a program, so it works when they have changed or gone. A watcher that is running goes on until it is stopped.
+- An option that is given is checked as before: a wrong `--allow-steps` or `--allow-exec` is refused whatever was kept.
+- The permissions are kept in the state directory, never beside the watch file, for at most 200 names. If that file cannot be read as the command wrote it, nothing is allowed by it and it is left as it is. A state directory that is given by a relative path (`MCP_BROWSER_STATE_DIR=.state`) keeps no permissions: it would be a folder of whatever directory the command is started in.
+- A permission that is taken back while a watcher is starting is gone for that start too: it is looked for again once the watcher has its name.
+
+What this is and is not, as for the options: it ties your permission to a name and a content, and shows what will run. It is no protection against a program that can already run commands as you, which can run `watch allow` itself.
 
 ## Running a program
 
@@ -297,10 +364,10 @@ A program to start from is in the repository: [`examples/watch-notify`](https://
 A file with `on` does not start, and says:
 
 ```text
-watch: this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec 3f2a…
+watch: this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec 3f2a…, or keep the permission for the watch named mail with "watch allow"
 ```
 
-Read the file, then run it with that hash, the same one `--allow-steps` takes. A file with steps that act and with `on` needs both options.
+Read the file, then run it with that hash, the same one `--allow-steps` takes, or [keep the permission](#keeping-a-permission). A file with steps that act and with `on` needs both options, where it runs by the options.
 
 Before a tab is opened, each program's file is looked at and a notice says what will run:
 
@@ -314,7 +381,7 @@ Before each start the file is looked at again. If it is gone or has changed, it 
 
 What this does and does not give you:
 
-- The hash ties your permission to the file's content: another program, argument or timeout is another hash. It does not cover the program's own content, or anything the program loads. A watcher that is started again runs whatever is at the path then, and says its hash.
+- The hash ties your permission to the file's content: another program, argument or timeout is another hash. It does not cover the program's own content, or anything the program loads. A watcher that is started again with `--allow-exec` runs whatever is at the path then, and says its hash; one that runs by a permission `watch allow` kept refuses a program that is no longer the one that was allowed.
 - The check before each start is a diagnostic. A file can change between the check and the start, and only the first string of `exec` is checked: not a script you hand to an interpreter, and not the interpreter a `#!` line names.
 - The line on stdin is text from a page. A program that passes it to a shell, or treats it as code, lets the page run commands as you.
 - The environment and the home directory are the watcher's. Whatever started the watcher decides them, so a variable such as `NODE_OPTIONS` reaches the program. For a service, give it a small environment, and give paths in `exec` in full.
@@ -362,7 +429,7 @@ A program that takes longer than its `timeout` is ended: it and what it started 
 
 ## What it does not do
 
-- **It starts no program unless the file names one and you allow it**, and never through a shell. See above.
+- **It starts no program unless the file names one and you allow it**, for one run or with `watch allow`, and never through a shell. See above.
 - **It keeps nothing between runs unless you ask.** Started again, it takes what is on the page as its baseline: what came while it was not running is not reported. (A trigger with `"existing": "fire"` reports what is on the page at every start.) `"afterGap": "fire"` changes that; see above.
 - **It does not reconnect unless you ask.** When the browser or its tab goes, it ends with `"tab"` and exit code 3. `--reconnect` changes that; see above.
 - **It runs one watch.** Two commands can run at once under two names, each with a tab of its own.

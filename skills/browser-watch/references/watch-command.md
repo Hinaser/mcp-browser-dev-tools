@@ -101,6 +101,8 @@ On Windows, stop it with Ctrl+C or `watch stop <name>`: ending it from Task Mana
 
 A name is one watcher at a time: a second one under a running name is refused. The lock and what a watcher saves live in a state directory (`MCP_BROWSER_STATE_DIR` names it). Nothing of a page is written there: no URL, no selector, no text; saved keys are hashes.
 
+`watch <name>` runs `watches/<name>.json` of the home folder (`~/.mcp-browser-dev-tools`, or what `MCP_BROWSER_HOME` names) when the folder has it; a file of the working directory with such a name is then `./<name>`. The folder and `watches` in it must be the user's alone (`mkdir -m 700`). `watch ls` lists these files too, with `"state": "new"` for one that never ran, and `allowed` where the file's content was allowed with `watch allow`.
+
 ## What came while it was away
 
 Without `"afterGap": "fire"` a watcher that is started again goes by each trigger's `existing`: by default what is on the page is the baseline, so what came while it was not running is not reported (a trigger with `"existing": "fire"` reports everything on the page at every start).
@@ -113,9 +115,11 @@ Without `--reconnect` the watcher ends with `"tab"`, exit code 3. With it, it pr
 
 ## Steps that act
 
-A file whose steps `click`, `hover`, `type` or `select` does not start without `--allow-steps` and the SHA-256 of the file; the refusal prints the hash. The permission is for that content: change the file and the hash changes. The watch is then pinned to the page it was sent to (or `urlPrefix`), and a trigger whose steps act cannot have `"existing": "fire"`.
+A file whose steps `click`, `hover`, `type` or `select` does not start without `--allow-steps` and the SHA-256 of the file, unless the permission was kept with `watch allow` (below); the refusal prints the hash. The permission is for that content: change the file and the hash changes. The watch is then pinned to the page it was sent to (or `urlPrefix`), and a trigger whose steps act cannot have `"existing": "fire"`.
 
 This flag is the user's to give. Show them the file and what it will click.
+
+`watch allow <file or name>` keeps the permission, for steps and for programs, for one watch name and one content. Without `--confirm` it only prints what the file may do: the steps that act, and each program with its path, its hash and its arguments, and a `confirm` value that stands for all of it. Given that value back with `--confirm`, it records the permission, and the watch then starts without the flags until its file or one of its programs changes. `watch allow --list` and `watch allow --revoke <name>` list and take back. The `--confirm` step is the user's to run, like the flags.
 
 ## Running a program
 
@@ -130,7 +134,7 @@ This flag is the user's to give. Show them the file and what it will click.
 - `on.event` is for `event` lines, `on.fault` for `fault` lines, `on.ended` runs once after the `ended` line. One program each. Not with `--once`. A line can go without its program: when the watcher ends first, when 100 lines already wait, when the program was found changed, for the fault that `--exit-on-fault` ends on, and for a failure of the `on.fault` program itself. `ended` counts them as `unrun`.
 - `exec` is the program's **absolute path**, then its arguments, at most 32 strings. `timeout` is in seconds, 1 to 300, default 30. On Windows the program is an `.exe`; a script is run by naming its interpreter first.
 - The program gets the line on its **stdin**, exactly as printed. The arguments are passed as written: there are no placeholders, so nothing from the page can reach a command line. It is started without a shell, in the home directory, with the watcher's environment. Its output is discarded.
-- It needs `--allow-exec` and the file's hash, the user's to give, as with `--allow-steps`.
+- It needs `--allow-exec` and the file's hash, the user's to give, as with `--allow-steps`, unless the permission was kept with `watch allow`.
 - Programs run one at a time. A failed one is a `fault` line with `kind: "exec-failed"`. With `"afterGap": "fire"` a program is started at most once for one appearance of an item, and an event that did not get its program is reported again at the next start if its item is still there. The exception is an item a step already acted on: it is not acted on twice to get its program run.
 - The program must treat its stdin as text from a page: parse it as JSON, and never pass a field to a shell.
 

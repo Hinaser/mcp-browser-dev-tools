@@ -53,6 +53,8 @@
     "src/watch-admin.mjs",
     "src/watch-command.mjs",
     "src/watch-exec.mjs",
+    "src/watch-grants.mjs",
+    "src/watch-home.mjs",
     "src/watch-memory.mjs",
     "src/watch-state.mjs",
     "src/action-changes.mjs",
