@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents in sixteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.3, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents in seventeen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.4, and what your agent will still report."
     />
     <style>
       :root {
@@ -250,7 +250,8 @@
         tool annotation milder than the rule it follows, and an old version
         named in the README; both were fixed, and the second candidate came back
         clean. The sixteenth, on the 0.6.3 candidate, found nothing in the code;
-        the README gained one sentence.
+        the README gained one sentence. So did the seventeenth, on the 0.6.4
+        candidate.
       </p>
 
       <div class="prompt">
@@ -270,7 +271,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Thirteen rounds</h2>
+      <h2>Seventeen rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -720,6 +721,37 @@
             </ul>
           </div>
         </li>
+        <li class="round">
+          <div class="version">0.6.4</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This release hears sooner of a change in a tab that is not in
+                front, says more in a watch file's dry run, and gives the
+                <code>watch</code> command as the install runs it. Both agents
+                found the package identical to the release commit, and nothing
+                past a limit the README states.
+              </li>
+              <li>
+                That command is in the <code>watch</code> tool's description,
+                with the full paths of the server's <code>node</code> and its
+                <code>cli.mjs</code>, which usually hold the user name, and
+                clients send tool descriptions to their model. The README's
+                Safety section did not say so.
+                <span class="fixed">README says so</span>
+              </li>
+              <li>
+                <code>ensure_browser</code>, when it launches a browser with
+                <code>port</code>, <code>address</code>, <code>waitMs</code> or
+                <code>skipDoctor</code>, loads its page twice: the launch is
+                given the URL, and a tab is then opened on it. Older than this
+                release, and only with options the call sets.
+                <span class="open">for a later release</span>
+              </li>
+            </ul>
+          </div>
+        </li>
       </ol>
       <p class="note">
         0.5.6 never reached npm: the tests its publish run starts with caught a
@@ -939,7 +971,11 @@
         the two README sentences alone, checked the same way. The rounds on
         0.6.0-beta.6, 0.6.0-beta.7 and 0.6.0 were run once the same way; the
         0.6.0 candidate that followed differs from the one read in its three
-        README sentences alone, checked the same way. The fixes are in the
+        README sentences alone, checked the same way. The round on 0.6.4 was run
+        once, with Codex CLI 0.177.3 and GPT-6.3 Astra at medium effort in place
+        of GPT-6.1 Sol, and the Claude agent in Claude Code 2.1.340; the
+        candidate that followed differs from the one read in one README sentence
+        alone, checked the same way. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
