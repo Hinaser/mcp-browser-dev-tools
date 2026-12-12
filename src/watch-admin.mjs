@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { open, unlink } from "node:fs/promises";
+import { open, stat, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -596,11 +596,17 @@ function carryOver(made, old) {
 }
 
 // Takes a file of this command's own away: tried again for a while where
-// another program has it open (Windows), and said where it stays.
-async function removeFile(file, what, say) {
+// another program has it open (Windows), and said where it stays. made
+// is what the file was when this command created it: a file of that name
+// that is another one by now is someone else's, and is left alone.
+async function removeFile(file, made, what, say) {
   const giveUpAt = Date.now() + 1000;
   for (;;) {
     try {
+      const now = await stat(file, { bigint: true });
+      if (now.dev !== made.dev || now.ino !== made.ino) {
+        return;
+      }
       await unlink(file);
       return;
     } catch (error) {
@@ -743,6 +749,7 @@ async function newWatch({
     const draft = `${file}.${randomBytes(6).toString("hex")}.new`;
     const handle = await open(draft, "wx", 0o600);
     // From here on the draft is this command's own to take away.
+    const draftMade = await handle.stat({ bigint: true });
     try {
       try {
         await handle.writeFile(text);
@@ -760,6 +767,7 @@ async function newWatch({
     } finally {
       await removeFile(
         draft,
+        draftMade,
         "which holds the watch file as it was being checked",
         say,
       );
@@ -781,17 +789,26 @@ async function newWatch({
             )
           : error;
       }
+      let made = null;
       try {
+        made = await handle.stat({ bigint: true });
         await handle.writeFile(text);
         await handle.sync();
         await handle.close();
       } catch (error) {
         await handle.close().catch(() => {});
-        await removeFile(
-          file,
-          "which could not be written whole and is no watch file",
-          say,
-        );
+        if (made !== null) {
+          await removeFile(
+            file,
+            made,
+            "which could not be written whole and is no watch file",
+            say,
+          );
+        } else {
+          say(
+            `watch new: ${file} could not be written whole and may be left as it is; look at it`,
+          );
+        }
         throw error;
       }
     }

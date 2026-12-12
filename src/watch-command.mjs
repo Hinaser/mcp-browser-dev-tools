@@ -964,10 +964,12 @@ async function runWatchVerify({
     ...(verbose === undefined ? {} : { verbose: true }),
   };
   if (all === undefined) {
-    const answer = await verifyOne(words[0], {
-      ...given,
-      ...(name === undefined ? {} : { name }),
-    });
+    const answer = round.stopped
+      ? { ok: null }
+      : await verifyOne(words[0], {
+          ...given,
+          ...(name === undefined ? {} : { name }),
+        });
     return answer.ok === true ? WATCH_EXIT.ok : WATCH_EXIT.failed;
   }
   // The folder's files as they are now, each by its own path: a name is
@@ -1004,10 +1006,19 @@ async function runWatchVerify({
   let done = 0;
   try {
     for (const each of names) {
-      const answer = await verifyOne(await fileOf(each), {
-        ...given,
-        name: each,
-      });
+      // Not begun once the round is to end: a stop that was asked for,
+      // or a reader that went away, while the folder was read or the
+      // check before was put away.
+      if (round.stopped) {
+        say(
+          `watch verify: stopped after ${done} of ${names.length}; the others were not looked at`,
+        );
+        return WATCH_EXIT.failed;
+      }
+      const file = await fileOf(each);
+      const answer = round.stopped
+        ? { ok: null }
+        : await verifyOne(file, { ...given, name: each });
       // A check that has its answer counts, also where a stop was
       // asked for while it was given; the round ends there all the same.
       if (answer.ok !== null) {
@@ -1080,6 +1091,8 @@ export async function runWatchCommand({
   // expects of its page, and is told what was found.
   verifying = false,
   onVerified = null,
+  // Whether the round of checks this one belongs to is to end.
+  roundStopped = () => false,
   env = process.env,
   output = process.stdout,
   errorOutput = process.stderr,
@@ -1157,6 +1170,7 @@ export async function runWatchCommand({
           platform,
           homeDirectory,
           verifying: true,
+          roundStopped: () => round.stopped,
           onVerified: (found) => {
             if (found.plan) {
               checked = found.plan;
@@ -1312,6 +1326,11 @@ export async function runWatchCommand({
       homeDirectory,
       verifying,
     });
+    if (verifying && roundStopped()) {
+      // Asked to end while the file was read: no browser is asked for
+      // anything.
+      return WATCH_EXIT.ok;
+    }
     if (verifying) {
       // The file this check is of, by its name and content.
       onVerified?.({

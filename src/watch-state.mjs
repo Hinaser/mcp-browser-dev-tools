@@ -201,6 +201,34 @@ export async function readPlainFile(file, encoding) {
   }
 }
 
+// Takes away the temporary file of a replacement that failed, and
+// answers with the failure. The file's name is random and this process's
+// own, so it is tried again for a while where another program has it
+// open (Windows); one that stays is named in the failure.
+async function withoutTemporary(temporary, error) {
+  const giveUpAt = Date.now() + RENAME_RETRY_MS;
+  for (;;) {
+    try {
+      await unlink(temporary);
+      return error;
+    } catch (failure) {
+      if (failure.code === "ENOENT") {
+        return error;
+      }
+      if (Date.now() > giveUpAt) {
+        return Object.assign(
+          new Error(
+            `${error.message}; its temporary file, ${temporary}, could not be removed (${failure.code})`,
+            { cause: error },
+          ),
+          { code: error.code },
+        );
+      }
+      await sleep(25);
+    }
+  }
+}
+
 // Replaces a file as one step: written whole under another name, synced,
 // and renamed into place.
 export async function replaceFile(file, text) {
@@ -215,8 +243,7 @@ export async function replaceFile(file, text) {
     }
   } catch (error) {
     // Not written whole: nothing of it is left behind.
-    await unlink(temporary).catch(() => {});
-    throw error;
+    throw await withoutTemporary(temporary, error);
   }
   try {
     const giveUpAt = Date.now() + RENAME_RETRY_MS;
@@ -233,8 +260,7 @@ export async function replaceFile(file, text) {
       }
     }
   } catch (error) {
-    await unlink(temporary).catch(() => {});
-    throw error;
+    throw await withoutTemporary(temporary, error);
   }
   // The rename itself is on disk once its directory is. A file system
   // that has no such thing to do says so, and that is fine; one that
