@@ -189,7 +189,7 @@ export function stateTools(server) {
         definition: {
           name: "wait_for",
           description:
-            "Wait until every given condition holds, or the first of anyOf; at timeoutMs it fails with the last observed state. Selector checks scroll the element into view. Actions already return what changed once the page settles, so wait only for something that comes later.",
+            "Wait until every given condition holds, or the first of anyOf; at timeoutMs it fails with the last observed state. Selector checks scroll the element into view. Actions already return what changed once the page settles, so wait only for something that comes later. For a wait of minutes or more, see the watch tool and its background command.",
           inputSchema: waitForInputSchema({
             expression: server.config.enableEvaluate,
           }),
