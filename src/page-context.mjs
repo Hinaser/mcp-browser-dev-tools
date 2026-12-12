@@ -34,22 +34,35 @@ function changeSignal(binding, endsAt) {
   if (globalThis[key]) {
     return "already";
   }
-  const state = (globalThis[key] = { timer: null });
+  const state = (globalThis[key] = { timer: null, sentAt: -Infinity });
   const send = () => {
     state.timer = null;
     if (Date.now() > endsAt) {
       state.stop();
       return;
     }
+    state.sentAt = performance.now();
     try {
       globalThis[binding]("");
     } catch {
       // The binding is gone: the watch ended.
     }
   };
+  // A change 100 ms or more after the last signal is said at once; one
+  // sooner waits for the rest of those 100 ms. A timer is not in the way of
+  // the first: in a tab that is not in front the browser runs timers about
+  // once a second, and in one hidden for minutes, set from a page's own
+  // timer, about once a minute. So a timer the browser holds back that long
+  // does not hold back a later change either: that change is said at once,
+  // and says the earlier one too.
   const mark = () => {
-    if (state.timer === null) {
-      state.timer = setTimeout(send, 100);
+    const wait = state.sentAt + 100 - performance.now();
+    if (wait <= 0) {
+      clearTimeout(state.timer);
+      send();
+    } else if (state.timer === null) {
+      // Whole milliseconds, rounded up: a timer takes no fraction.
+      state.timer = setTimeout(send, Math.ceil(wait));
     }
   };
   state.observer = new MutationObserver(mark);
