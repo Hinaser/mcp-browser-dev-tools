@@ -132,6 +132,7 @@ test("only a key of a known project opens a terminal, named after the ticket", a
     { error: { kind: "name_taken" } },
     { address: "" },
     { address: "--help" },
+    { address: "--bad/t7" },
   ]) {
     assert.equal(
       await main(["ABC-12"], { config, host: host(gone, ran), say }),

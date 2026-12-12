@@ -5563,6 +5563,30 @@ test("watch start runs the watcher in a terminal of herdr, for the file as it wa
   assert.equal(later.code, 0, later.said);
   await letGo();
 
+  // herdr is slow to say how the terminal is, and the watcher says armed
+  // meanwhile: its word is read again soon, not at the end of the wait.
+  const slowHost = fakeHerdr({
+    onRun: async (args) => {
+      await taking();
+      await saying({ launch: wordOf(args) });
+      setTimeout(() => void saying({ launch: wordOf(args), armed: true }), 300);
+    },
+  });
+  const answering = slowHost.startHost.host;
+  slowHost.startHost.host = async (file, args, options) => {
+    if (args[0] === "get") {
+      // As long as it is given, and no answer worth having.
+      await sleep(options.timeoutMs);
+      return { error: new Error("timed out"), stdout: "", stderr: "" };
+    }
+    return answering(file, args, options);
+  };
+  const patient = await command({}, slowHost, {
+    limits: { start: { armedMs: 9000, pollMs: 10 } },
+  });
+  assert.equal(patient.code, 0, patient.said);
+  await letGo();
+
   // Another watcher takes the name first and is armed: the one that was
   // started here ends, and its terminal's end is what is told, by the
   // address herdr gave, not by a name that may be another's.
@@ -5627,6 +5651,7 @@ test("watch start runs the watcher in a terminal of herdr, for the file as it wa
     { error: null, stdout: "not json\n", stderr: "" },
     { error: null, stdout: '{"address":true}\n', stderr: "" },
     { error: null, stdout: '{"address":"--help"}\n', stderr: "" },
+    { error: null, stdout: '{"address":"--bad/t7"}\n', stderr: "" },
     { error: null, stdout: '{"address":""}\n', stderr: "" },
     {
       error: Object.assign(new Error("timed out"), { killed: true }),

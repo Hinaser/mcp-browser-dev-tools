@@ -147,7 +147,9 @@ export async function main(
   // A terminal's address as herdr gives it: t7, or machine/t7.
   if (
     typeof started?.address === "string" &&
-    /^(?:[A-Za-z0-9_-]{1,40}\/)?t[0-9a-z]{1,16}$/.test(started.address)
+    /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39}\/)?t[0-9a-z]{1,16}$/.test(
+      started.address,
+    )
   ) {
     return 0;
   }

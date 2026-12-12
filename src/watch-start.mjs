@@ -46,7 +46,7 @@ const VALUE_OPTIONS = [
 const FLAG_OPTIONS = ["exit-on-fault", "verbose", "no-reconnect"];
 
 // A terminal's address as herdr gives it: t7, or machine/t7.
-const ADDRESS = /^(?:[A-Za-z0-9_-]{1,40}\/)?t[0-9a-z]{1,16}$/;
+const ADDRESS = /^(?:[A-Za-z0-9][A-Za-z0-9_-]{0,39}\/)?t[0-9a-z]{1,16}$/;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -389,7 +389,9 @@ export async function runWatchStart({
     const last = !lookedLast && left() <= Math.min(1500, armedMs / 4);
     if (performance.now() >= lookAt || last) {
       lookedLast ||= last;
-      const timeoutMs = Math.floor(Math.min(hostMs, left()));
+      // Short, so that the record is looked at again soon: the watcher
+      // may say armed while herdr is slow to answer.
+      const timeoutMs = Math.floor(Math.min(hostMs, 2000, left()));
       if (timeoutMs >= 1) {
         const got = answerOf(
           await host(hc, ["get", "--json", address], { timeoutMs }),
