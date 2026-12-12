@@ -252,8 +252,6 @@ test("a grants file that is not what was written allows nothing and is not writt
         at: grant.at,
       },
     ]),
-    // Far more than it can hold: said to be so, not read to the end.
-    Buffer.alloc(16 * 1024 * 1024 + 1, 0x20),
   ]) {
     await writeFile(file, text);
     for (const work of [
@@ -333,4 +331,26 @@ test("a grants file with a byte that is no text is not what was written, though 
   // have written: it is the bytes that are told apart, not the look.
   await writeFile(file, spoiled.toString("utf8"));
   assert.equal((await readGrants(root)).length, 1);
+});
+
+test("a grants file that is larger than it can be is said to be so before it is read", async (t) => {
+  const root = await stateRoot(t);
+  await recordGrant(root, {
+    name: "mail",
+    sha256: hashOf(1),
+    steps: true,
+    exec: false,
+    programs: [],
+  });
+  const file = path.join(root, "allowed.json");
+  const huge = Buffer.alloc(16 * 1024 * 1024 + 1, 0x20);
+  await writeFile(file, huge);
+  await assert.rejects(
+    readGrants(root),
+    (error) =>
+      error instanceof WatchStateUnusable &&
+      // For its size, not for what a reading of it would have found.
+      error.cause?.tooLarge === true,
+  );
+  assert.equal((await stat(file)).size, huge.length);
 });
