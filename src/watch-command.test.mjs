@@ -176,6 +176,8 @@ async function start(t, definition, options = {}, extra = {}) {
     ...(extra.homeDirectory ? { homeDirectory: extra.homeDirectory } : {}),
     ...(extra.repeated ? { repeated: extra.repeated } : {}),
     ...(extra.values ? { values: extra.values } : {}),
+    ...(extra.startHost ? { startHost: extra.startHost } : {}),
+    ...(extra.platform ? { platform: extra.platform } : {}),
   });
   const finished = { done: false };
   done.then(
@@ -5361,4 +5363,502 @@ test("watch verify holds a watch to what its file expects of the page, whatever 
     assert.equal(refused.code, 1);
     assert.match(refused.said, pattern);
   }
+});
+
+// watch start, with something standing in for herdr: what hc is asked
+// is noted, and what the watcher would do in its terminal is done by
+// the test. hc answers in JSON, an error on stderr with a code of its
+// own.
+function fakeHerdr({
+  onRun = async () => {},
+  get = () => ({ state: "live" }),
+} = {}) {
+  const asked = [];
+  const answer = (value) =>
+    value?.error
+      ? {
+          error: Object.assign(new Error("exit 3"), { code: 3 }),
+          stdout: "",
+          stderr: `${JSON.stringify(value)}\n`,
+        }
+      : { error: null, stdout: `${JSON.stringify(value)}\n`, stderr: "" };
+  const host = async (file, args, options) => {
+    asked.push({ file, args });
+    // As Node's own execFile takes it: a whole number of milliseconds.
+    assert.ok(
+      Number.isInteger(options?.timeoutMs) && options.timeoutMs >= 1,
+      `a timeout of ${options?.timeoutMs} ms`,
+    );
+    if (args[0] === "run") {
+      await onRun(args);
+      return answer({
+        address: "t77",
+        name: args[args.indexOf("--name") + 1],
+        state: "live",
+      });
+    }
+    return answer(get(args));
+  };
+  return {
+    asked,
+    answer,
+    startHost: {
+      host,
+      findHost: async () => "/opt/herdr/bin/hc",
+      execPath: "/opt/node/bin/node",
+      cliPath: "/opt/package/cli.mjs",
+    },
+  };
+}
+
+test("watch start runs the watcher in a terminal of herdr, for the file as it was checked", async (t) => {
+  if (process.platform === "win32") {
+    // The settings are handed to the terminal through /usr/bin/env.
+    t.skip("the terminal's settings are passed on as on macOS and Linux");
+    return;
+  }
+  const { home, watches, write } = await homeFolder(t, { inbox: rows });
+  const stateDir = await stateDirectory(t);
+  const hash = createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+  const root = path.join(stateDir, "watch");
+  const recordFile = path.join(nameDirectory(stateDir), "run.json");
+  // The watcher, as it would be in its terminal, a step at a time: it
+  // takes the name, and says in its record which watcher it is and that
+  // its watch is armed.
+  let held = null;
+  const wordOf = (args) => args[args.indexOf("--launch") + 1];
+  const taking = async () => {
+    held = await openWatchStore({ root, name: "inbox" });
+  };
+  const saying = (more) =>
+    held.writeRecord({
+      instance: "0123456789abcdef",
+      pid: 4242,
+      startedAt: "2026-12-13T00:00:00.000Z",
+      ...more,
+    });
+  const arming = async (args) => {
+    await taking();
+    await saying({ launch: wordOf(args), armed: true });
+  };
+  const letGo = async () => {
+    await held?.close();
+    held = null;
+  };
+  const command = async (options, herdr, extra = {}) => {
+    const run = await start(t, {}, options, {
+      home,
+      stateDir,
+      positional: ["start", "inbox"],
+      startHost: herdr.startHost,
+      homeDirectory: "/home/of/the/user",
+      env: { HC_TERMINAL_ID: "t12", ...extra.env },
+      limits: { start: { armedMs: 300, pollMs: 10 }, ...extra.limits },
+      ...(extra.positional ? { positional: extra.positional } : {}),
+      ...(extra.platform ? { platform: extra.platform } : {}),
+    });
+    const code = await run.done;
+    assert.deepEqual(run.adapter.opened, []);
+    return { code, lines: run.out.state.lines, said: run.notices.join("") };
+  };
+
+  const herdr = fakeHerdr({ onRun: arming });
+  const started = await command(
+    { heartbeat: "60s", "exit-on-fault": true },
+    herdr,
+  );
+  assert.equal(started.code, 0, started.said);
+  assert.deepEqual(started.lines, [
+    {
+      type: "started",
+      name: "inbox",
+      host: "herdr",
+      terminal: "watch-inbox",
+      address: "t77",
+    },
+  ]);
+  assert.match(
+    started.said,
+    /inbox is watching, in the herdr terminal watch-inbox/,
+  );
+  // What herdr was asked: a terminal of its own, by words and not a line
+  // for a shell, in the home directory, with where the state is kept,
+  // this node, this install, that file where it really is, the content
+  // it had when it was checked, and a word of its own.
+  const [{ file, args }] = herdr.asked;
+  assert.equal(file, "/opt/herdr/bin/hc");
+  assert.match(wordOf(args), /^[0-9a-f]{16}$/);
+  assert.deepEqual(args, [
+    "run",
+    "--bg",
+    "--json",
+    "--no-parent",
+    "--name",
+    "watch-inbox",
+    "--label",
+    "mbdt=watch",
+    "--cwd",
+    "/home/of/the/user",
+    "--",
+    "/usr/bin/env",
+    `MCP_BROWSER_STATE_DIR=${stateDir}`,
+    "/opt/node/bin/node",
+    "/opt/package/cli.mjs",
+    "watch",
+    await realpath(path.join(watches, "inbox.json")),
+    "--name",
+    "inbox",
+    "--expect",
+    hash,
+    "--launch",
+    wordOf(args),
+    "--reconnect",
+    "--heartbeat",
+    "60s",
+    "--exit-on-fault",
+  ]);
+  // A name is one watcher at a time, whoever hosts it.
+  const second = await command({}, fakeHerdr());
+  assert.equal(second.code, 1);
+  assert.match(second.said, /a watcher named inbox is running/);
+  await letGo();
+
+  // Ready is this very watcher's word. One that has the name is not
+  // ready by a record that says armed and is not its own, as a killed
+  // watcher's that is still there for a moment.
+  const stale = fakeHerdr({
+    onRun: async () => {
+      await taking();
+      await writeFile(
+        recordFile,
+        JSON.stringify({
+          instance: "fedcba9876543210",
+          pid: 1,
+          startedAt: "2026-12-12T00:00:00.000Z",
+          launch: "f".repeat(16),
+          armed: true,
+        }),
+      );
+    },
+  });
+  const unready = await command({}, stale, {
+    limits: { start: { armedMs: 80, pollMs: 10 } },
+  });
+  assert.equal(unready.code, 2);
+  assert.match(
+    unready.said,
+    /\(t77\) and had not said that it is armed after 0 s\. It was left as it is: hc read t77/,
+  );
+  assert.equal(JSON.parse(await readFile(recordFile, "utf8")).armed, true);
+  // Nor is it ready while it has not said armed, and it is once it has.
+  const slowly = fakeHerdr({
+    onRun: async (args) => {
+      await taking();
+      await saying({ launch: wordOf(args) });
+      setTimeout(() => void saying({ launch: wordOf(args), armed: true }), 60);
+    },
+  });
+  await letGo();
+  const later = await command({}, slowly);
+  assert.equal(later.code, 0, later.said);
+  await letGo();
+
+  // Another watcher takes the name first and is armed: the one that was
+  // started here ends, and its terminal's end is what is told, by the
+  // address herdr gave, not by a name that may be another's.
+  const winner = fakeHerdr({
+    onRun: async () => {
+      await taking();
+      await saying({ launch: "a".repeat(16), armed: true });
+    },
+    get: () => ({ state: "finished", exit_code: 1 }),
+  });
+  const lost = await command({}, winner, {
+    limits: { start: { armedMs: 5000, pollMs: 10 } },
+  });
+  assert.equal(lost.code, 1);
+  assert.match(
+    lost.said,
+    /the watcher ended before its watch was armed \(another watcher has the name inbox\)\. What it said: hc read t77/,
+  );
+  assert.deepEqual(winner.asked.at(-1).args, ["get", "--json", "t77"]);
+  await letGo();
+
+  // A terminal that is gone has a watcher that ended; an answer that
+  // says nothing of it leaves the wait as it was.
+  const gone = await command(
+    {},
+    fakeHerdr({ get: () => ({ error: { kind: "not_found" } }) }),
+    { limits: { start: { armedMs: 5000, pollMs: 10 } } },
+  );
+  assert.equal(gone.code, 1);
+  assert.match(gone.said, /the watcher ended before its watch was armed\./);
+  for (const unknown of [
+    {},
+    { error: { kind: "busy" } },
+    { state: 7 },
+    { state: "unknown" },
+    { state: "" },
+  ]) {
+    const waiting = await command({}, fakeHerdr({ get: () => unknown }), {
+      limits: { start: { armedMs: 2300, pollMs: 20 } },
+    });
+    assert.equal(waiting.code, 2, JSON.stringify(unknown));
+  }
+
+  // herdr says why it starts no terminal; where it gives no answer that
+  // can be read, whether one was started is not known, and said so.
+  const refusing = fakeHerdr();
+  refusing.startHost.host = async () =>
+    refusing.answer({
+      error: {
+        kind: "name_taken",
+        message: "a live terminal is named watch-inbox",
+      },
+    });
+  const refused = await command({}, refusing);
+  assert.equal(refused.code, 1);
+  assert.match(
+    refused.said,
+    /herdr did not answer with the terminal watch-inbox\. It said: a live terminal is named watch-inbox\. Whether it was started is not certain\. Look before trying again: hc ls --all/,
+  );
+  for (const reply of [
+    { error: null, stdout: "", stderr: "" },
+    { error: null, stdout: "not json\n", stderr: "" },
+    { error: null, stdout: '{"address":true}\n', stderr: "" },
+    { error: null, stdout: '{"address":"--help"}\n', stderr: "" },
+    { error: null, stdout: '{"address":""}\n', stderr: "" },
+    {
+      error: Object.assign(new Error("timed out"), { killed: true }),
+      stdout: "",
+      stderr: '{"error":{"kind":"io","message":"registry"}}\n',
+    },
+  ]) {
+    const silent = fakeHerdr();
+    silent.startHost.host = async () => reply;
+    const unknown = await command({}, silent);
+    assert.equal(unknown.code, 2, JSON.stringify(reply.stdout));
+    assert.match(
+      unknown.said,
+      /herdr did not answer with the terminal watch-inbox\..* Whether it was started is not certain\. Look before trying again: hc ls --all/,
+    );
+  }
+
+  // Without --no-reconnect it reconnects; with it, not.
+  const plain = fakeHerdr({ onRun: arming });
+  assert.equal((await command({ "no-reconnect": true }, plain)).code, 0);
+  assert.equal(plain.asked[0].args.includes("--reconnect"), false);
+  await letGo();
+
+  // What it does not take, and where it does not run.
+  for (const [options, extra, pattern] of [
+    [{ once: true }, {}, /watch start does not go with --once/],
+    [{ "dry-run": true }, {}, /watch start does not go with --dry-run/],
+    [{ "exit-with-pid": "1" }, {}, /does not go with --exit-with-pid/],
+    [{ reconnect: true }, {}, /watch start reconnects by itself/],
+    [{ record: true }, {}, /watch start does not take --record/],
+    [{ launch: "0".repeat(16) }, {}, /watch start does not take --launch/],
+    [{ timeout: "soon" }, {}, /--timeout takes seconds/],
+    [
+      {},
+      { positional: ["start"] },
+      /give mcp-browser-dev-tools watch start <file or name>/,
+    ],
+    [{}, { positional: ["start", "nope"] }, /no watch named nope is in/],
+    [{ name: "a".repeat(27) }, {}, /has a name of at most 26; give --name/],
+    [
+      {},
+      { env: { HC_TERMINAL_ID: "" } },
+      /this shell is not in one\. Run the watch as a background task/,
+    ],
+    // More than where the browser is, also where an address would read
+    // it away.
+    ...[
+      "http://127.0.0.1:9222/devtools/browser/secret",
+      "http://127.0.0.1:9222/private-id/..",
+      "http://user:secret@127.0.0.1:9222",
+      "http://127.0.0.1:9222/?token=secret",
+      "ws://127.0.0.1:9222",
+    ].map((address) => [
+      {},
+      { env: { CDP_BASE_URL: address } },
+      /CDP_BASE_URL has more in it than where the browser is/,
+    ]),
+    // A browser a watch cannot use is said here, not in the terminal.
+    [
+      {},
+      { env: { MCP_BROWSER_FAMILY: "firefox" } },
+      /watch needs Chrome or Edge/,
+    ],
+  ]) {
+    const herdrFor = fakeHerdr();
+    const result = await command(options, herdrFor, extra);
+    assert.equal(result.code, 1, JSON.stringify([options, extra]));
+    assert.match(result.said, pattern);
+    assert.deepEqual(herdrFor.asked, []);
+  }
+  // On Windows nothing hands a setting to the terminal: said, and
+  // nothing started.
+  const onWindows = fakeHerdr();
+  const unpassed = await command({}, onWindows, { platform: "win32" });
+  assert.equal(unpassed.code, 1);
+  assert.match(
+    unpassed.said,
+    /would need MCP_BROWSER_STATE_DIR in its terminal, which cannot be given to it from here on Windows/,
+  );
+  assert.deepEqual(onWindows.asked, []);
+  // A node at a path that env would take for a setting.
+  const odd = fakeHerdr();
+  odd.startHost.execPath = "/opt/build=24/bin/node";
+  const ambiguous = await command({}, odd);
+  assert.equal(ambiguous.code, 1);
+  assert.match(ambiguous.said, /this node is at a path with "=" in it/);
+  assert.deepEqual(odd.asked, []);
+  const noHc = fakeHerdr();
+  noHc.startHost.findHost = async () => null;
+  const missing = await command({}, noHc);
+  assert.equal(missing.code, 1);
+  assert.match(
+    missing.said,
+    /this is a terminal of herdr, but hc is not on the PATH/,
+  );
+
+  // A file that needs a permission is checked here, before anything is
+  // started, and so is a program that is no longer the one that was
+  // allowed.
+  await write("inbox", dismissing);
+  const unallowed = fakeHerdr();
+  const asking = await command({}, unallowed);
+  assert.equal(asking.code, 1);
+  assert.match(asking.said, /--allow-steps [0-9a-f]{64}/);
+  assert.deepEqual(unallowed.asked, []);
+  const program = await programFile(t);
+  const programs = await mkdtemp(path.join(tmpdir(), "watch-start-programs-"));
+  t.after(() => rm(programs, { recursive: true, force: true }));
+  const ending = path.join(await realpath(programs), "ending");
+  await writeFile(ending, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  void program;
+  await write("inbox", { ...rows, on: { ended: { exec: [ending] } } });
+  const allowing = async (options = {}) => {
+    const run = await start(t, {}, options, {
+      home,
+      stateDir,
+      positional: ["allow", "inbox"],
+    });
+    assert.equal(await run.done, 0, run.notices.join(""));
+    return run.out.state.lines[0];
+  };
+  await allowing({ confirm: (await allowing()).confirm });
+  const granted = fakeHerdr({ onRun: arming });
+  assert.equal((await command({}, granted)).code, 0);
+  await letGo();
+  await writeFile(ending, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const changed = fakeHerdr();
+  const stopped = await command({}, changed);
+  assert.equal(stopped.code, 1);
+  assert.match(
+    stopped.said,
+    /is not the one that was allowed for the watch named inbox/,
+  );
+  assert.deepEqual(changed.asked, []);
+
+  // A bare address of the browser is passed on as the address writes
+  // itself, and the state directory as this command uses it, in full,
+  // whatever it took it from.
+  await write("inbox", rows);
+  const settings = fakeHerdr({ onRun: arming });
+  const relative = path.relative(process.cwd(), stateDir);
+  const passing = await command({}, settings, {
+    env: {
+      CDP_BASE_URL: "http://127.0.0.1:9333/",
+      MCP_BROWSER_FAMILY: "edge",
+      MCP_BROWSER_STATE_DIR: relative,
+      MCP_BROWSER_HOME: home,
+    },
+  });
+  assert.equal(passing.code, 0, passing.said);
+  const env = settings.asked[0].args.slice(
+    settings.asked[0].args.indexOf("/usr/bin/env") + 1,
+    settings.asked[0].args.indexOf("/opt/node/bin/node"),
+  );
+  assert.deepEqual(env, [
+    "CDP_BASE_URL=http://127.0.0.1:9333",
+    "MCP_BROWSER_FAMILY=edge",
+    `MCP_BROWSER_STATE_DIR=${path.resolve(relative)}`,
+  ]);
+  await letGo();
+});
+
+test("a watcher says in its record when its watch is armed and which terminal it is in, and runs only the file it was told to expect", async (t) => {
+  const stateDir = await stateDirectory(t);
+  const run = await start(
+    t,
+    rows,
+    {},
+    {
+      stateDir,
+      env: { HC_TERMINAL_ID: "t77" },
+    },
+  );
+  await settled();
+  const record = JSON.parse(
+    await readFile(path.join(nameDirectory(stateDir), "run.json"), "utf8"),
+  );
+  assert.equal(record.armed, true);
+  assert.equal(record.terminal, "t77");
+  assert.equal(record.launch, undefined);
+  const listed = await admin(t, stateDir, ["ls"]);
+  assert.equal(await listed.done, 0);
+  assert.equal(listed.out.state.lines[0].terminal, "t77");
+  run.signal();
+  assert.equal(await run.done, 0);
+
+  // A terminal's id that is no id is not written down.
+  const odd = await start(
+    t,
+    rows,
+    {},
+    {
+      stateDir,
+      env: { HC_TERMINAL_ID: "t7; rm -rf ~" },
+    },
+  );
+  await settled();
+  assert.equal(
+    JSON.parse(
+      await readFile(path.join(nameDirectory(stateDir), "run.json"), "utf8"),
+    ).terminal,
+    undefined,
+  );
+  odd.signal();
+  assert.equal(await odd.done, 0);
+
+  // The content it was told to expect, and no other; and the word it
+  // was given is in its record from the start, and still there once it
+  // says armed.
+  const expected = await start(
+    t,
+    rows,
+    { expect: run.hash, launch: "0123456789abcdef" },
+    { stateDir },
+  );
+  await settled();
+  assert.deepEqual(expected.out.types(), ["armed"]);
+  const launched = JSON.parse(
+    await readFile(path.join(nameDirectory(stateDir), "run.json"), "utf8"),
+  );
+  assert.equal(launched.launch, "0123456789abcdef");
+  assert.equal(launched.armed, true);
+  const wordless = await start(t, rows, { launch: "not a word" });
+  assert.equal(await wordless.done, 1);
+  assert.match(wordless.notices.join(""), /--launch is given by watch start/);
+  expected.signal();
+  assert.equal(await expected.done, 0);
+  const other = await start(t, rows, { expect: "0".repeat(64) });
+  assert.equal(await other.done, 1);
+  assert.match(
+    other.notices.join(""),
+    /the watch file is not what it was when this watcher was asked for \(--expect\)/,
+  );
+  assert.deepEqual(other.adapter.opened, []);
 });

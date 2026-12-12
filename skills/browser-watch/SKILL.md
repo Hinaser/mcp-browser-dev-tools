@@ -183,6 +183,10 @@ mcp-browser-dev-tools watch mail.json               # prints one JSON line per e
 
 The file's fields, every option, the output lines, exit codes and `"on"` are in [references/watch-command.md](references/watch-command.md). Read it before writing a watch file.
 
+### In a herdr terminal
+
+When you run inside herdr (`$HC_TERMINAL_ID` is set), `mcp-browser-dev-tools watch start <file or name>` runs the watcher in a herdr terminal named `watch-<name>` that outlives your session: `hc read watch-<name>` shows its lines, `watch ls` lists it, and `watch stop <name>` stops it. It checks the file and its permission first, and returns once the watcher is armed (exit 1: it ended first, see `hc read`; exit 2: still starting after a minute). Use it for a watch that should go on after you are done; for a wait you want to hear the end of, use a background task as below.
+
 ### From a background task
 
 This is how you hear about a page while you wait for the user, without the user running anything. Write the watch file, run `--dry-run` yourself, then:

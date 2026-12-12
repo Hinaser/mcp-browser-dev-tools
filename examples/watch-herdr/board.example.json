@@ -1,0 +1,26 @@
+{
+  "url": "https://tracker.example/projects/ABC/board",
+  "urlPrefix": "https://tracker.example/projects/ABC",
+  "ready": { "selector": ".ticket" },
+  "afterGap": "fire",
+  "triggers": [
+    {
+      "name": "updated",
+      "items": ".ticket",
+      "fields": {
+        "key": { "selector": ".key", "match": "ABC-[1-9][0-9]{0,6}" },
+        "at": { "attr": "data-updated" }
+      },
+      "key": ["key", "at"],
+      "on": {
+        "exec": [
+          "/usr/local/bin/node",
+          "/Users/me/watch-herdr/open-ticket.mjs",
+          "{key}"
+        ],
+        "per": ["key"],
+        "minIntervalMs": 60000
+      }
+    }
+  ]
+}

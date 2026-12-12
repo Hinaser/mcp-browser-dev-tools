@@ -56,6 +56,7 @@
     "src/watch-grants.mjs",
     "src/watch-home.mjs",
     "src/watch-memory.mjs",
+    "src/watch-start.mjs",
     "src/watch-state.mjs",
     "src/watch-templates.mjs",
     "src/watch-verified.mjs",

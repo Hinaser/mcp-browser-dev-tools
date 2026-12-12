@@ -721,6 +721,14 @@ export async function watchHolder({ root, name }) {
   return {
     running,
     instance: recordInstance(record),
+    // Whether that run says its watch is armed, for whoever waits to hear
+    // it. Only a wait is decided by it.
+    armed: record?.armed === true,
+    // The word watch start gave that run, where it started it.
+    launch:
+      typeof record?.launch === "string" && /^[0-9a-f]{16}$/.test(record.launch)
+        ? record.launch
+        : null,
     // How long that run says its ending may take, where it runs programs.
     // Only a wait is decided by it, and that within bounds.
     stopWithin:
@@ -754,6 +762,11 @@ export async function inspectWatch({ root, name }) {
       ? { startedAt: record.startedAt }
       : {}),
     ...(instance ? { instance } : {}),
+    ...(record &&
+    typeof record.terminal === "string" &&
+    /^[A-Za-z0-9/_-]{1,64}$/.test(record.terminal)
+      ? { terminal: record.terminal }
+      : {}),
     ...(saved === null
       ? {}
       : {

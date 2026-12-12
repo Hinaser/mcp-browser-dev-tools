@@ -252,6 +252,8 @@ test("the lock is the system's: a holder that is killed frees the name", async (
   assert.deepEqual(await watchHolder({ root, name: "inbox" }), {
     running: true,
     instance: null,
+    armed: false,
+    launch: null,
     stopWithin: null,
   });
   await store.close();
@@ -612,6 +614,8 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   assert.deepEqual(await watchHolder({ root, name: "mail" }), {
     running: false,
     instance: null,
+    armed: false,
+    launch: null,
     stopWithin: null,
   });
   const instance = "fedcba9876543210";
@@ -620,14 +624,54 @@ test("a running watcher is asked to stop through a file addressed to it", async 
   assert.deepEqual(await watchHolder({ root, name: "mail" }), {
     running: true,
     instance: null,
+    armed: false,
+    launch: null,
     stopWithin: null,
   });
   await store.writeRecord({ instance, pid: process.pid, startedAt: "now" });
   assert.deepEqual(await watchHolder({ root, name: "mail" }), {
     running: true,
     instance,
+    armed: false,
+    launch: null,
     stopWithin: null,
   });
+  // Armed once the run says so, and by nothing that only looks like it.
+  for (const [armed, said] of [
+    [true, true],
+    ["yes", false],
+    [1, false],
+  ]) {
+    await store.writeRecord({
+      instance,
+      pid: process.pid,
+      startedAt: "now",
+      armed,
+      terminal: "t77",
+    });
+    assert.equal((await watchHolder({ root, name: "mail" })).armed, said);
+  }
+  assert.equal((await inspectWatch({ root, name: "mail" })).terminal, "t77");
+  await store.writeRecord({
+    instance,
+    pid: process.pid,
+    startedAt: "now",
+    terminal: "t7; rm -rf ~",
+  });
+  assert.equal(
+    (await inspectWatch({ root, name: "mail" })).terminal,
+    undefined,
+  );
+  // The word watch start gave it, where it is one.
+  for (const [launch, said] of [
+    ["0123456789abcdef", "0123456789abcdef"],
+    ["0123", null],
+    [7, null],
+  ]) {
+    await store.writeRecord({ instance, pid: 1, startedAt: "now", launch });
+    assert.equal((await watchHolder({ root, name: "mail" })).launch, said);
+  }
+  await store.writeRecord({ instance, pid: process.pid, startedAt: "now" });
   assert.equal(await store.stopRequested(instance), false);
 
   assert.equal(await requestWatchStop({ root, name: "mail", instance }), true);

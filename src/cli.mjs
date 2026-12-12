@@ -96,6 +96,7 @@ function printUsage() {
       "  watch verify <file>  Read the page once and fail unless the watch finds what it expects (--all)",
       "  watch templates      List the templates a watch file can be made from",
       "  watch new <name>     Make a watch file from a template (--from, --param name=value, --out, --replace)",
+      "  watch start <file>   Inside herdr: run the watcher in a herdr terminal that outlives the session",
       "  version              Print the package version",
       "  help                 Print usage information",
       "",

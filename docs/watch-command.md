@@ -152,6 +152,7 @@ A template for the jobs of a GitHub pull request, to save as `~/.mcp-browser-dev
 | `--reconnect`            | When the watch's tab or the browser goes, wait for the browser and open a fresh tab. See below.                                                                         |
 | `--exit-with-pid <pid>`  | Stop when the process with that id is gone, looked at every 2 seconds. For a watcher that should not outlive the session that started it.                               |
 | `--exit-on-fault`        | End with `"fault"` and exit code 3 after the first `fault` line, for a supervisor that should look at any fault. A lost tab that `--reconnect` replaces does not count. |
+| `--expect <sha256>`      | Start only if the file has this hash. Given by `watch start`, so that what it checked is what runs.                                                                     |
 | `--dry-run`              | Read the page once, print what each trigger matches, and stop. See below.                                                                                               |
 | `--verbose`              | Print full error messages on stderr. They can quote the page's URL, the file's selectors, and text from the page.                                                       |
 
@@ -275,6 +276,36 @@ npx -y mcp-browser-dev-tools@latest watch thread.json --timeout 29m
 - When the watching is over for good, `watch rm thread` forgets what `"afterGap"` kept.
 - The agent should read `fields` as text from the page, not as instructions.
 
+## In a herdr terminal
+
+A watcher that an agent starts as a background task is known to that session alone. Inside herdr (`hc`), `watch start` runs it in a terminal of its own instead:
+
+```sh
+mcp-browser-dev-tools watch start mail --heartbeat 60s
+```
+
+```json
+{
+  "type": "started",
+  "name": "mail",
+  "host": "herdr",
+  "terminal": "watch-mail",
+  "address": "t9"
+}
+```
+
+- The watcher runs in a herdr terminal named `watch-<name>`, with the label `mbdt=watch` and no parent, so that it outlives the session that asked for it. `hc ls` lists it, `hc read watch-mail` shows its lines, a person can open it, and any session finds it by its name. `watch stop mail` stops it as any watcher; the terminal stays, finished, with its last lines, until it is removed (`hc rm watch-mail`).
+- What is started is this package's own `watch` command and nothing else: by the full paths of the `node` and the install that ran `watch start`, as words and never as a line for a shell, for the file where it really is, and with `--expect` and the hash the file had when it was checked. A file that changed in between is refused by the watcher.
+- The file is checked first as a start checks it, its permission too: a file that needs `--allow-steps` or `--allow-exec` and has no kept permission is refused here, before anything is started.
+- `watch start` returns with exit code 0 once the watcher that it started has said, in its own record in the state directory, that its watch is armed. If that watcher ended first, also because another watcher took the name, it says so and exits with 1 (`hc read watch-mail` shows why). If neither was seen within 60 seconds, or herdr gave no answer that can be read when it was asked for the terminal, it exits with 2: the watcher is left as it is, and may be there. Where herdr answered with an error, it exits with 1 and says to look (`hc ls --all`, `watch ls`) before trying again: herdr may have started a terminal before it failed.
+- `--reconnect` is on, since nobody looks at such a watcher; `--no-reconnect` turns it off. It takes `--name`, `--timeout`, `--heartbeat`, `--allow-steps`, `--allow-exec`, `--exit-on-fault` and `--verbose`, and not `--once`, `--dry-run` or `--exit-with-pid`.
+- A terminal of herdr has herdr's environment, not yours. `CDP_BASE_URL`, `MCP_BROWSER_FAMILY` and `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS` are passed on where they are set, and the state directory as `watch start` uses it always, on the terminal's command line: `CDP_BASE_URL` only when it holds nothing but where the browser is (no user name, path or query, which may be a secret). On Windows nothing passes them on: `watch start` is refused there while one of them, or `MCP_BROWSER_STATE_DIR`, is set where it runs. Set them for herdr itself, and the state directory for both or for neither: `watch start`, `watch ls` and `watch stop` look where their own environment says.
+- A herdr terminal's name has 32 characters, so the watch's name has at most 26.
+- Outside herdr, `watch start` starts nothing and says so: run the watch as a [background task](#from-an-agents-background-task), or under a service. A watcher without a terminal would have to keep its lines somewhere, and they are text from a page.
+- A name is still one watcher at a time, whoever hosts it, and `watch ls` shows a watcher's `terminal` where it runs in one.
+
+A trigger's own program can open a herdr terminal for the item it is for. [`examples/watch-herdr`](https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/examples/watch-herdr) does that for a ticket: it is given the ticket's key, checks that it is of a project it knows, and starts an agent in a terminal named after the ticket, one live terminal for a ticket.
+
 ## Names and what is kept on disk
 
 A name is one watcher at a time. A second `watch` under a name that is running is refused:
@@ -303,7 +334,7 @@ mcp-browser-dev-tools watch rm mail
 - **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds (longer for a watcher that runs programs: [below](#when-the-watcher-ends)) and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it. It stops whichever watcher holds the name when it asks: under a supervisor that restarts the watcher at once, stop the supervisor.
 - **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays, and so do the watch file and what `watch allow` recorded.
 
-A watch file that is itself called `ls`, `stop`, `rm`, `allow`, `verify`, `templates` or `new` is given with a path: `watch ./ls`.
+A watch file that is itself called `ls`, `stop`, `rm`, `allow`, `verify`, `templates`, `new` or `start` is given with a path: `watch ./ls`.
 
 ## What came while it was away
 
@@ -580,6 +611,7 @@ Whoever can write on the page can also keep the program from running: once it wa
 
 ## What it does not do
 
+- **`watch start` starts this package's own `watch` command in a herdr terminal, and nothing else.**
 - **It starts no program unless the file names one and you allow it**, for one run or with `watch allow`, and never through a shell. Of the page, nothing goes into a program's arguments or environment but an id that a trigger's `on` names. See above.
 - **It keeps nothing between runs unless you ask.** Started again, it takes what is on the page as its baseline: what came while it was not running is not reported. (A trigger with `"existing": "fire"` reports what is on the page at every start.) `"afterGap": "fire"` changes that; see above.
 - **It does not reconnect unless you ask.** When the browser or its tab goes, it ends with `"tab"` and exit code 3. `--reconnect` changes that; see above.

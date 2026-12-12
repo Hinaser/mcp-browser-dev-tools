@@ -33,6 +33,7 @@ import {
   watchHomeRoot,
 } from "./watch-home.mjs";
 import { openWatchMemory } from "./watch-memory.mjs";
+import { runWatchStart } from "./watch-start.mjs";
 import { readVerify } from "./watch-templates.mjs";
 import { recordVerified } from "./watch-verified.mjs";
 import {
@@ -67,6 +68,7 @@ export const WATCH_OPTION_LINES = [
   "  --reconnect          when the tab or the browser goes, wait for the browser and open a fresh tab",
   "  --exit-with-pid <id> stop when the process with that id is gone",
   "  --exit-on-fault      end after the first fault line",
+  "  --expect <sha>       start only if the file has this SHA-256 (given by watch start)",
   "  --dry-run            read the page once, print what each trigger matches, and stop",
   "  --verbose            print full error messages, which can quote the page",
 ];
@@ -85,6 +87,7 @@ export function watchUsage() {
     `       ${PACKAGE_NAME} watch verify <file or name> | --all`,
     `       ${PACKAGE_NAME} watch templates`,
     `       ${PACKAGE_NAME} watch new <name> --from <template> [--param k=v]...`,
+    `       ${PACKAGE_NAME} watch start <file or name> [options]`,
     "",
     "Opens a tab of its own in the browser that is running (Chrome or Edge, at",
     "CDP_BASE_URL), reads it as the watch tool does, and prints one JSON line",
@@ -171,6 +174,10 @@ export function watchUsage() {
     'watch files with parameters, and "watch new <name> --from <template>',
     '--param k=v" makes a watch file from one, in the home folder.',
     "",
+    'Inside herdr (hc), "watch start <file or name>" runs the watcher in a',
+    "herdr terminal named watch-<name> that outlives your session: hc read",
+    "watch-<name> shows its lines, and watch stop <name> stops it.",
+    "",
     '"watch allow <file or name>" shows what a file may do beyond reading',
     "its page (steps that act, programs) and, given back the value it shows",
     "with --confirm, keeps that permission for the name until the file or a",
@@ -204,6 +211,8 @@ const VALUE_OPTIONS = [
   "allow-steps",
   "allow-exec",
   "exit-with-pid",
+  "expect",
+  "launch",
 ];
 const FLAG_OPTIONS = [
   "once",
@@ -307,7 +316,7 @@ export async function readWatchPlan(
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file, or the name of one in the home folder: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name> | allow <file> | verify <file> | templates | new <name> --from <template>. watch --help describes the file",
+      "give one watch file, or the name of one in the home folder: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name> | allow <file> | verify <file> | templates | new <name> --from <template> | start <file>. watch --help describes the file",
     );
   }
   const [word] = files;
@@ -474,6 +483,17 @@ export async function readWatchPlan(
   // watch allow recorded for this name and this content. An option that
   // is given and wrong is refused, whatever was recorded.
   const hash = createHash("sha256").update(bytes).digest("hex");
+  // For a watcher that watch start started: the content the file had
+  // when it was checked there, and no other.
+  if (flags.expect !== undefined && flags.expect !== hash) {
+    throw new Error(
+      "the watch file is not what it was when this watcher was asked for (--expect): its content is another now. Start it again",
+    );
+  }
+  // And the word that watch start gave this watcher, to know it by.
+  if (flags.launch !== undefined && !/^[0-9a-f]{16}$/.test(flags.launch)) {
+    throw new Error("--launch is given by watch start, and is not that");
+  }
   const acting = triggersAct(definition.triggers);
   const allowed = flags["allow-steps"];
   if (allowed !== undefined && allowed !== hash) {
@@ -541,6 +561,7 @@ export async function readWatchPlan(
     on,
     actions,
     verify,
+    launch: flags.launch ?? null,
     template: from?.template ?? null,
     templateSha256: from?.sha256 ?? null,
     verifying,
@@ -599,6 +620,81 @@ export function checkWatchPlan(
     limits: { idleMs: null, endedKeepMs: null },
     allowReactions: plan.acting,
   }).prepare(plan.arm, undefined);
+}
+
+// The browser a watch runs in, by the setting: Chrome's, unless Edge is
+// named. Throws for one a watch cannot use.
+function watchFamily(env) {
+  const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
+  if (!["", "auto", "chromium", "edge"].includes(family)) {
+    throw new Error(
+      family === "firefox"
+        ? "watch needs Chrome or Edge: Firefox takes one automation session, and an agent's server may hold it"
+        : "MCP_BROWSER_FAMILY must be chromium or edge for watch",
+    );
+  }
+  return family;
+}
+
+// The programs a plan names, each looked at now: what was found is what
+// may run. For a run, and for watch start before it starts one. Answers
+// them by their route, or null where the file names none; throws for a
+// program that cannot be used, or that is not the one a kept permission
+// was for.
+async function inspectPlanPrograms(plan, { platform, limits, notice }) {
+  const named = planPrograms(plan.on, plan.actions);
+  if (named.length === 0) {
+    return null;
+  }
+  const programs = {};
+  for (const { route, label, exec, timeoutMs, action } of named) {
+    let found;
+    try {
+      found = await inspectProgram(exec[0], {
+        platform,
+        limits,
+      });
+    } catch (error) {
+      if (!error.refused) {
+        throw error;
+      }
+      throw new Error(
+        `the program of ${label}, ${exec[0]}, cannot be used: ${error.message}`,
+        { cause: error },
+      );
+    }
+    // A permission that was kept is for the programs as they were
+    // then: another file at that place was not allowed.
+    if (
+      plan.grantedPrograms &&
+      !plan.grantedPrograms.some(
+        (granted) =>
+          granted.on === route &&
+          granted.path === found.path &&
+          granted.sha256 === found.sha256,
+      )
+    ) {
+      throw new Error(
+        `the program of ${label}, ${found.path}, is not the one that was allowed for the watch named ${plan.name} (its content is another now). Look at it, and run "watch allow" again, or allow this run with --allow-exec`,
+      );
+    }
+    programs[route] = { label, exec, timeoutMs, action, ...found };
+    const count = exec.length - 1;
+    const said = `watch ${plan.name}: ${label} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`;
+    if (!action) {
+      notice(said);
+      continue;
+    }
+    // What of the page it is given, and where.
+    const fromPage = (parts) =>
+      parts.filter((part) => part.field !== undefined);
+    const given = fromPage(action.args);
+    const variables = action.env.filter(([, part]) => part.field !== undefined);
+    notice(
+      `${said}${given.length > 0 ? `, ${given.length} of them from the page (${[...new Set(given.map((part) => part.field))].join(", ")})` : ""}${variables.length > 0 ? `, and ${variables.length} variable${variables.length === 1 ? "" : "s"} from the page (${variables.map(([variable]) => variable).join(", ")})` : ""}`,
+    );
+  }
+  return programs;
 }
 
 // Writes one JSON line at a time. A line counts as taken when the stream
@@ -1093,6 +1189,8 @@ export async function runWatchCommand({
   onVerified = null,
   // Whether the round of checks this one belongs to is to end.
   roundStopped = () => false,
+  // How watch start asks herdr, for a test to stand in for it.
+  startHost = {},
   env = process.env,
   output = process.stdout,
   errorOutput = process.stderr,
@@ -1254,6 +1352,32 @@ export async function runWatchCommand({
       },
     });
   }
+  // watch start: the watcher in a terminal of herdr.
+  if (positional[0] === "start" && !verifying) {
+    return runWatchStart({
+      positional: positional.slice(1),
+      options,
+      env,
+      output,
+      errorOutput,
+      readPlan: readWatchPlan,
+      // What a run checks before it opens a tab: the browser's kind, the
+      // watch itself, and each program as it is now.
+      checkPlan: async (plan) => {
+        watchFamily(env);
+        checkWatchPlan(plan, { env, Registry });
+        await inspectPlanPrograms(plan, {
+          platform,
+          limits: { ...WATCH_EXEC_LIMITS, ...limits.exec },
+          notice: () => {},
+        });
+      },
+      homeDirectory,
+      platform,
+      limits,
+      ...startHost,
+    });
+  }
   // (A watch that watch verify was given is a watch, whatever it is
   // called.)
   if (!verifying && WATCH_ADMIN_COMMANDS.includes(positional[0])) {
@@ -1345,14 +1469,7 @@ export async function runWatchCommand({
     if (plan.fromHome) {
       notice(`watch ${plan.name}: the watch file is ${plan.file}`);
     }
-    const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
-    if (!["", "auto", "chromium", "edge"].includes(family)) {
-      throw new Error(
-        family === "firefox"
-          ? "watch needs Chrome or Edge: Firefox takes one automation session, and an agent's server may hold it"
-          : "MCP_BROWSER_FAMILY must be chromium or edge for watch",
-      );
-    }
+    const family = watchFamily(env);
     // The Firefox endpoint plays no part here, whatever it is set to.
     const { FIREFOX_BIDI_WS_URL: unused, ...rest } = env;
     void unused;
@@ -1387,59 +1504,11 @@ export async function runWatchCommand({
     prepared = registry.prepare(plan.arm, undefined);
     // So are its programs': each is looked at now, and what was found
     // is what may run. The command has not started until this is done.
-    const named = planPrograms(plan.on, plan.actions);
-    if (named.length > 0) {
-      programs = {};
-      for (const { route, label, exec, timeoutMs, action } of named) {
-        let found;
-        try {
-          found = await inspectProgram(exec[0], {
-            platform,
-            limits: execLimits,
-          });
-        } catch (error) {
-          if (!error.refused) {
-            throw error;
-          }
-          throw new Error(
-            `the program of ${label}, ${exec[0]}, cannot be used: ${error.message}`,
-            { cause: error },
-          );
-        }
-        // A permission that was kept is for the programs as they were
-        // then: another file at that place was not allowed.
-        if (
-          plan.grantedPrograms &&
-          !plan.grantedPrograms.some(
-            (granted) =>
-              granted.on === route &&
-              granted.path === found.path &&
-              granted.sha256 === found.sha256,
-          )
-        ) {
-          throw new Error(
-            `the program of ${label}, ${found.path}, is not the one that was allowed for the watch named ${plan.name} (its content is another now). Look at it, and run "watch allow" again, or allow this run with --allow-exec`,
-          );
-        }
-        programs[route] = { label, exec, timeoutMs, action, ...found };
-        const count = exec.length - 1;
-        const said = `watch ${plan.name}: ${label} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`;
-        if (!action) {
-          notice(said);
-          continue;
-        }
-        // What of the page it is given, and where.
-        const fromPage = (parts) =>
-          parts.filter((part) => part.field !== undefined);
-        const given = fromPage(action.args);
-        const variables = action.env.filter(
-          ([, part]) => part.field !== undefined,
-        );
-        notice(
-          `${said}${given.length > 0 ? `, ${given.length} of them from the page (${[...new Set(given.map((part) => part.field))].join(", ")})` : ""}${variables.length > 0 ? `, and ${variables.length} variable${variables.length === 1 ? "" : "s"} from the page (${variables.map(([variable]) => variable).join(", ")})` : ""}`,
-        );
-      }
-    }
+    programs = await inspectPlanPrograms(plan, {
+      platform,
+      limits: execLimits,
+      notice,
+    });
   } catch (error) {
     notice(`watch: ${error.message}`);
     return WATCH_EXIT.failed;
@@ -1505,6 +1574,8 @@ export async function runWatchCommand({
   let granted = plan.grantId === null;
   // Names this run among the watchers of its name, for watch stop.
   const instance = randomBytes(8).toString("hex");
+  // What this run says of itself in the state directory.
+  let runRecord = null;
   const openState = async () => {
     const root = watchStateRoot({ env, home: homeDirectory });
     try {
@@ -1526,10 +1597,16 @@ export async function runWatchCommand({
       }
       // Requests to stop that were meant for a watcher before this one.
       await store.clearStopRequests();
-      await store.writeRecord({
+      runRecord = {
         instance,
         pid: process.pid,
         startedAt: new Date(startedAt).toISOString(),
+        // The word watch start knows this run by, where it started it.
+        ...(plan.launch ? { launch: plan.launch } : {}),
+        // The terminal of herdr it runs in, where it runs in one.
+        ...(/^[A-Za-z0-9/_-]{1,64}$/.test(env.HC_TERMINAL_ID ?? "")
+          ? { terminal: env.HC_TERMINAL_ID }
+          : {}),
         // How long its ending may take, for watch stop: the program that
         // is running, the one of on.ended, and the rest of an ending.
         ...(programs
@@ -1548,7 +1625,8 @@ export async function runWatchCommand({
                 (programs.ended?.timeoutMs ?? 0) / 1000,
             }
           : {}),
-      });
+      };
+      await store.writeRecord(runRecord);
     } catch (error) {
       if (error.owners) {
         throw error;
@@ -2304,6 +2382,12 @@ export async function runWatchCommand({
         }
         announced = true;
         watching = true;
+        if (!recovering && store && runRecord && !runRecord.armed) {
+          // Said in its record too, for whoever started it and waits to
+          // hear that it watches (watch start).
+          runRecord = { ...runRecord, armed: true };
+          await store.writeRecord(runRecord).catch(() => {});
+        }
         if (recovering) {
           seqBase += 1;
           lastSeq = seqBase;
