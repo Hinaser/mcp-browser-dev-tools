@@ -707,7 +707,7 @@ async function inspectPlanPrograms(plan, { platform, limits, notice }) {
 // has handed it on, and a line is not started before the one ahead of it
 // was taken, so nothing piles up here behind a slow reader. onGone is told
 // once when the stream fails or closes.
-function lineWriter(output, onGone) {
+export function lineWriter(output, onGone) {
   let gone = false;
   let pending = Promise.resolve();
   let writing = 0;
@@ -1167,7 +1167,7 @@ async function runWatchVerify({
 const STOP_SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGBREAK: 149 };
 
 // Tells listener of those signals; what it returns stops that.
-function defaultOnSignal(listener) {
+export function defaultOnSignal(listener) {
   const listeners = Object.keys(STOP_SIGNALS).map((signal) => {
     const onSignal = () => listener(signal);
     process.on(signal, onSignal);

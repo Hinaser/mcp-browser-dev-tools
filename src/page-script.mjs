@@ -110,10 +110,14 @@ export function pageScript(payload) {
     return normalizeText(parts.join(""));
   }
 
+  // By what the element is, whatever the case of its tag (an XHTML
+  // document writes it in lower case) and of its type.
   function isPassword(element) {
     return (
-      element.tagName === "INPUT" &&
-      (element.getAttribute("type") || "").toLowerCase() === "password"
+      String(element.localName || element.tagName || "").toLowerCase() ===
+        "input" &&
+      (String(element.type || "").toLowerCase() === "password" ||
+        (element.getAttribute("type") || "").toLowerCase() === "password")
     );
   }
 
@@ -698,6 +702,49 @@ export function pageScript(payload) {
     };
   }
 
+  // Whether a form control's value is as a check expects it: of an
+  // input, a textarea or a select as it is, and "true" or "false" for a
+  // checkbox or a radio button. Anything else has no value to check.
+  function expectedValue(element, wanted) {
+    if (!element) {
+      return { found: false };
+    }
+    if (isPassword(element)) {
+      return {
+        found: true,
+        password: true,
+        unread: "a password field's value is not read",
+      };
+    }
+    const tag = String(element.localName || "").toLowerCase();
+    const type =
+      tag === "input" ? String(element.type || "").toLowerCase() : "";
+    let text = null;
+    if (tag === "input" && (type === "checkbox" || type === "radio")) {
+      text = String(element.checked === true);
+    } else if (
+      (tag === "input" || tag === "textarea" || tag === "select") &&
+      typeof element.value === "string"
+    ) {
+      text = element.value;
+    }
+    if (text === null) {
+      return {
+        found: true,
+        unread:
+          "the element has no value: it is not an input, a textarea or a select",
+      };
+    }
+    return {
+      found: true,
+      holds:
+        typeof wanted.equals === "string"
+          ? text === wanted.equals
+          : text.indexOf(String(wanted.includes)) !== -1,
+      preview: clipText(text),
+    };
+  }
+
   // The elements a locator matches, each with a ref and what its line
   // needs, and on request its box, attributes, and computed styles.
   function queryElements() {
@@ -714,6 +761,19 @@ export function pageScript(payload) {
         found: false,
         locator: summarizeLocator(resolved),
         error: resolved.error,
+      };
+    }
+    if (payload.expect) {
+      // For a check (the expect step): how many elements there are, and
+      // whether the first one's value is as expected. Compared here, on
+      // the whole value, so that no value leaves the page but a short
+      // piece to show, and a password's not at all.
+      return {
+        ...result,
+        count: matches.length,
+        ...(payload.expect.value
+          ? { value: expectedValue(matches[0], payload.expect.value) }
+          : {}),
       };
     }
     pruneRefs(refRegistry());

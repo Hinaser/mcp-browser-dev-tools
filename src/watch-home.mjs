@@ -174,11 +174,18 @@ async function isWatchFile(file) {
 // The watch file a name has in the home folder, or null when it has
 // none. Throws WatchHomeUnusable for a folder that cannot be trusted, or
 // a file that cannot be looked at.
-export async function homeWatchFile({ root, name, platform }) {
+// folder: the home folder's folder to look in, for the steps files, which
+// are kept by the same rules.
+export async function homeWatchFile({
+  root,
+  name,
+  platform,
+  folder = "watches",
+}) {
   if (!isHomeWatchName(name)) {
     return null;
   }
-  const directory = homeWatchesDirectory(root);
+  const directory = path.join(root, folder);
   if (
     !(await usableFolder(root, platform)) ||
     !(await usableFolder(directory, platform))
@@ -198,8 +205,8 @@ export async function homeWatchFile({ root, name, platform }) {
 // or undefined, also for one beyond those: a name that is listed for
 // another reason is still told its file. A file that cannot be looked at
 // is left out.
-export async function listHomeWatches({ root, platform }) {
-  const directory = homeWatchesDirectory(root);
+export async function listHomeWatches({ root, platform, folder = "watches" }) {
+  const directory = path.join(root, folder);
   const files = new Map();
   if (
     !(await usableFolder(root, platform)) ||

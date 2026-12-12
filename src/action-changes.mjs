@@ -337,7 +337,10 @@ export class ChangeTracker {
 
   // Waits for the page to settle after the action, then asks the page for
   // the report.
-  async settle(baseline) {
+  // waited: the caller has let the page settle already, and asks for
+  // the report at once: true, or what its own wait found ({ pending,
+  // timedOut }, as waitUntilQuiet answers).
+  async settle(baseline, { waited = false, signal } = {}) {
     const { sessionId, changeId, documentId, startedAt, frameKey } = baseline;
     const ids = {
       changeId,
@@ -347,9 +350,22 @@ export class ChangeTracker {
     };
     // The agent looks at the page next, so a transition about to end is
     // waited for as well.
-    const { pending, timedOut } = await this.waitUntilQuiet(baseline, {
-      animations: true,
-    });
+    const { pending, timedOut } = waited
+      ? {
+          pending: waited.pending ?? [],
+          timedOut: waited.timedOut === true,
+        }
+      : await this.waitUntilQuiet(baseline, {
+          animations: true,
+          ...(signal ? { signal } : {}),
+        });
+
+    // Told to stop while it waited: nothing more is asked of the page,
+    // and what was tracked is let go.
+    if (signal?.aborted) {
+      await this.stop(baseline);
+      return null;
+    }
 
     let report;
     try {

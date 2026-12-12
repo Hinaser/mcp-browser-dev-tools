@@ -1970,8 +1970,12 @@ test("the default core tool set stays within its size budget", async () => {
     // repeat what attach_tab already says. And to 20,660 for wait_for's
     // pointer to the watch tool (78): an agent asked to say when something
     // happens, without holding the session, looked for it among the listed
-    // tools and concluded that the server could only wait in a call.
-    JSON.stringify(tools).length <= 20_660,
+    // tools and concluded that the server could only wait in a call. And
+    // to 20,750 for a step's name in run_steps and run_tabs (84): what a
+    // saved batch is read by. And to 20,865 for the expect step (119): a
+    // batch that is to be run again needs a check that fails with a reason,
+    // and an agent finds it only here.
+    JSON.stringify(tools).length <= 20_865,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -2027,8 +2031,9 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // for wait_for's pointer to the watch tool (78) and for the watch
     // tool's saying that its command is this server's (22). And to
     // 34,840 for the watch tool's trigger that reads an endpoint (121):
-    // nothing else in the list says that a watch can.
-    listed.length <= 34_840,
+    // nothing else in the list says that a watch can. And to 34,925 for
+    // a step's name (84), and to 35,045 for the expect step (119).
+    listed.length <= 35_045,
     `tool definitions are ${listed.length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

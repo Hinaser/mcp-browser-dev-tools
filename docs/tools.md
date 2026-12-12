@@ -259,6 +259,70 @@ A condition can also give `expression`, JavaScript evaluated in the page's main 
 
 Text conditions compare the element's full visible text with whitespace collapsed; `textExcludes` never holds for a missing element. The text reported back in results is clipped to 400 characters.
 
+### Naming a step, and checking: `name` and `expect`
+
+A step can have a `name`: one line of at most 80 characters that says what the step is for. Its entry in the result has it, whether the step ran, failed or was skipped for a goal that was reached (a step that was never reached has no entry). A name is not an id: two steps may share one, and nothing looks a step up by it.
+
+`wait_for` waits and `if` branches. `expect` is the step for a check: it fails with what was expected and what was there.
+
+```json
+{
+  "sessionId": "…",
+  "steps": [
+    {
+      "name": "save",
+      "tool": "click",
+      "arguments": { "selector": "text=Save" }
+    },
+    {
+      "name": "the total is right",
+      "tool": "expect",
+      "arguments": { "selector": "#total", "textEquals": "42.00" }
+    },
+    {
+      "name": "three lines",
+      "tool": "expect",
+      "arguments": { "selector": "tr.line", "count": 3 }
+    },
+    {
+      "name": "the address is kept",
+      "tool": "expect",
+      "arguments": {
+        "selector": "name=Email",
+        "valueEquals": "ada@example.com"
+      }
+    }
+  ]
+}
+```
+
+It takes the fields of one `wait_for` condition (`selector` with `state`, `url`, `urlIncludes`, `readyState`, `textEquals`, `textIncludes`, `textExcludes`, and `expression` where evaluation is on; not `anyOf`, which is what `if` is for), and of its own:
+
+- `count`: how many elements `selector` matches, visible or not: a number from 0, or `{ "min": 1, "max": 5 }` with at least one of the two. It needs `selector` and goes with no other check of the element; with it, no element is a count of 0, not a failure. A locator that the page cannot read fails the step, and is never a count of 0.
+- `valueEquals`, `valueIncludes`: the value of the first element `selector` matches, of an `input`, a `textarea` or a `select` (its chosen option's value), compared whole and exactly, in the page, spaces and line breaks included. A checkbox or a radio button reads `"true"` or `"false"`. The element need not be visible unless `state` asks that. Any other element (a button, say) has no value and fails the check. So does a password field: its value is neither compared nor given back, and what was expected of it is left out of the result too.
+- `timeoutMs` (default 5000, at most 30000; `0` checks once) and `message`, one line that begins the failure's sentence.
+
+Like any step that reads the page, it first lets the page settle from the steps before it, and handlers are given a look then (not between its checks). Then it checks, every 100 ms, until everything holds in one pass or the time is over: no check begins once the time is over, and one that began in time counts if the page answers within a second. A pass in which the page could not be read because its document was being replaced is neither a pass nor a failure, and is tried again. What will not mend fails the step at once: an `expression` that throws (its words are not repeated), a locator that cannot be read. It sends the page no input; like `wait_for`, it may scroll an element into view to see whether it is visible.
+
+When it holds, the step's `result` has `elapsedMs` and nothing of the page. When it does not, the step fails, and the batch stops there unless `continueOnError`:
+
+```json
+{
+  "index": 1,
+  "tool": "expect",
+  "name": "the total is right",
+  "ok": false,
+  "error": "expected the text of #total to equal \"42.00\"; it was \"41.00\"",
+  "result": {
+    "expected": { "selector": "#total", "textEquals": "42.00" },
+    "actual": { "found": true, "visible": true, "text": "41.00" },
+    "elapsedMs": 5003
+  }
+}
+```
+
+`actual` is what the last pass that read the page found: `url`, `found`, `visible`, `text`, `count`, `value` (a text or a value is cut at 400 characters there, though it was compared whole) or `valueUnread` with the reason; or `unread` with the reason when no pass could read the page. The sentence names the first field that did not hold. `expect` is a step of `run_steps` and `run_tabs`, not a tool by itself.
+
 ### Handlers: what may appear meanwhile
 
 _New in 0.6.0._

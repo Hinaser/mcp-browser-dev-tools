@@ -15,6 +15,7 @@ import {
   runWatchCommand,
   watchUsage,
 } from "./watch-command.mjs";
+import { runRunCommand, runUsage } from "./run-command.mjs";
 
 export {
   parseFirefoxBidiServerInfo,
@@ -88,6 +89,7 @@ function printUsage() {
       "  doctor [--url URL]   Check browser endpoint and optional page reachability",
       "  open <url>           Launch a local browser with remote debugging enabled",
       "  relay                Forward TCP traffic across a local machine boundary",
+      "  run <file|name>      Run the steps of a file in a tab of its own; exit 0 when every step passed (run --help)",
       "  watch <file|name>    Watch a page in a tab of its own; print what happens as JSON lines",
       "  watch ls             List the watch names and what is kept for each",
       "  watch stop <name>    Ask a running watcher to stop (--now: without waiting for a program it runs)",
@@ -273,6 +275,8 @@ export async function runCli(argv = process.argv.slice(2)) {
   if (options.help !== undefined) {
     if (command === "watch") {
       process.stdout.write(watchUsage());
+    } else if (command === "run") {
+      process.stdout.write(runUsage());
     } else {
       printUsage();
     }
@@ -292,6 +296,12 @@ export async function runCli(argv = process.argv.slice(2)) {
     case "relay":
       await runRelay(options);
       return;
+    case "run":
+      // Its exit code is the run's verdict.
+      process.exit(
+        await runRunCommand({ positional, options, repeated, values }),
+      );
+      return;
     case "watch":
       // Its exit code says how the watch ended; by then its tab is closed
       // and its last lines were taken.
@@ -307,6 +317,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     case "-h":
       if (positional[0] === "watch") {
         process.stdout.write(watchUsage());
+      } else if (positional[0] === "run") {
+        process.stdout.write(runUsage());
       } else {
         printUsage();
       }
