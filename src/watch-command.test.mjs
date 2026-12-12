@@ -8,6 +8,7 @@ import {
   readdir,
   realpath,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -174,6 +175,7 @@ async function start(t, definition, options = {}, extra = {}) {
     ...(extra.spawnProgram ? { spawnProgram: extra.spawnProgram } : {}),
     ...(extra.homeDirectory ? { homeDirectory: extra.homeDirectory } : {}),
     ...(extra.repeated ? { repeated: extra.repeated } : {}),
+    ...(extra.values ? { values: extra.values } : {}),
   });
   const finished = { done: false };
   done.then(
@@ -2484,6 +2486,11 @@ test("watch allow shows what a watch file may do, and keeps the permission once 
     const run = await allow(words, options, 1);
     assert.match(run.notices.join(""), pattern);
   }
+  // A name does not begin like an option.
+  await refusedStart(
+    { name: "-mail" },
+    /--name must be 1 to 40 characters of a-z, 0-9, - and _, not beginning with -/,
+  );
   // An option that is given twice is not picked from.
   const twice = await command(["allow", "mail"], { confirm }, {});
   assert.equal(await twice.done, 0);
@@ -2704,6 +2711,11 @@ const allowed = (definition) => ({
     .update(JSON.stringify(definition))
     .digest("hex"),
 });
+// Both permissions, for a file whose steps act and that starts programs.
+const allowedBoth = (definition) => {
+  const { "allow-exec": hash } = allowed(definition);
+  return { "allow-exec": hash, "allow-steps": hash };
+};
 const textOf = (line) => `${JSON.stringify(line)}\n`;
 const savedState = async (stateDir) =>
   JSON.parse(
@@ -4302,4 +4314,1051 @@ test("a watch that runs by a kept permission gives its trigger's program the id 
   assert.equal(await run.done, 0);
   assert.equal(started.length, 1);
   assert.equal(linesOf(run, "ended")[0].rejected, 1);
+});
+
+// A template in a home folder, and the commands that make a watch from it
+// and hold the watch to what it expects.
+const checksTemplate = {
+  template: {
+    description: "A pull request's checks have finished",
+    params: {
+      number: {
+        description: "the pull request's number",
+        match: "[1-9][0-9]{0,6}",
+      },
+      state: {
+        description: "the state to report",
+        match: "[a-z]{1,20}",
+        default: "failed",
+      },
+    },
+    verified: { date: "2026-12-13", version: "0.7.0" },
+  },
+  url: "https://example.com/inbox?pull=${number}",
+  triggers: [
+    {
+      name: "checks",
+      items: ".check",
+      fields: { name: { selector: ".name" }, state: { attr: "data-state" } },
+      key: ["name"],
+      where: { state: { includes: "${state}" } },
+    },
+  ],
+  verify: { checks: { minRead: 2, fields: ["name", "state"] } },
+};
+async function templateHome(t, templates = { checks: checksTemplate }) {
+  const made = await homeFolder(t);
+  const folder = path.join(made.home, "templates");
+  await mkdir(folder, { mode: 0o700 });
+  for (const [name, definition] of Object.entries(templates)) {
+    await writeFile(
+      path.join(folder, `${name}.json`),
+      JSON.stringify(definition),
+    );
+  }
+  return { ...made, templates: folder };
+}
+
+test("watch templates lists them, and watch new makes a watch file from one", async (t) => {
+  const { home, watches, templates } = await templateHome(t);
+  const stateDir = await stateDirectory(t);
+  const command = async (positional, options = {}, extra = {}) => {
+    const run = await start(t, {}, options, {
+      home,
+      stateDir,
+      positional,
+      ...extra,
+    });
+    const code = await run.done;
+    assert.deepEqual(run.adapter.opened, []);
+    return { code, lines: run.out.state.lines, said: run.notices.join("") };
+  };
+  await writeFile(path.join(templates, "broken.json"), "{");
+
+  const listed = await command(["templates"]);
+  assert.equal(listed.code, 0);
+  assert.deepEqual(
+    listed.lines.filter((line) => line.source === "home"),
+    [
+      {
+        type: "template",
+        name: "broken",
+        source: "home",
+        error: "the template is not JSON",
+      },
+      {
+        type: "template",
+        name: "checks",
+        source: "home",
+        description: "A pull request's checks have finished",
+        params: checksTemplate.template.params,
+        verified: { date: "2026-12-13", version: "0.7.0" },
+      },
+    ],
+  );
+  assert.match(listed.said, /watch templates: broken cannot be used/);
+
+  // One --param for each parameter, a value with "=" in it kept whole.
+  const param = (...each) => ({
+    options: { from: "checks", param: each.at(-1) },
+    extra: {
+      repeated: each.length > 1 ? ["param"] : [],
+      values: { param: each },
+    },
+  });
+  const make = (name, given, more = {}) =>
+    command(["new", name], { ...given.options, ...more }, given.extra);
+  const made = await make("pr-812", param("number=812"));
+  assert.equal(made.code, 0, made.said);
+  const file = path.join(watches, "pr-812.json");
+  assert.deepEqual(made.lines, [
+    {
+      type: "watch",
+      name: "pr-812",
+      file,
+      from: {
+        template: "checks",
+        sha256: made.lines[0].from.sha256,
+        params: { number: "812", state: "failed" },
+      },
+    },
+  ]);
+  assert.match(made.said, /Try it: mcp-browser-dev-tools watch verify pr-812/);
+  const written = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(written.url, "https://example.com/inbox?pull=812");
+  assert.deepEqual(written.triggers[0].where, {
+    state: { includes: "failed" },
+  });
+  assert.deepEqual(written.verify, checksTemplate.verify);
+  if (process.platform !== "win32") {
+    assert.equal((await stat(file)).mode & 0o777, 0o600);
+  }
+  // It is a watch as any other: listed, and run by its name.
+  const ls = await command(["ls"]);
+  assert.deepEqual(ls.lines, [{ name: "pr-812", state: "new", file }]);
+
+  // Never over a file that is there, unless told to.
+  const again = await make("pr-812", param("number=813"));
+  assert.equal(again.code, 1);
+  assert.match(again.said, /is there already; --replace makes it again/);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).url, written.url);
+
+  // The owner adds what runs; made again, that is kept where what it is
+  // given is as it was, with afterGap.
+  const program = await programFile(t);
+  const owned = structuredClone(written);
+  owned.afterGap = "fire";
+  owned.on = { ended: { exec: [program] } };
+  owned.triggers[0].fields.name.match = "[a-z]{1,20}";
+  owned.triggers[0].on = { exec: [program, "{name}"] };
+  await writeFile(file, JSON.stringify(owned));
+  const replaced = await make("pr-812", param("number=813", "state=passed"), {
+    replace: true,
+  });
+  assert.equal(replaced.code, 0, replaced.said);
+  assert.equal(replaced.lines[0].replaced, true);
+  assert.equal(replaced.lines[0].dropped, undefined);
+  // What differs from the file as it was, by its fields.
+  assert.deepEqual(replaced.lines[0].changed.sort(), [
+    "from",
+    "triggers",
+    "url",
+  ]);
+  const kept = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(kept.url, "https://example.com/inbox?pull=813");
+  assert.deepEqual(kept.triggers[0].where, { state: { includes: "passed" } });
+  assert.equal(kept.afterGap, "fire");
+  assert.deepEqual(kept.on, owned.on);
+  assert.deepEqual(kept.triggers[0].on, owned.triggers[0].on);
+  assert.equal(kept.triggers[0].fields.name.match, "[a-z]{1,20}");
+
+  // A template that reads other fields now gives the program something
+  // else: its on is dropped, and said to be.
+  const moved = structuredClone(checksTemplate);
+  moved.triggers[0].fields.name.selector = ".title";
+  moved.triggers.push({ name: "more", items: ".more" });
+  await writeFile(path.join(templates, "checks.json"), JSON.stringify(moved));
+  const dropped = await make("pr-812", param("number=813"), { replace: true });
+  assert.equal(dropped.code, 0, dropped.said);
+  assert.deepEqual(dropped.lines[0].dropped, ["on", "triggers.checks.on"]);
+  assert.match(dropped.said, /triggers\.checks\.on was not kept/);
+  const fresh = JSON.parse(await readFile(file, "utf8"));
+  assert.equal(fresh.on, undefined);
+  assert.equal(fresh.triggers[0].on, undefined);
+  assert.equal(fresh.triggers[0].fields.name.match, undefined);
+  assert.equal(fresh.afterGap, "fire");
+  await writeFile(
+    path.join(templates, "checks.json"),
+    JSON.stringify(checksTemplate),
+  );
+
+  // Elsewhere, with --out; a template by its path.
+  const out = path.join(home, "elsewhere.json");
+  const elsewhere = await command(
+    ["new", "elsewhere"],
+    { from: path.join(templates, "checks.json"), param: "number=7", out },
+    { values: { param: ["number=7"] } },
+  );
+  assert.equal(elsewhere.code, 0, elsewhere.said);
+  assert.equal(JSON.parse(await readFile(out, "utf8")).from.template, "checks");
+  // Tried under the name it was made for, by its own path.
+  assert.match(elsewhere.said, /watch verify <that file> --name elsewhere/);
+
+  // A bare name is a template's name and never a file of the working
+  // directory, as a repository could bring one along.
+  const checkout = await mkdtemp(path.join(tmpdir(), "watch-checkout-"));
+  const before = process.cwd();
+  t.after(async () => {
+    process.chdir(before);
+    await rm(checkout, { recursive: true, force: true });
+  });
+  await writeFile(path.join(checkout, "stray"), JSON.stringify(checksTemplate));
+  process.chdir(checkout);
+  const stray = await command(
+    ["new", "a"],
+    { from: "stray", param: "number=1" },
+    { values: { param: ["number=1"] } },
+  );
+  assert.equal(stray.code, 1);
+  assert.match(stray.said, /no template is called stray/);
+  // By its path it is taken.
+  const byPath = await command(
+    ["new", "from-path"],
+    { from: "./stray", param: "number=1" },
+    { values: { param: ["number=1"] } },
+  );
+  assert.equal(byPath.code, 0, byPath.said);
+  process.chdir(before);
+  await rm(path.join(watches, "from-path.json"));
+
+  // What the owner added is kept whatever order things are written in:
+  // the triggers the other way round, a field's members too.
+  const two = structuredClone(checksTemplate);
+  two.triggers.push({ name: "more", items: ".more" });
+  await writeFile(path.join(templates, "checks.json"), JSON.stringify(two));
+  assert.equal(
+    (await make("pr-812", param("number=813"), { replace: true })).code,
+    0,
+  );
+  const ordered = JSON.parse(await readFile(file, "utf8"));
+  ordered.on = { ended: { exec: [program] } };
+  ordered.triggers[0].fields = {
+    state: { attr: "data-state" },
+    name: { match: "[a-z]{1,20}", selector: ".name" },
+  };
+  ordered.triggers[0].on = { exec: [program, "{name}"] };
+  ordered.triggers.reverse();
+  await writeFile(file, JSON.stringify(ordered));
+  const reordered = await make("pr-812", param("number=813"), {
+    replace: true,
+  });
+  assert.equal(reordered.code, 0, reordered.said);
+  assert.equal(reordered.lines[0].dropped, undefined);
+  const afterwards = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(afterwards.on, ordered.on);
+  assert.deepEqual(
+    afterwards.triggers.find((trigger) => trigger.name === "checks").on,
+    { exec: [program, "{name}"] },
+  );
+  await writeFile(
+    path.join(templates, "checks.json"),
+    JSON.stringify(checksTemplate),
+  );
+  assert.equal(
+    (await make("pr-812", param("number=813"), { replace: true })).code,
+    0,
+  );
+
+  // What tells a trigger's items apart is the template's to say: an
+  // owner's pattern is put on the template's fields as they are ordered
+  // now, and the order the fields had in the file is not brought back.
+  const swapped = structuredClone(checksTemplate);
+  swapped.triggers[0].fields = {
+    state: { attr: "data-state" },
+    name: { selector: ".name" },
+  };
+  delete swapped.triggers[0].key;
+  await writeFile(path.join(templates, "checks.json"), JSON.stringify(swapped));
+  const explicit = JSON.parse(await readFile(file, "utf8"));
+  explicit.triggers[0].key = ["state", "name"];
+  explicit.triggers[0].fields.name.match = "[a-z]{1,20}";
+  explicit.triggers[0].on = { exec: [program, "{name}"] };
+  await writeFile(file, JSON.stringify(explicit));
+  const rekeyed = await make("pr-812", param("number=813"), { replace: true });
+  assert.equal(rekeyed.code, 0, rekeyed.said);
+  assert.equal(rekeyed.lines[0].dropped, undefined);
+  const rekeyedFile = JSON.parse(await readFile(file, "utf8"));
+  assert.deepEqual(Object.keys(rekeyedFile.triggers[0].fields), [
+    "state",
+    "name",
+  ]);
+  assert.equal(rekeyedFile.triggers[0].fields.name.match, "[a-z]{1,20}");
+  assert.deepEqual(rekeyedFile.triggers[0].on, { exec: [program, "{name}"] });
+  // The order of a trigger's fields alone is a change, and is said.
+  delete rekeyedFile.triggers[0].on;
+  delete rekeyedFile.triggers[0].fields.name.match;
+  rekeyedFile.triggers[0].fields = {
+    name: rekeyedFile.triggers[0].fields.name,
+    state: rekeyedFile.triggers[0].fields.state,
+  };
+  await writeFile(file, JSON.stringify(rekeyedFile));
+  const reorderedOnly = await make("pr-812", param("number=813"), {
+    replace: true,
+  });
+  assert.deepEqual(reorderedOnly.lines[0].changed, ["triggers"]);
+  await writeFile(
+    path.join(templates, "checks.json"),
+    JSON.stringify(checksTemplate),
+  );
+  assert.equal(
+    (await make("pr-812", param("number=813"), { replace: true })).code,
+    0,
+  );
+
+  // Nothing but its own draft is taken away: a file beside the watch
+  // that looks like one stays.
+  const sentinel = path.join(watches, "pr-812.json.123.new");
+  await writeFile(sentinel, "not this command's");
+  assert.equal(
+    (await make("pr-812", param("number=814"), { replace: true })).code,
+    0,
+  );
+  assert.equal((await make("pr-900", param("number=900"))).code, 0);
+  assert.equal(await readFile(sentinel, "utf8"), "not this command's");
+  assert.deepEqual((await readdir(watches)).sort(), [
+    "pr-812.json",
+    "pr-812.json.123.new",
+    "pr-900.json",
+  ]);
+  await rm(sentinel);
+  await rm(path.join(watches, "pr-900.json"));
+
+  // A trigger without fields has its text: a pattern the owner gave
+  // that, and the program that takes it, are kept as any other.
+  await writeFile(
+    path.join(templates, "texts.json"),
+    JSON.stringify({
+      template: {
+        description: "A row appears",
+        params: {
+          page: { description: "the page's number", match: "[0-9]{1,4}" },
+        },
+      },
+      url: "https://example.com/inbox?page=${page}",
+      triggers: [{ name: "rows", items: ".row" }],
+    }),
+  );
+  const texts = (more = {}) =>
+    command(
+      ["new", "texts"],
+      { from: "texts", param: "page=1", ...more },
+      { values: { param: ["page=1"] } },
+    );
+  assert.equal((await texts()).code, 0);
+  const textsFile = path.join(watches, "texts.json");
+  const withText = JSON.parse(await readFile(textsFile, "utf8"));
+  withText.triggers[0].fields = { text: { match: "[A-Z]{1,8}" } };
+  withText.triggers[0].on = { exec: [program, "{text}"] };
+  await writeFile(textsFile, JSON.stringify(withText));
+  const keptText = await texts({ replace: true });
+  assert.equal(keptText.code, 0, keptText.said);
+  assert.equal(keptText.lines[0].dropped, undefined);
+  assert.deepEqual(JSON.parse(await readFile(textsFile, "utf8")).triggers[0], {
+    name: "rows",
+    items: ".row",
+    fields: { text: { match: "[A-Z]{1,8}" } },
+    on: { exec: [program, "{text}"] },
+  });
+  await rm(textsFile);
+  await rm(path.join(templates, "texts.json"));
+
+  // A template that cannot make a watch is listed with what is wrong.
+  await writeFile(
+    path.join(templates, "shapeless.json"),
+    JSON.stringify({
+      template: { description: "d" },
+      url: "https://example.com/",
+      triggers: [{ name: "rows" }],
+    }),
+  );
+  const shapeless = (await command(["templates"])).lines.find(
+    (line) => line.name === "shapeless",
+  );
+  assert.match(shapeless.error, /items/);
+  assert.equal(shapeless.description, undefined);
+  await rm(path.join(templates, "shapeless.json"));
+  // A parameter is its own name: one called what every object has is
+  // none of the template's.
+  const proto = await command(
+    ["new", "a"],
+    { from: "checks", param: "__proto__=x" },
+    { values: { param: ["number=1", "__proto__=x"] }, repeated: ["param"] },
+  );
+  assert.equal(proto.code, 1);
+  assert.match(proto.said, /has no parameter __proto__/);
+
+  // What it takes.
+  for (const [positional, options, values, pattern] of [
+    [
+      ["new"],
+      { from: "checks" },
+      {},
+      /give mcp-browser-dev-tools watch new <name> --from/,
+    ],
+    [["new", "a"], {}, {}, /give mcp-browser-dev-tools watch new/],
+    [
+      ["new", "a", "b"],
+      { from: "checks" },
+      {},
+      /give mcp-browser-dev-tools watch new/,
+    ],
+    [
+      ["new", "a"],
+      { from: "checks", force: true },
+      {},
+      /watch new does not take --force/,
+    ],
+    [
+      ["new", "Not A Name"],
+      { from: "checks" },
+      {},
+      /a watch's name is 1 to 40 characters/,
+    ],
+    [["new", "con"], { from: "checks" }, {}, /a watch's name is/],
+    [
+      ["new", "a"],
+      { from: "nope", param: "number=1" },
+      { param: ["number=1"] },
+      /no template is called nope \(watch templates lists them; one elsewhere is given by its path, as \.\/nope\.json\)/,
+    ],
+    [
+      ["new", "a"],
+      { from: "broken", param: "number=1" },
+      { param: ["number=1"] },
+      /the template broken \(.*\) cannot be used: the template is not JSON/,
+    ],
+    [["new", "a"], { from: "checks" }, {}, /needs --param number=…/],
+    [
+      ["new", "a"],
+      { from: "checks", param: "number" },
+      { param: ["number"] },
+      /--param takes name=value/,
+    ],
+    [
+      ["new", "a"],
+      { from: "checks", param: "number=2" },
+      { param: ["number=1", "number=2"] },
+      /--param number was given more than once/,
+    ],
+    [
+      ["new", "a"],
+      { from: "checks", param: "number=0" },
+      { param: ["number=0"] },
+      /number must be the pull request's number/,
+    ],
+    [
+      ["new", "a"],
+      { from: "checks", param: "nope=1" },
+      { param: ["number=1", "nope=1"] },
+      /has no parameter nope/,
+    ],
+    [["templates", "checks"], {}, {}, /watch templates takes no name/],
+    [
+      ["templates"],
+      { verbose: true },
+      {},
+      /watch templates does not take --verbose/,
+    ],
+  ]) {
+    const refused = await command(positional, options, {
+      values,
+      repeated: (values.param ?? []).length > 1 ? ["param"] : [],
+    });
+    assert.equal(refused.code, 1, JSON.stringify(positional));
+    assert.match(refused.said, pattern);
+    assert.deepEqual(refused.lines, []);
+  }
+  assert.deepEqual((await readdir(watches)).sort(), ["pr-812.json"]);
+});
+
+test("watch verify holds a watch to what its file expects of the page, whatever its where keeps", async (t) => {
+  const { home, write } = await templateHome(t);
+  const stateDir = await stateDirectory(t);
+  const check = (ref, name, state) => item(ref, { name, state });
+  let page = [];
+  const command = async (positional, options = {}) => {
+    // The fake tab keeps to no where: what the page was asked with is
+    // noted instead.
+    const adapter = tab(() => page);
+    const asked = [];
+    const read = adapter.readTriggers;
+    adapter.readTriggers = (sessionId, triggers, pin) => {
+      asked.push(...triggers.map((trigger) => trigger.where));
+      return read(sessionId, triggers, pin);
+    };
+    const run = await start(t, {}, options, {
+      home,
+      stateDir,
+      positional,
+      adapter,
+    });
+    return {
+      code: await run.done,
+      lines: run.out.state.lines,
+      said: run.notices.join(""),
+      run,
+      asked,
+    };
+  };
+  const made = await command(["new", "pr-812"], {
+    from: "checks",
+    param: "number=812",
+  });
+  assert.equal(made.code, 0, made.said);
+  const verifiedLine = (result) =>
+    bare(result.lines.filter((line) => line.type === "verified"));
+
+  // Two checks, none of them failed: where would keep nothing, and the
+  // watch reads its page as it expects all the same.
+  page = [check("c1", "build", "passed"), check("c2", "test", "running")];
+  const passing = await command(["verify", "pr-812"]);
+  assert.equal(passing.code, 0, passing.said);
+  assert.deepEqual(verifiedLine(passing), [{ type: "verified", ok: true }]);
+  // Every element was looked at: the page was asked without where.
+  assert.deepEqual(passing.asked, [{}]);
+  assert.equal(passing.lines.filter((line) => line.type === "match").length, 2);
+  assert.deepEqual(passing.run.adapter.opened.length, 1);
+  assert.deepEqual(passing.run.adapter.closed, ["own-1"]);
+  // A plain dry run keeps to where.
+  const dry = await command(["pr-812"], { "dry-run": true });
+  assert.deepEqual(dry.asked, [{ state: { includes: "failed" } }]);
+  assert.deepEqual(verifiedLine(dry), []);
+
+  // What was found is kept, and shown.
+  const ls = await command(["ls"]);
+  const [row] = ls.lines;
+  assert.match(row.verified.at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.deepEqual(
+    { ...row.verified, at: null },
+    {
+      ok: true,
+      at: null,
+      version: row.verified.version,
+    },
+  );
+  const templates = await command(["templates"]);
+  assert.deepEqual(
+    templates.lines.find((line) => line.name === "checks").verifiedHere,
+    {
+      ok: true,
+      at: row.verified.at,
+      version: row.verified.version,
+      watch: "pr-812",
+    },
+  );
+
+  // Too few elements.
+  page = [check("c1", "build", "failed")];
+  const few = await command(["verify", "pr-812"]);
+  assert.equal(few.code, 1);
+  assert.deepEqual(verifiedLine(few), [
+    {
+      type: "verified",
+      ok: false,
+      failed: [
+        {
+          trigger: "checks",
+          reason: "items found 1 element, and at least 2 are expected",
+        },
+      ],
+    },
+  ]);
+  assert.match(
+    few.said,
+    /watch verify pr-812: trigger checks: items found 1 element/,
+  );
+  // Elements enough, and a field that reads nothing in any of them: what
+  // went unnoticed before.
+  page = [check("c1", "build", null), check("c2", "test", null)];
+  const empty = await command(["verify", "pr-812"]);
+  assert.equal(empty.code, 1);
+  assert.deepEqual(verifiedLine(empty)[0].failed, [
+    {
+      trigger: "checks",
+      reason: "no element has a value for each of name, state",
+    },
+  ]);
+  // One element with every field is enough: the others may lack one.
+  page = [check("c1", "build", null), check("c2", "test", "")];
+  assert.equal((await command(["verify", "pr-812"])).code, 1);
+  page = [check("c1", "build", null), check("c2", "test", "passed")];
+  assert.equal((await command(["verify", "pr-812"])).code, 0);
+  assert.equal((await command(["ls"])).lines[0].verified.ok, true);
+
+  // A file that changed since is to be verified again.
+  const edited = JSON.parse(
+    await readFile(path.join(home, "watches", "pr-812.json"), "utf8"),
+  );
+  edited.readyTimeoutMs = 5000;
+  await write("pr-812", edited);
+  assert.equal((await command(["ls"])).lines[0].verified.stale, true);
+
+  // A watch file without a verify of its own: an element, and one with
+  // a value for every field.
+  await write("plain", {
+    ...rows,
+    triggers: [
+      {
+        name: "rows",
+        items: ".row",
+        fields: { text: {}, id: { attr: "data-id" } },
+      },
+    ],
+  });
+  page = [item("e1", { text: "a row", id: null })];
+  const lacking = await command(["verify", "plain"]);
+  assert.equal(lacking.code, 1);
+  assert.deepEqual(verifiedLine(lacking)[0].failed, [
+    { trigger: "rows", reason: "no element has a value for each of text, id" },
+  ]);
+  page = [];
+  assert.deepEqual(verifiedLine(await command(["verify", "plain"]))[0].failed, [
+    {
+      trigger: "rows",
+      reason: "items found 0 elements, and at least 1 is expected",
+    },
+  ]);
+
+  // Every watch of the home folder, one after the other.
+  page = [check("c1", "build", "passed"), check("c2", "test", "running")];
+  const all = await command(["verify"], { all: true });
+  assert.equal(all.code, 1);
+  assert.match(all.said, /watch verify: 1 of 2 did not: plain/);
+  assert.deepEqual(
+    all.lines
+      .filter((line) => line.type === "verified")
+      .map(({ name, ok }) => ({ name, ok })),
+    [
+      { name: "plain", ok: false },
+      { name: "pr-812", ok: true },
+    ],
+  );
+
+  // A where that names what is no field is said to be so, as a start
+  // would say it, though the reading goes without where.
+  await write("misspelt", {
+    ...rows,
+    triggers: [
+      {
+        name: "rows",
+        items: ".row",
+        fields: { subject: {} },
+        where: { subjet: { includes: "invoice" } },
+      },
+    ],
+  });
+  page = [item("e1", { subject: "invoice 7" })];
+  const misspelt = await command(["verify", "misspelt"]);
+  assert.equal(misspelt.code, 1);
+  assert.match(misspelt.said, /where\.subjet is not one of fields/);
+  await rm(path.join(home, "watches", "misspelt.json"));
+
+  // A file with everything a watch can have: a step that acts, a trigger's
+  // program, the file's program, and kept keys. (A second program in a
+  // folder of the test's own, to take away later; on Windows a program
+  // is an .exe, and the one there is Node's.)
+  const program = await programFile(t);
+  const programs = await mkdtemp(path.join(tmpdir(), "watch-verify-programs-"));
+  t.after(() => rm(programs, { recursive: true, force: true }));
+  const windows = process.platform === "win32";
+  let second = program;
+  if (!windows) {
+    second = path.join(await realpath(programs), "second");
+    await writeFile(second, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+  }
+  const runs = {
+    ...rows,
+    triggers: [
+      {
+        name: "rows",
+        items: ".row",
+        fields: { key: { match: "[A-Z]+-[0-9]+" } },
+        steps: [{ tool: "click", arguments: { selector: "button" } }],
+        on: { exec: [second, "{key}"] },
+      },
+    ],
+    on: { event: { exec: [program] } },
+    afterGap: "fire",
+  };
+  await write("runs", runs);
+  page = [item("t1", { key: "ABC-1" }), item("t2", { key: "not a key" })];
+  const { spawn, started } = programRuns();
+  const clicks = [];
+  const runsAdapter = () => {
+    const adapter = tab(() => page);
+    adapter.click = async (...args) => {
+      clicks.push(args);
+      return { found: true, clicked: true };
+    };
+    return adapter;
+  };
+  // Keys that a run of it kept, to be found as they were afterwards.
+  const kept = await start(t, {}, allowedBoth(runs), {
+    home,
+    stateDir,
+    positional: ["runs"],
+    adapter: runsAdapter(),
+    spawnProgram: spawn,
+  });
+  await settled();
+  kept.signal();
+  assert.equal(await kept.done, 0);
+  const keysFile = path.join(nameDirectory(stateDir, "runs"), "state.json");
+  const keysBefore = await readFile(keysFile, "utf8");
+  assert.equal(JSON.parse(keysBefore).triggers.rows.here.length, 2);
+  started.length = 0;
+  clicks.length = 0;
+
+  const verifyRuns = async (options = {}) => {
+    const run = await start(t, {}, options, {
+      home,
+      stateDir,
+      positional: ["verify", "runs"],
+      adapter: runsAdapter(),
+      spawnProgram: spawn,
+    });
+    return {
+      code: await run.done,
+      lines: run.out.state.lines,
+      said: run.notices.join(""),
+    };
+  };
+  // It starts no program, acts on nothing and touches no kept key,
+  // whatever the file has, and needs no permission for any of it.
+  const quiet = await verifyRuns({ name: "renamed" });
+  assert.equal(quiet.code, 0, quiet.said);
+  assert.deepEqual(started, []);
+  assert.deepEqual(clicks, []);
+  assert.equal(await readFile(keysFile, "utf8"), keysBefore);
+  await assert.rejects(
+    readFile(path.join(nameDirectory(stateDir, "renamed"), "state.json")),
+    { code: "ENOENT" },
+  );
+  // Under the name it was given, with what each element's program would
+  // be given in its match line.
+  const [verdict] = quiet.lines.filter((line) => line.type === "verified");
+  assert.equal(verdict.name, "renamed");
+  assert.deepEqual(
+    quiet.lines
+      .filter((line) => line.type === "match")
+      .map(({ exec, rejected }) => ({ exec, rejected })),
+    [
+      { exec: [second, "ABC-1"], rejected: undefined },
+      { exec: undefined, rejected: ["key"] },
+    ],
+  );
+  const rowOf = async (name) =>
+    (await command(["ls"])).lines.find((line) => line.name === name);
+  assert.equal((await rowOf("renamed")).verified.ok, true);
+  assert.equal((await verifyRuns()).code, 0);
+  assert.equal((await rowOf("runs")).verified.ok, true);
+  assert.equal(await readFile(keysFile, "utf8"), keysBefore);
+
+  // An option that keeps a check from beginning is no failed check of
+  // the watch: what was found before stands.
+  const nonsense = await verifyRuns({ timeout: "nonsense" });
+  assert.equal(nonsense.code, 1);
+  assert.match(nonsense.said, /--timeout takes seconds/);
+  assert.deepEqual(nonsense.lines, []);
+  assert.equal((await rowOf("runs")).verified.ok, true);
+  const unnamed = await verifyRuns({ name: "" });
+  assert.equal(unnamed.code, 1);
+  assert.match(unnamed.said, /--name must be/);
+  assert.equal((await rowOf("runs")).verified.ok, true);
+
+  if (!windows) {
+    // A check that fails before the page is read is a failed check of
+    // the file as it was read: an earlier success does not stand for it.
+    // The program goes, the file is as it was, and the next check
+    // cannot get as far as the page.
+    await rm(second);
+    const unread = await verifyRuns();
+    assert.equal(unread.code, 1);
+    assert.deepEqual(bare(unread.lines), [
+      {
+        type: "verified",
+        ok: false,
+        failed: [{ reason: "the page could not be read" }],
+      },
+    ]);
+    const failedRow = await rowOf("runs");
+    assert.equal(failedRow.verified.ok, false);
+    assert.equal(failedRow.verified.stale, undefined);
+    // The verdict is said also where it cannot be written down.
+    const store = path.join(stateDir, "watch", "verified.json");
+    const stored = await readFile(store, "utf8");
+    await rm(store);
+    await mkdir(store);
+    const unstored = await verifyRuns();
+    assert.equal(unstored.code, 1);
+    assert.equal(unstored.lines.at(-1).ok, false);
+    assert.match(unstored.said, /the result could not be written down/);
+    await rm(store, { recursive: true });
+    await writeFile(store, stored);
+  }
+  await rm(path.join(home, "watches", "runs.json"));
+
+  // A trigger the file's verify does not name is held to nothing, and
+  // must still be one a start can use.
+  await write("partly", {
+    ...rows,
+    triggers: [
+      { name: "rows", items: ".row" },
+      { name: "keyed", items: ".row", fields: { id: { attr: "data-id" } } },
+    ],
+    verify: { rows: {} },
+  });
+  const partly = await start(
+    t,
+    {},
+    {},
+    {
+      home,
+      stateDir,
+      positional: ["verify", "partly"],
+      adapter: (() => {
+        const adapter = tab((name) =>
+          name === "rows" ? [item("e1", { text: "a row" })] : [],
+        );
+        const read = adapter.readTriggers;
+        adapter.readTriggers = async (...args) => {
+          const reading = await read(...args);
+          // Every element of the second trigger lacks its key field.
+          reading.triggers[1].invalid = 3;
+          return reading;
+        };
+        return adapter;
+      })(),
+    },
+  );
+  assert.equal(await partly.done, 1);
+  assert.deepEqual(
+    partly.out.state.lines.find((line) => line.type === "verified").failed,
+    [{ trigger: "keyed", reason: "every element lacks a field of its key" }],
+  );
+  await rm(path.join(home, "watches", "partly.json"));
+
+  // One check has one answer. Where its line is not taken in time, the
+  // check has none: no second line says the page could not be read, and
+  // what was found before stands.
+  page = [check("c1", "build", "passed"), check("c2", "test", "running")];
+  assert.equal((await command(["verify", "pr-812"])).code, 0);
+  const before = (await command(["ls"])).lines.find(
+    (line) => line.name === "pr-812",
+  ).verified;
+  const held = await start(
+    t,
+    {},
+    { timeout: "1s" },
+    {
+      home,
+      stateDir,
+      positional: ["verify", "pr-812"],
+      adapter: tab(() => page),
+      limits: { flushMs: 100 },
+    },
+  );
+  held.out.state.stalled = true;
+  assert.equal(await held.done, 1);
+  held.out.resume();
+  await sleep(30);
+  assert.deepEqual(
+    held.out.state.lines.filter(
+      (line) => line.type === "verified" && line.ok === false,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    (await command(["ls"])).lines.find((line) => line.name === "pr-812")
+      .verified,
+    before,
+  );
+  // The same where only the verdict's own line is held back until the
+  // time is up, and taken while the command ends: one verdict, the one
+  // that was made, and nothing written down for a check without an
+  // answer.
+  const late = await start(
+    t,
+    {},
+    { timeout: "1s" },
+    {
+      home,
+      stateDir,
+      positional: ["verify", "pr-812"],
+      adapter: tab(() => page),
+    },
+  );
+  let release = null;
+  const taking = late.out.stream._write;
+  late.out.stream._write = (chunk, encoding, callback) => {
+    if (chunk.toString().includes('"type":"verified"') && release === null) {
+      release = () => taking.call(late.out.stream, chunk, encoding, callback);
+      return;
+    }
+    taking.call(late.out.stream, chunk, encoding, callback);
+  };
+  await until(() => release !== null, "the verdict's line");
+  await sleep(1100);
+  release();
+  assert.equal(await late.done, 1);
+  assert.deepEqual(
+    late.out.state.lines
+      .filter((line) => line.type === "verified")
+      .map(({ ok }) => ok),
+    [true],
+  );
+  assert.deepEqual(
+    (await command(["ls"])).lines.find((line) => line.name === "pr-812")
+      .verified,
+    before,
+  );
+
+  // A stop that is asked for while a check's tab is being closed, after
+  // its answer was given, ends the round there: the answer counts, and
+  // no other tab is opened.
+  await write("zz-last", {
+    ...rows,
+    triggers: [{ name: "rows", items: ".row" }],
+  });
+  const closing = tab(() => page);
+  let closings = 0;
+  let stopper = null;
+  closing.closeAll = async () => {
+    closings += 1;
+    if (closings === 1) {
+      stopper.signal();
+    }
+  };
+  stopper = await start(
+    t,
+    {},
+    { all: true },
+    {
+      home,
+      stateDir,
+      positional: ["verify"],
+      adapter: closing,
+    },
+  );
+  assert.equal(await stopper.done, 1);
+  assert.match(
+    stopper.notices.join(""),
+    /watch verify: stopped after 1 of \d+.*; the others were not looked at/,
+  );
+  assert.equal(closing.opened.length, 1);
+  await rm(path.join(home, "watches", "zz-last.json"));
+
+  if (process.platform !== "win32") {
+    // A file of the home folder that cannot be looked at any more is
+    // not what was checked: its result is stale.
+    const checkedFile = path.join(home, "watches", "pr-812.json");
+    const content = await readFile(checkedFile, "utf8");
+    await rm(checkedFile);
+    await symlink(checkedFile, checkedFile);
+    assert.equal(
+      (await command(["ls"])).lines.find((line) => line.name === "pr-812")
+        .verified.stale,
+      true,
+    );
+    await rm(checkedFile);
+    await writeFile(checkedFile, content);
+  }
+
+  // A watch may be called what a command is called.
+  await write("new", { ...rows, triggers: [{ name: "rows", items: ".row" }] });
+  page = [item("e1", { text: "a row" })];
+  const named = await command(["verify", "new"]);
+  assert.equal(named.code, 0, named.said);
+  assert.equal(named.lines.at(-2).type, "verified");
+  await rm(path.join(home, "watches", "new.json"));
+
+  // A check that is stopped before it has its answer is no pass, and
+  // ends the round.
+  page = [check("c1", "build", "passed"), check("c2", "test", "running")];
+  await rm(path.join(home, "watches", "plain.json"));
+  await write("a-first", {
+    ...rows,
+    triggers: [{ name: "rows", items: ".row" }],
+  });
+  let stopping = null;
+  const interrupted = await start(
+    t,
+    {},
+    { all: true },
+    {
+      home,
+      stateDir,
+      positional: ["verify"],
+      adapter: (() => {
+        const adapter = tab(() => page);
+        const read = adapter.readTriggers;
+        adapter.readTriggers = async (...args) => {
+          stopping?.signal();
+          await sleep(30);
+          return read(...args);
+        };
+        return adapter;
+      })(),
+    },
+  );
+  stopping = interrupted;
+  assert.equal(await interrupted.done, 1);
+  assert.match(
+    interrupted.notices.join(""),
+    /watch verify: stopped after 0 of 2; the others were not looked at/,
+  );
+  await rm(path.join(home, "watches", "a-first.json"));
+  if (process.platform !== "win32") {
+    // A watch file that cannot be looked at is not one that is not
+    // there: the round says so, and is no pass.
+    const loop = path.join(home, "watches", "loop.json");
+    await symlink(loop, loop);
+    const looped = await command(["verify"], { all: true });
+    assert.equal(looped.code, 1);
+    assert.match(looped.said, /the watch file of loop could not be looked at/);
+    assert.match(looped.said, /1 of 2 did not: loop/);
+    await rm(loop);
+  }
+
+  // What a template's watches were found to do is told of the template
+  // as it is: of another content it is stale.
+  const templateFile = path.join(home, "templates", "checks.json");
+  assert.equal((await command(["verify", "pr-812"])).code, 0);
+  const templateRow = async () =>
+    (await command(["templates"])).lines.find((line) => line.name === "checks");
+  const current = await templateRow();
+  assert.equal(current.verifiedHere.watch, "pr-812");
+  assert.equal(current.verifiedHere.ok, true);
+  assert.equal(current.verifiedHere.stale, undefined);
+  const later = structuredClone(checksTemplate);
+  later.template.description = "The same, written anew";
+  await writeFile(templateFile, JSON.stringify(later));
+  assert.equal((await templateRow()).verifiedHere.stale, true);
+
+  // What it takes.
+  for (const [positional, options, pattern] of [
+    [["verify"], {}, /give mcp-browser-dev-tools watch verify <file or name>/],
+    [["verify", "a", "b"], {}, /give mcp-browser-dev-tools watch verify/],
+    [
+      ["verify", "plain"],
+      { all: true },
+      /give mcp-browser-dev-tools watch verify/,
+    ],
+    [["verify", "plain"], { once: true }, /watch verify does not take --once/],
+    [["verify", "nope"], {}, /no watch named nope is in/],
+  ]) {
+    const refused = await command(positional, options);
+    assert.equal(refused.code, 1);
+    assert.match(refused.said, pattern);
+  }
 });

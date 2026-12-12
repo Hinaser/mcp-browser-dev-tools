@@ -172,6 +172,11 @@ test("the watch command watches a page in a real browser", async (t) => {
     };
     return { child, lines, exited, line, notices: () => notices };
   };
+  // The command with the words after "watch" as given (watch verify).
+  const runWords = (words) => {
+    const started = run(words[0], words.slice(1));
+    return started;
+  };
   // watch ls, stop or rm, as another process: its exit code and what it
   // printed.
   const admin = (args) =>
@@ -809,6 +814,62 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.equal(ended.rejected, 1);
       assert.equal(ended.unrun, undefined);
       assert.equal((await given(2)).length, 2);
+    },
+  );
+  await t.test(
+    "watch verify reads the page without where, and says which field finds nothing",
+    async () => {
+      serverRows = 3;
+      const file = path.join(workDir, "checked.json");
+      const definition = (fields) => ({
+        url: `${origin}/inbox?checked`,
+        ready: { selector: ".row" },
+        triggers: [
+          {
+            name: "rows",
+            items: ".row",
+            fields,
+            // Nothing on the page passes this.
+            where: { text: { includes: "no such invoice" } },
+          },
+        ],
+      });
+      const verify = async (fields) => {
+        await writeFile(file, JSON.stringify(definition(fields)));
+        const run = runWords(["verify", file]);
+        const code = await run.exited;
+        return {
+          code,
+          verified: run.lines.find((line) => line.type === "verified"),
+          matches: run.lines.filter((line) => line.type === "match").length,
+          said: run.notices(),
+        };
+      };
+      // Three rows, none of which where would keep: the watch reads its
+      // page all the same.
+      const good = await verify({ text: {} });
+      assert.equal(good.code, 0, good.said);
+      assert.equal(good.verified.ok, true);
+      assert.equal(good.matches, 3);
+      // A field whose selector finds nothing, as after a site changed.
+      const broken = await verify({ text: {}, sender: { selector: ".from" } });
+      assert.equal(broken.code, 1);
+      assert.deepEqual(broken.verified.failed, [
+        {
+          trigger: "rows",
+          reason: "no element has a value for each of text, sender",
+        },
+      ]);
+      assert.equal((await watchTabs()).length, 0);
+      // What was found is kept for the name.
+      const listed = await admin(["ls"]);
+      const row = listed.out
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .find((line) => line.name === "checked");
+      assert.equal(row.verified.ok, false);
+      serverRows = 0;
     },
   );
 });

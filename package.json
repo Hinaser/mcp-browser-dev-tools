@@ -57,6 +57,8 @@
     "src/watch-home.mjs",
     "src/watch-memory.mjs",
     "src/watch-state.mjs",
+    "src/watch-templates.mjs",
+    "src/watch-verified.mjs",
     "src/action-changes.mjs",
     "src/action-retry.mjs",
     "src/browser-requests.mjs",

@@ -207,10 +207,16 @@ export async function replaceFile(file, text) {
   const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   const handle = await open(temporary, "wx", 0o600);
   try {
-    await handle.writeFile(text);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    try {
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    // Not written whole: nothing of it is left behind.
+    await unlink(temporary).catch(() => {});
+    throw error;
   }
   try {
     const giveUpAt = Date.now() + RENAME_RETRY_MS;

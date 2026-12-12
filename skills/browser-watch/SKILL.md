@@ -174,6 +174,7 @@ mcp-browser-dev-tools watch mail.json               # prints one JSON line per e
 
 `mail.json` holds `url`, `triggers`, and optionally `urlPrefix`, `ready`, `readyTimeoutMs`, `afterGap` and `on`. It opens a tab of its own in the browser that is already running (Chrome or Edge), never starts one, and prints `armed`, `event`, `fault`, `dropped`, `alive`, `recovered` and `ended` lines.
 
+- **After writing a watch file, run `watch verify <file or name>`.** It reads the page once without `where` and fails unless every trigger finds an element and one element has a value for every field: a field that reads nothing is a selector that is wrong, or that the site has changed. Run it again when a watch has gone quiet.
 - **Run `--dry-run` first.** It reads the page once, prints what each trigger matches, clicks nothing and starts nothing. A selector that matches nothing, or 400 things, shows up here instead of at 3 a.m.
 - For a watcher that is meant to last, think about three options together: `"afterGap": "fire"` in the file (report what came while it was not running, marked `late`), `--reconnect` (wait for the browser and open a fresh tab when the tab or the browser goes), and `--heartbeat 60s` (so a reader can tell a quiet watcher from a dead one).
 - `watch ls`, `watch stop <name>` and `watch rm <name>` list, stop and forget watchers. On Windows `watch stop` is the way to stop one.

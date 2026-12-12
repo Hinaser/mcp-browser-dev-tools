@@ -27,6 +27,8 @@ A JSON object, at most 64 KB. Any field not listed here is refused, so a misspel
 | `ready`, `readyTimeoutMs` | What to wait for before the first reading. No `expression`.                      |
 | `afterGap`                | `"baseline"` (default) or `"fire"`: see below.                                   |
 | `on`                      | Programs to start for the lines: see below.                                      |
+| `verify`                  | What `watch verify` expects: for a trigger's name, `minRead` and `fields`.       |
+| `from`                    | Written by `watch new`: the template the file was made from.                     |
 
 ```json
 {
@@ -102,6 +104,8 @@ On Windows, stop it with Ctrl+C or `watch stop <name>`: ending it from Task Mana
 A name is one watcher at a time: a second one under a running name is refused. The lock and what a watcher saves live in a state directory (`MCP_BROWSER_STATE_DIR` names it). Nothing of a page is written there: no URL, no selector, no text; saved keys are hashes.
 
 `watch <name>` runs `watches/<name>.json` of the home folder (`~/.mcp-browser-dev-tools`, or what `MCP_BROWSER_HOME` names) when the folder has it; a file of the working directory with such a name is then `./<name>`. The folder and `watches` in it must be the user's alone (`mkdir -m 700`). `watch ls` lists these files too, with `"state": "new"` for one that never ran, and `allowed` where the file's content was allowed with `watch allow`.
+
+`watch verify <file or name>` reads the page once without `where`, prints the dry run's lines and a `verified` line, and exits with 1 unless every trigger found an element and one element has a value for every field (a file's `verify` can say how many elements and which fields). `watch verify --all` does that for every watch of the home folder. `watch templates` lists templates (watch files with `${param}` in their address or in a `where`), and `watch new <name> --from <template> --param name=value` makes a watch file from one in the home folder.
 
 ## What came while it was away
 

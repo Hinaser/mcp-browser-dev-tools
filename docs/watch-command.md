@@ -37,7 +37,7 @@ A JSON object in a plain file of at most 64 KB:
 
 The watcher reads its page and answers its dialogs so that they do not block it: an `alert` is closed, a `confirm` or a `prompt` is dismissed, and a page that asks before it is left is let go. (Another program attached to the same tab answers dialogs for itself, and may answer first.)
 
-`url` and `triggers` are required. `afterGap` and `on` are the command's own, and so are `match` in a trigger's field and `on` in a trigger ([A trigger's own program](#a-triggers-own-program)) ([What came while it was away](#what-came-while-it-was-away), [Running a program](#running-a-program)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
+`url` and `triggers` are required. `afterGap` and `on` are the command's own, and so are `match` in a trigger's field and `on` in a trigger ([A trigger's own program](#a-triggers-own-program)), `verify` ([Checking a watch against its page](#checking-a-watch-against-its-page)) and `from` ([Templates](#templates)) ([What came while it was away](#what-came-while-it-was-away), [Running a program](#running-a-program)). The other fields are those of the `watch` tool with `"tab": "own"`, with the same rules and defaults: what is on the page when the watch is armed is the baseline and is not reported, `ready` is waited for before that and takes no `expression`, and `urlPrefix` keeps the readings to part of a site. Any other field is refused, so a misspelt one is not silently ignored.
 
 ## The home folder
 
@@ -59,6 +59,85 @@ mcp-browser-dev-tools watch mail
 - No folder of the working directory is looked into for a name. A watch file that comes with a repository is run by its path, which says where it comes from. A watch file is `<name>.json` in exactly that spelling, a plain file or a link to one.
 - The names Windows keeps for devices (`con`, `prn`, `aux`, `nul`, `com0` to `com9`, `lpt0` to `lpt9`) are not looked up, on any system.
 - Nothing read from a page is written into the home folder, and neither is anything of the browser's profile. What the command keeps for a name (its lock, the keys it has seen, what was allowed) stays in the [state directory](#names-and-what-is-kept-on-disk).
+
+## Checking a watch against its page
+
+A watch file for a site you do not run breaks when the site changes its markup, and breaks quietly: a field reads nothing, a `where` on it never holds, and the watcher goes on reporting nothing. `watch verify` says so:
+
+```sh
+mcp-browser-dev-tools watch verify mail
+mcp-browser-dev-tools watch verify --all
+```
+
+```json
+{"type":"trigger","name":"mail","at":"…","trigger":"mail","read":12,"matched":12,"valuesRead":{"from":12,"subject":0}}
+{"type":"verified","name":"mail","at":"…","ok":false,"failed":[{"trigger":"mail","reason":"no element has a value for each of from, subject"}]}
+```
+
+- It reads the page once, as `--dry-run` does, but **without `where`**: every element the trigger's `items` finds is looked at (the first 500, as in any reading), so a filter that matches nothing today (no mail from that sender) is not taken for a broken watch.
+- For each trigger it expects at least one element, and one element in which every field has a value that is not empty. Elements are told apart for this by every field that is checked, so that one with all of them is not passed over for an earlier one that lacks a field. A file says otherwise with `verify`: `"verify": { "mail": { "minRead": 5, "fields": ["from"] } }` names the triggers that are checked, how many elements each must find, and which fields one element must have; the fields of the trigger's `key` are asked for with them (every field, where it has no `key`). A trigger that `verify` does not name is still one a start must be able to use.
+- It prints the dry run's lines, then one `verified` line with `ok` and, where it failed, `failed`: the trigger and why. For a trigger with a [program of its own](#a-triggers-own-program), each `match` line says what the program would be given, as in a dry run. It exits with 0 when the page was read and nothing failed, with 1 otherwise: also when the page could not be read at all, which is written down as a failed check, and when it was stopped before it had its answer. Nothing is remembered of the page, no step runs, and no program starts. The file is checked as a start checks it, its `where` included.
+- What it found is kept in the state directory, by the watch's name: `watch ls` shows `verified` (`ok`, `at`, `version`), with `"stale": true` when the file has changed since or the result is from another version of the package.
+- `--all` verifies every watch file of the home folder, one after the other, and exits with 1 if any failed, if it was stopped on the way, or if the folder has more files than are looked at (500).
+
+## Templates
+
+A template is a watch file with places for parameters. `watch new` makes a watch file from one:
+
+```sh
+mcp-browser-dev-tools watch templates
+mcp-browser-dev-tools watch new pr-812 --from github-pr-checks --param repo=me/app --param number=812
+mcp-browser-dev-tools watch verify pr-812
+```
+
+Templates are found by name in `templates/` of the home folder, and among those the package comes with (none yet; a template of the home folder stands in for one of the package's of the same name). One elsewhere is given by its path (`--from ./checks.json`): a bare name is never a file of the working directory. `watch templates` prints one JSON line for each: `name`, `description`, `params`, `source` (`"home"` or `"builtin"`), `verified` (when its writer last saw it work, and with which version), and `verifiedHere` (what `watch verify` last found for a watch that was made from it, with `"stale": true` when the template has changed since or the result is from another version of the package). One that cannot be used, or cannot make a watch, is listed with `error`.
+
+A template for the jobs of a GitHub pull request, to save as `~/.mcp-browser-dev-tools/templates/github-pr-checks.json`:
+
+```json
+{
+  "template": {
+    "description": "A job of a GitHub pull request's checks has a result: its name, and how it ended",
+    "params": {
+      "repo": {
+        "description": "the repository, as owner/name",
+        "match": "[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}"
+      },
+      "number": {
+        "description": "the pull request's number",
+        "match": "[1-9][0-9]{0,8}"
+      }
+    },
+    "verified": { "date": "2026-12-13", "version": "0.6.4" }
+  },
+  "url": "https://github.com/${repo}/pull/${number}/checks",
+  "urlPrefix": "https://github.com/${repo}/pull/${number}",
+  "ready": { "selector": "div.checks-list-item" },
+  "readyTimeoutMs": 20000,
+  "triggers": [
+    {
+      "name": "job",
+      "items": "div.checks-list-item",
+      "fields": {
+        "name": { "selector": "a" },
+        "result": { "selector": "svg[aria-label]", "attr": "aria-label" },
+        "job": { "selector": "a", "attr": "href" }
+      },
+      "key": ["job", "result"]
+    }
+  ],
+  "verify": { "job": { "minRead": 1, "fields": ["name", "result", "job"] } }
+}
+```
+
+(It read that page of a public repository on the day it says. A watch reports what its page comes to show: GitHub brings this page up to date by itself for someone who is signed in.)
+
+- `template` describes it: `description`, each parameter with its `description` and `match` (a pattern the whole value must match, as for a [field](#a-triggers-own-program)) and, where it has one, `default`, and `verified`.
+- `${param}` is filled in once, when the watch is made, with what you give. **It may stand only where a value is data:** in `url` and `urlPrefix`, and in the `equals` or `includes` of a `where`. Not in a selector, a field, a step or a name.
+- In an address a value is written as its place takes it: in the host it must be a host name; in the path, the query or after `#` it is percent-encoded (a path keeps its slashes, and cannot hold `.`, `..` or an empty piece). The address that results must lead where the template says: the same scheme and port, and the template's host with the values in their places.
+- **A template names no program and has no step that acts.** It takes no `on`, no `match` and no `afterGap`: what runs, and what you choose, you add to the watch file that was made.
+- `watch new <name>` writes `watches/<name>.json` in the home folder (`--out <file>`: elsewhere), making the folder yours alone if it is not there. The file is a plain watch file that runs by itself, with `from` (the template, its hash and the parameters) and the template's `verify`. It is never written over a file that is there, unless `--replace` is given.
+- `--replace` makes the file again from the template as it is now, and keeps what you added: `afterGap`; the file's `on`, where the triggers are called what they were; and a trigger's own `on` with the patterns of its fields, where the trigger reads the fields it read and tells its items apart as it did. An `on` whose input has changed is dropped, and the command says which; `changed` in its line names the fields of the file that differ from what was there. A file that comes out different has another hash, so a permission kept with `watch allow` is asked for again.
 
 ## Options
 
@@ -206,7 +285,7 @@ watch: a watcher named mail is running. Stop that one first, or give this one an
 
 The name's lock is held by the system for as long as the process lives and is freed when it ends, however it ends, so a watcher that was killed never blocks the next one. `--dry-run` takes no name and can run beside the watcher it rehearses.
 
-The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a lock file `watch/w-<name>.lock` there, and while a watcher runs or has saved keys a folder `watch/w-<name>/` with a record of the running watcher (its process id and start time), the empty file a `watch stop` leaves as its request, and, only with `"afterGap": "fire"`, its saved keys. What [`watch allow`](#keeping-a-permission) recorded is in `watch/allowed.json`, beside its lock: watch names, hashes, and the paths of the programs that were allowed. The saved keys are hashes made with a random secret, `watch/secret`, which is written the first time keys are saved; beside them are the trigger names of your file and a hash of each trigger's definition. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
+The lock lives in the state directory: `~/Library/Application Support/mcp-browser-dev-tools` on macOS, `%LOCALAPPDATA%\mcp-browser-dev-tools` on Windows, `$XDG_STATE_HOME/mcp-browser-dev-tools` or `~/.local/state/mcp-browser-dev-tools` elsewhere, or what `MCP_BROWSER_STATE_DIR` names. Each name has a lock file `watch/w-<name>.lock` there, and while a watcher runs or has saved keys a folder `watch/w-<name>/` with a record of the running watcher (its process id and start time), the empty file a `watch stop` leaves as its request, and, only with `"afterGap": "fire"`, its saved keys. What [`watch allow`](#keeping-a-permission) recorded is in `watch/allowed.json`, beside its lock: watch names, hashes, and the paths of the programs that were allowed. What `watch verify` found is in `watch/verified.json`: watch and template names, hashes, dates. The saved keys are hashes made with a random secret, `watch/secret`, which is written the first time keys are saved; beside them are the trigger names of your file and a hash of each trigger's definition. The folders are made for you alone (mode 0700, files 0600), and a folder that others can write is refused. Nothing of a page is written there: no URL, no selector, no text.
 
 The lock needs a file system that locks files; a home directory on a network share may not. Point `MCP_BROWSER_STATE_DIR` at a local folder then.
 
@@ -220,11 +299,11 @@ mcp-browser-dev-tools watch stop mail
 mcp-browser-dev-tools watch rm mail
 ```
 
-- **`watch ls`** prints one JSON line for each name that has something kept or a watch file in the home folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). At most 500 names are taken from the home folder's watch files, and a notice says when entries were left that were not looked at; a name that is listed for what is kept under it has its `file` all the same. A name with a file in the home folder has `file`, and `allowed` (`["steps"]`, `["exec"]` or both) when the file as it is now was allowed with [`watch allow`](#keeping-a-permission). `state` is `"running"`, `"stopped"`, `"new"` (a watch file in the home folder that never ran, or left nothing), or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
+- **`watch ls`** prints one JSON line for each name that has something kept or a watch file in the home folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). At most 500 names are taken from the home folder's watch files, and a notice says when entries were left that were not looked at; a name that is listed for what is kept under it has its `file` all the same. A name with a file in the home folder has `file`, and `allowed` (`["steps"]`, `["exec"]` or both) when the file as it is now was allowed with [`watch allow`](#keeping-a-permission). `state` is `"running"`, `"stopped"`, `"new"` (a watch that never ran, or left nothing: one with a file in the home folder, or one that only `watch verify` has looked at), or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
 - **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds (longer for a watcher that runs programs: [below](#when-the-watcher-ends)) and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it. It stops whichever watcher holds the name when it asks: under a supervisor that restarts the watcher at once, stop the supervisor.
 - **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays, and so do the watch file and what `watch allow` recorded.
 
-A watch file that is itself called `ls`, `stop`, `rm` or `allow` is given with a path: `watch ./ls`.
+A watch file that is itself called `ls`, `stop`, `rm`, `allow`, `verify`, `templates` or `new` is given with a path: `watch ./ls`.
 
 ## What came while it was away
 

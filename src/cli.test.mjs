@@ -19,6 +19,7 @@ test("parseCliArgs defaults to serve", () => {
     positional: [],
     options: {},
     repeated: [],
+    values: {},
   });
 });
 
@@ -44,6 +45,12 @@ test("parseCliArgs parses positional arguments and flags", () => {
         "no-doctor": true,
       },
       repeated: [],
+      values: {
+        family: ["firefox"],
+        port: ["9222"],
+        "wait-ms": ["2000"],
+        "no-doctor": [true],
+      },
     },
   );
 });
@@ -69,6 +76,11 @@ test("parseCliArgs keeps a value whole, and says which options were given twice"
         empty: "",
       },
       repeated: [],
+      values: {
+        confirm: ["abc=typo"],
+        url: ["https://example.com/?a=b&c=d"],
+        empty: [""],
+      },
     },
   );
   const twice = parseCliArgs([
@@ -84,6 +96,37 @@ test("parseCliArgs keeps a value whole, and says which options were given twice"
   ]);
   assert.deepEqual(twice.options, { "allow-exec": "three", once: true });
   assert.deepEqual(twice.repeated, ["allow-exec", "once"]);
+  // "--" ends the options: what follows is a word, whatever it begins
+  // with.
+  assert.deepEqual(
+    parseCliArgs([
+      "watch",
+      "verify",
+      "--timeout",
+      "30s",
+      "--",
+      "--mail",
+      "--x=1",
+    ]),
+    {
+      command: "watch",
+      positional: ["verify", "--mail", "--x=1"],
+      options: { timeout: "30s" },
+      repeated: [],
+      values: { timeout: ["30s"] },
+    },
+  );
+  // Every value of each, in order, for an option that is meant to be
+  // given several times.
+  assert.deepEqual(twice.values, {
+    "allow-exec": ["one", "two", "three"],
+    once: [true, true],
+  });
+  assert.deepEqual(
+    parseCliArgs(["watch", "new", "pr", "--param", "a=1", "--param=b=2=3"])
+      .values.param,
+    ["a=1", "b=2=3"],
+  );
 });
 
 test("runCli prints usage for top-level --help", async () => {

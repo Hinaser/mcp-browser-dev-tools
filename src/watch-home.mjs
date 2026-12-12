@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, readdir, stat } from "node:fs/promises";
+import { mkdir, open, readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -72,7 +72,7 @@ export function homeWatchesDirectory(root) {
 // Whether a folder of the home folder is there and the user's alone to
 // write: whoever can write there chooses what a name runs. False when it
 // is not there.
-async function usableFolder(directory, platform = process.platform) {
+export async function usableFolder(directory, platform = process.platform) {
   let info;
   try {
     info = await stat(directory);
@@ -205,15 +205,27 @@ export async function listHomeWatches({ root, platform }) {
     !(await usableFolder(root, platform)) ||
     !(await usableFolder(directory, platform))
   ) {
-    return { names: [], fileOf: async () => undefined, more: false };
+    return {
+      names: [],
+      fileOf: async () => undefined,
+      more: false,
+      unreadable: [],
+    };
   }
   const spelled = await spelledNames(directory);
+  // The names whose file could not be looked at: left out of what is
+  // listed, and told to whoever must not take them for absent.
+  const unreadable = [];
   const fileOf = async (name) => {
     if (!files.has(name)) {
       const file = path.join(directory, `${name}.json`);
       files.set(
         name,
-        spelled.includes(name) && (await isWatchFile(file).catch(() => false))
+        spelled.includes(name) &&
+          (await isWatchFile(file).catch(() => {
+            unreadable.push(name);
+            return false;
+          }))
           ? file
           : undefined,
       );
@@ -227,5 +239,19 @@ export async function listHomeWatches({ root, platform }) {
       names.push(spelled[looked]);
     }
   }
-  return { names, fileOf, more: looked < spelled.length };
+  return { names, fileOf, more: looked < spelled.length, unreadable };
+}
+
+// A folder of the home folder, made for the user alone where it is not
+// there: the home folder itself first. One that is there and is not the
+// user's alone is refused, as for reading.
+export async function makeHomeFolder({ root, folder, platform }) {
+  const directory = path.join(root, folder);
+  for (const each of [root, directory]) {
+    await mkdir(each, { recursive: true, mode: 0o700 });
+    if (!(await usableFolder(each, platform))) {
+      throw new WatchHomeUnusable(`${each} could not be made`);
+    }
+  }
+  return directory;
 }

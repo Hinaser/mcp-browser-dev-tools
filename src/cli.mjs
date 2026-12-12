@@ -29,15 +29,27 @@ export function parseCliArgs(argv) {
   // The options that were given more than once: the last one is in
   // options, and a command for which that matters refuses them.
   const repeated = [];
+  // Every value of each option, in order, for an option that is meant
+  // to be given several times (watch new --param).
+  const values = {};
   const set = (key, optionValue) => {
     if (Object.hasOwn(options, key) && !repeated.includes(key)) {
       repeated.push(key);
     }
     options[key] = optionValue;
+    values[key] = [
+      ...(Object.hasOwn(values, key) ? values[key] : []),
+      optionValue,
+    ];
   };
 
   for (let index = 0; index < args.length; index += 1) {
     const value = args[index];
+    if (value === "--") {
+      // What follows is no option, whatever it begins with.
+      positional.push(...args.slice(index + 1));
+      break;
+    }
     if (!value.startsWith("--")) {
       positional.push(value);
       continue;
@@ -61,7 +73,7 @@ export function parseCliArgs(argv) {
     index += 1;
   }
 
-  return { command, positional, options, repeated };
+  return { command, positional, options, repeated, values };
 }
 
 function printUsage() {
@@ -81,6 +93,9 @@ function printUsage() {
       "  watch stop <name>    Ask a running watcher to stop (--now: without waiting for a program it runs)",
       "  watch rm <name>      Remove what is kept for a watch name",
       "  watch allow <file>   Show what a watch file may do, and keep the permission for it (--confirm, --list, --revoke)",
+      "  watch verify <file>  Read the page once and fail unless the watch finds what it expects (--all)",
+      "  watch templates      List the templates a watch file can be made from",
+      "  watch new <name>     Make a watch file from a template (--from, --param name=value, --out, --replace)",
       "  version              Print the package version",
       "  help                 Print usage information",
       "",
@@ -245,7 +260,7 @@ async function runRelay(options) {
 }
 
 export async function runCli(argv = process.argv.slice(2)) {
-  const { command, positional, options, repeated } = parseCliArgs(argv);
+  const { command, positional, options, repeated, values } = parseCliArgs(argv);
 
   if (options.version === true) {
     printVersion();
@@ -279,7 +294,9 @@ export async function runCli(argv = process.argv.slice(2)) {
     case "watch":
       // Its exit code says how the watch ended; by then its tab is closed
       // and its last lines were taken.
-      process.exit(await runWatchCommand({ positional, options, repeated }));
+      process.exit(
+        await runWatchCommand({ positional, options, repeated, values }),
+      );
       return;
     case "version":
     case "-v":
