@@ -1925,6 +1925,50 @@ test("locators, element queries, and settling in a real browser", async (t) => {
     assert.equal(elsewhere.origin, pages.origin);
   });
 
+  await t.test(
+    "a dry reading counts the elements read before where, and each field's values",
+    async () => {
+      const sessionId = await open("/deploy?counts");
+      await manager.evaluate(
+        sessionId,
+        `document.body.insertAdjacentHTML("beforeend", '<p class="c" data-id="1">one</p><p class="c" data-id="">two</p><p class="c">too</p><p class="c" data-id="4" hidden>four</p><p class="c" data-id="1">solo</p><p class="c" data-id="6">six</p>'); 1`,
+      );
+      const triggers = [
+        {
+          name: "c",
+          items: ".c",
+          fields: { id: { attr: "data-id" }, text: {} },
+          where: { text: { includes: "o" } },
+          key: ["id"],
+        },
+      ];
+      const dry = await manager.readTriggers(sessionId, triggers, {
+        origin: pages.origin,
+        counts: true,
+      });
+      // Five shown and read, the hidden one not; an empty attribute is a
+      // value, a missing one is not. where keeps all but six; too has no
+      // id, so it is invalid, and solo has the key of one.
+      assert.equal(dry.triggers[0].read, 5);
+      assert.deepEqual(dry.triggers[0].valuesRead, { id: 4, text: 5 });
+      assert.equal(dry.triggers[0].invalid, 1);
+      assert.deepEqual(
+        dry.triggers[0].items.map(({ fields }) => fields.text),
+        ["one", "two"],
+      );
+      // A live reading is as before: no counts.
+      const live = await manager.readTriggers(sessionId, triggers, {
+        origin: pages.origin,
+      });
+      assert.equal(live.triggers[0].read, undefined);
+      assert.equal(live.triggers[0].valuesRead, undefined);
+      assert.deepEqual(
+        live.triggers[0].items.map(({ fields }) => fields.text),
+        ["one", "two"],
+      );
+    },
+  );
+
   await t.test("run_tabs waits for what a tab's page loads", async () => {
     const result = await call("run_tabs", {
       tabs: [

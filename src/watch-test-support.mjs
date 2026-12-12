@@ -33,11 +33,28 @@ export function tab(items) {
     return {
       documentId: adapter.documentId,
       origin: adapter.origin,
-      triggers: triggers.map(({ name }) => ({
-        name,
-        invalid: 0,
-        items: items(name, reading) ?? [],
-      })),
+      triggers: triggers.map(({ name, fields }) => {
+        const found = items(name, reading) ?? [];
+        return {
+          name,
+          invalid: 0,
+          // A dry run's counts, as if every element read passed where.
+          ...(pin?.counts
+            ? {
+                read: found.length,
+                valuesRead: Object.fromEntries(
+                  Object.keys(fields).map((field) => [
+                    field,
+                    found.filter(
+                      (each) => typeof each.fields[field] === "string",
+                    ).length,
+                  ]),
+                ),
+              }
+            : {}),
+          items: found,
+        };
+      }),
     };
   };
   adapter.readTriggerItem = async (sessionId, ref) => ({

@@ -2099,6 +2099,8 @@ test("a single reading opens a tab of its own, keeps nothing, and leaves no watc
 
   const read = await watches.readOnce(own);
   await sleep(5);
+  // With how many elements were read before where, and how many of them
+  // each field read a value from.
   assert.deepEqual(read, {
     origin: "https://example.com",
     triggers: [
@@ -2108,10 +2110,15 @@ test("a single reading opens a tab of its own, keeps nothing, and leaves no watc
           { key: '["e1"]', fields: { text: "text of e1" } },
           { key: '["e2"]', fields: { text: "text of e2" } },
         ],
+        read: 2,
+        valuesRead: { text: 2 },
       },
-      { name: "none", items: [] },
+      { name: "none", items: [], read: 0, valuesRead: { text: 0 } },
     ],
   });
+  assert.deepEqual(adapter.pins, [
+    { origin: "https://example.com", counts: true },
+  ]);
   assert.deepEqual(adapter.closed, ["own-1"]);
   // No watch is left, no signal was installed, and the places are free.
   assert.deepEqual(watches.list(), { watches: [] });

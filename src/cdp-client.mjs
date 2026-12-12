@@ -1904,6 +1904,8 @@ export class CdpSession {
       // The pin: the page checks it before it reads anything.
       ...(options.origin ? { origin: options.origin } : {}),
       ...(options.urlPrefix ? { urlPrefix: options.urlPrefix } : {}),
+      // A dry run's counts: what was read before where.
+      ...(options.counts ? { counts: true } : {}),
     });
   }
 

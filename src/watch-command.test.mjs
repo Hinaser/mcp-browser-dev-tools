@@ -693,7 +693,13 @@ test("--dry-run prints one reading and ends, with nothing kept and no step run",
       key: '["b1"]',
       fields: { text: "Cookies" },
     },
-    { type: "trigger", trigger: "banner", matched: 1 },
+    {
+      type: "trigger",
+      trigger: "banner",
+      read: 1,
+      matched: 1,
+      valuesRead: { text: 1 },
+    },
     {
       type: "match",
       trigger: "rows",
@@ -706,7 +712,13 @@ test("--dry-run prints one reading and ends, with nothing kept and no step run",
       key: '["e2"]',
       fields: { text: "invoice 43" },
     },
-    { type: "trigger", trigger: "rows", matched: 2 },
+    {
+      type: "trigger",
+      trigger: "rows",
+      read: 2,
+      matched: 2,
+      valuesRead: { text: 2 },
+    },
     { type: "ended", reason: "read" },
   ]);
   assert.equal(run.out.state.lines[0].name, "inbox");
@@ -719,7 +731,11 @@ test("--dry-run prints one reading and ends, with nothing kept and no step run",
   assert.equal(adapter.installed, 0);
   // Pinned as the real watch would be: to the path, since its steps act.
   assert.deepEqual(adapter.pins, [
-    { origin: "https://example.com", urlPrefix: "https://example.com/inbox" },
+    {
+      origin: "https://example.com",
+      urlPrefix: "https://example.com/inbox",
+      counts: true,
+    },
   ]);
 });
 
@@ -755,6 +771,61 @@ test("--dry-run fails on a reading a real start would fail on, and says what it 
   assert.deepEqual(adapter.closed, ["own-1"]);
 });
 
+test("--dry-run says how many elements were read before where, and names a field that read nothing in any", async (t) => {
+  const adapter = tab(() => []);
+  // 19 messages on the page; the from selector finds nothing in them, so
+  // where, which needs from, passes none. The page answers for the fields
+  // it was asked about, and for one it was not: only the file's are kept.
+  adapter.readTriggers = async (sessionId, triggers) => ({
+    documentId: "doc-1",
+    origin: adapter.origin,
+    triggers: triggers.map(({ name }) => ({
+      name,
+      items: [],
+      invalid: 0,
+      read: 19,
+      valuesRead: { from: 0, text: 19, "made\nup": 0 },
+    })),
+  });
+  const messages = {
+    url: "https://example.com/inbox",
+    triggers: [
+      {
+        name: "dm",
+        items: "[data-message-id]",
+        fields: {
+          from: { selector: "[data-name]", attr: "data-name" },
+          text: {},
+          // A name that looks like a selector, with a line break: named
+          // by its place in a notice. The page did not count it.
+          "[data-id]\nwatch inbox: x": { attr: "data-id" },
+        },
+        where: { from: { equals: "sato" } },
+      },
+    ],
+  };
+  const run = await start(t, messages, { "dry-run": true }, { adapter });
+  assert.equal(await run.done, 0);
+  assert.deepEqual(bare(run.out.state.lines), [
+    {
+      type: "trigger",
+      trigger: "dm",
+      read: 19,
+      matched: 0,
+      valuesRead: { from: 0, text: 19, "[data-id]\nwatch inbox: x": 0 },
+    },
+    { type: "ended", reason: "read" },
+  ]);
+  assert.deepEqual(
+    run.notices.filter((line) => /read nothing/.test(line)),
+    [
+      "watch inbox: field from of trigger dm read nothing in any of the 19 items: check its selector and attr\n",
+      "watch inbox: field 3 of trigger dm read nothing in any of the 19 items: check its selector and attr\n",
+    ],
+  );
+  assert.doesNotMatch(run.notices.join(""), /data-id|made/);
+});
+
 test("--dry-run with no matches is not a failure, and leaves out a line that is too large", async (t) => {
   const adapter = tab((name) =>
     name === "rows"
@@ -769,9 +840,22 @@ test("--dry-run with no matches is not a failure, and leaves out a line that is 
   );
   assert.equal(await run.done, 0);
   assert.deepEqual(bare(run.out.state.lines, ["fields"]), [
-    { type: "trigger", trigger: "none", matched: 0 },
+    {
+      type: "trigger",
+      trigger: "none",
+      read: 0,
+      matched: 0,
+      valuesRead: { text: 0 },
+    },
     { type: "match", trigger: "rows", key: '["e2"]' },
-    { type: "trigger", trigger: "rows", matched: 2, tooLarge: 1 },
+    {
+      type: "trigger",
+      trigger: "rows",
+      read: 2,
+      matched: 2,
+      valuesRead: { text: 2 },
+      tooLarge: 1,
+    },
     { type: "ended", reason: "read" },
   ]);
 });
@@ -991,9 +1075,14 @@ test("a trigger the file changed starts fresh, and the others go on", async (t) 
   );
 
   // rows reads other elements now: its saved keys mean nothing for them.
+  // flags is new, and reports what is there at a start.
   const changed = {
     ...two,
-    triggers: [{ name: "rows", items: ".line" }, two.triggers[1]],
+    triggers: [
+      { name: "rows", items: ".line" },
+      two.triggers[1],
+      { name: "flags", items: ".flag", existing: "fire" },
+    ],
   };
   const second = await start(
     t,
@@ -1001,7 +1090,9 @@ test("a trigger the file changed starts fresh, and the others go on", async (t) 
     {},
     {
       stateDir,
-      adapter: tab((name) => [item(name === "rows" ? "e1" : "n1")]),
+      adapter: tab((name) =>
+        name === "flags" ? [] : [item(name === "rows" ? "e1" : "n1")],
+      ),
     },
   );
   // Armed first, however long that takes on a slow machine.
@@ -1009,9 +1100,13 @@ test("a trigger the file changed starts fresh, and the others go on", async (t) 
   await sleep(60);
   second.signal();
   assert.equal(await second.done, 0);
-  assert.match(
-    second.notices.join(""),
-    /watch inbox: starting fresh, by existing, for rows:/,
+  // One line for each, saying what it does with what is there now.
+  assert.deepEqual(
+    second.notices.filter((line) => /fresh/.test(line)),
+    [
+      "watch inbox: trigger rows starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): what is on the page now is its baseline and is not reported\n",
+      "watch inbox: trigger flags starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): what is on the page now is reported, as at a first start\n",
+    ],
   );
   // rows took what is there as its baseline; notes resumed, and n1 came
   // while it was away.
@@ -1243,7 +1338,7 @@ test("a trigger keeps its saved keys when another trigger starts to act", async 
   assert.deepEqual(second.out.state.lines[0].resumed, ["rows"]);
   assert.match(
     second.notices.join(""),
-    /starting fresh, by existing, for banner:/,
+    /trigger banner starts fresh, because it is new in the watch file .*: what is on the page now is its baseline and is not reported/,
   );
 });
 

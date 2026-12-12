@@ -508,12 +508,15 @@ async function writeReading(read, { name, stamp, write, maxBytes }) {
         return false;
       }
     }
-    const { name: triggerName, items, ...noted } = trigger;
+    const { name: triggerName, items, read: count, ...noted } = trigger;
     const taken = await write({
       type: "trigger",
       name,
       at: stamp(),
       trigger: triggerName,
+      // How many elements were read, before where, and how many of them
+      // passed it, one per key.
+      ...(count !== undefined ? { read: count } : {}),
       matched: items.length,
       ...noted,
       ...(tooLarge ? { tooLarge } : {}),
@@ -523,6 +526,33 @@ async function writeReading(read, { name, stamp, write, maxBytes }) {
     }
   }
   return true;
+}
+
+// The fields of a reading's triggers that read no value from any of the
+// elements read, though there were some: a selector or attr that finds
+// nothing on this page. A field is named in a notice only if its name is
+// plain; any other by its place among the trigger's fields, so that
+// nothing like a selector, and no line break, is written there.
+const PLAIN_FIELD = /^[A-Za-z0-9_-]{1,64}$/;
+function emptyFields(read) {
+  return read.triggers.flatMap((trigger) =>
+    trigger.read > 0
+      ? Object.entries(trigger.valuesRead ?? {}).flatMap(
+          ([field, count], index) =>
+            count === 0
+              ? [
+                  {
+                    trigger: trigger.name,
+                    field: PLAIN_FIELD.test(field)
+                      ? `field ${field}`
+                      : `field ${index + 1}`,
+                    read: trigger.read,
+                  },
+                ]
+              : [],
+        )
+      : [],
+  );
 }
 
 // What would fail a real start on this reading: a trigger whose items
@@ -817,9 +847,18 @@ export async function runWatchCommand({
           { cause: error },
         );
       }
-      if (remembered.fresh.length > 0) {
+      // One line for each trigger that does not go on from saved keys,
+      // saying what it does with what is on the page now.
+      for (const name of remembered.fresh) {
+        const reports =
+          prepared.triggers.find((trigger) => trigger.name === name)
+            ?.existing === "fire";
         notice(
-          `watch ${plan.name}: starting fresh, by existing, for ${remembered.fresh.join(", ")}: new in the watch file, or what their keys mean was changed`,
+          `watch ${plan.name}: trigger ${name} starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): ${
+            reports
+              ? "what is on the page now is reported, as at a first start"
+              : "what is on the page now is its baseline and is not reported"
+          }`,
         );
       }
     }
@@ -1221,6 +1260,11 @@ export async function runWatchCommand({
         maxBytes: registry.limits.eventBytes,
       });
       if (written) {
+        for (const empty of emptyFields(read)) {
+          notice(
+            `watch ${name}: ${empty.field} of trigger ${empty.trigger} read nothing in any of the ${empty.read} item${empty.read === 1 ? "" : "s"}: check its selector and attr`,
+          );
+        }
         finish(
           "read",
           read.triggers.some(unusable) ? WATCH_EXIT.failed : WATCH_EXIT.ok,

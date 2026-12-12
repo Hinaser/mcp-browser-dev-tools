@@ -913,7 +913,7 @@ export class WatchRegistry {
                 where,
                 key,
               })),
-              { origin, ...(urlPrefix ? { urlPrefix } : {}) },
+              { origin, ...(urlPrefix ? { urlPrefix } : {}), counts: true },
             ),
           ),
           this.limits.readTimeoutMs,
@@ -935,15 +935,41 @@ export class WatchRegistry {
           origin,
           ...(urlPrefix ? { urlPrefix } : {}),
           // What the reading kept of each trigger: the items that pass
-          // where, one per key, without the refs they were read through.
-          triggers: triggers.map(({ name: trigger }, index) => {
+          // where, one per key, without the refs they were read through;
+          // and how many elements it read before where, and for each field
+          // how many of them it read a value from.
+          triggers: triggers.map(({ name: trigger, fields }, index) => {
             const read = reading.triggers[index] ?? {};
+            // A count as the page gave it, if it is one, and no more than
+            // the elements read; the field names are the file's, not the
+            // page's.
+            const count = (value, most = Number.MAX_SAFE_INTEGER) =>
+              Number.isSafeInteger(value) && value >= 0
+                ? Math.min(value, most)
+                : 0;
+            const readCount = count(read.read);
             return {
               name: trigger,
               items: (read.items ?? []).map(({ key, fields }) => ({
                 key,
                 fields,
               })),
+              ...(read.read !== undefined
+                ? {
+                    read: readCount,
+                    valuesRead: Object.fromEntries(
+                      Object.keys(fields).map((field) => [
+                        field,
+                        count(
+                          Object.hasOwn(read.valuesRead ?? {}, field)
+                            ? read.valuesRead[field]
+                            : undefined,
+                          readCount,
+                        ),
+                      ]),
+                    ),
+                  }
+                : {}),
               ...(read.invalid ? { invalid: read.invalid } : {}),
               ...(read.truncated ? { truncated: true } : {}),
               ...(read.error ? { error: read.error } : {}),

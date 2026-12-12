@@ -2671,7 +2671,8 @@ export function pageScript(payload) {
 
   // Whether an item passes the trigger's where, and its key: the values of
   // the key fields, or "presence" when any item counts as the same one. An
-  // item missing a key field is invalid.
+  // item missing a key field is invalid. values are the fields as read,
+  // before where.
   function triggerItemState(element, trigger) {
     const { values, error } = readItemFields(element, trigger.fields);
     if (error) {
@@ -2686,22 +2687,35 @@ export function pageScript(payload) {
       );
     });
     if (!passes) {
-      return { passes: false };
+      return { passes: false, values };
     }
     if (trigger.key === "presence") {
-      return { passes: true, fields: clipFields(values), key: "presence" };
+      return {
+        passes: true,
+        fields: clipFields(values),
+        key: "presence",
+        values,
+      };
     }
     const parts = trigger.key.map((name) => values[name]);
     if (parts.some((part) => part === null)) {
-      return { passes: true, invalid: true };
+      return { passes: true, invalid: true, values };
     }
-    return { passes: true, fields: clipFields(values), key: triggerKey(parts) };
+    return {
+      passes: true,
+      fields: clipFields(values),
+      key: triggerKey(parts),
+      values,
+    };
   }
 
   // One reading: for each trigger, the items that pass its where, one per
   // key (the first in document order), each with a ref the server acts
   // through. truncated says that more elements matched than were read, so
-  // a key missing from the list is not known to be gone.
+  // a key missing from the list is not known to be gone. With counts, also
+  // how many elements were read, before where, and for each field how many
+  // of them it read a value from: a selector that finds nothing shows
+  // there, where where would hide it.
   // Whether this page is one the reading is pinned to: its origin, and
   // with urlPrefix the start of its URL.
   function outsidePin(pin = payload) {
@@ -2746,10 +2760,24 @@ export function pageScript(payload) {
       const items = [];
       const keys = new Set();
       let invalid = 0;
-      for (const element of shown.slice(0, TRIGGER_ITEM_LIMIT)) {
+      const read = shown.slice(0, TRIGGER_ITEM_LIMIT);
+      // Counted only for a dry run: a live watch reads as before.
+      const valuesRead = payload.counts
+        ? Object.fromEntries(
+            Object.keys(trigger.fields).map((name) => [name, 0]),
+          )
+        : {};
+      for (const element of read) {
         const state = triggerItemState(element, trigger);
         if (state.error) {
           return { name: trigger.name, error: state.error, items: [] };
+        }
+        if (payload.counts) {
+          for (const name of Object.keys(valuesRead)) {
+            if (state.values[name] !== null) {
+              valuesRead[name] += 1;
+            }
+          }
         }
         if (!state.passes) {
           continue;
@@ -2771,6 +2799,7 @@ export function pageScript(payload) {
         name: trigger.name,
         invalid,
         truncated: shown.length > TRIGGER_ITEM_LIMIT,
+        ...(payload.counts ? { read: read.length, valuesRead } : {}),
         items,
       };
     });

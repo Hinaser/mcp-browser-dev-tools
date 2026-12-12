@@ -63,12 +63,13 @@ mcp-browser-dev-tools watch mail.json --dry-run
 
 ```json
 {"type":"match","name":"mail","at":"…","trigger":"mail","key":"[\"billing@shop.example\"]","fields":{"from":"billing@shop.example"}}
-{"type":"trigger","name":"mail","at":"…","trigger":"mail","matched":1}
+{"type":"trigger","name":"mail","at":"…","trigger":"mail","read":12,"matched":1,"valuesRead":{"from":12}}
 {"type":"ended","name":"mail","at":"…","reason":"read"}
 ```
 
 - A `match` line is an item as a watch would see it now: its `fields`, and the `key` it is told apart by. Items that pass `where` and have the same key are one item, and print one line: if two rows that should be told apart share a line, the trigger needs another `key`.
-- A `trigger` line follows each trigger's items, with `matched`, and where they apply `invalid` (items with no value for a key field), `truncated` (more than 500 matched), `tooLarge` (lines over 32 KB that were left out) and `error` (the selector cannot be used).
+- A `trigger` line follows each trigger's items, with `read` (how many elements `items` found and read, before `where`: shown ones only, at most 500), `matched` (the items of those that pass `where`, one per key), `valuesRead` (for each field, how many of the elements read gave it a value; an empty text is a value), and where they apply `invalid` (items with no value for a key field), `truncated` (more than 500 matched), `tooLarge` (lines over 32 KB that were left out) and `error` (the selector cannot be used). A line with `error` has no `read` or `valuesRead`.
+- With no matches, `"read":0` is an `items` selector that finds nothing shown; `read` above 0 means the items were left out, by `where` or, with `invalid`, for a key field with no value. When `read` is above 0, a field with `0` in `valuesRead` read nothing in any element read, and a notice on stderr names it: its `selector` or `attr` probably finds nothing on this page (with `truncated`, only the first 500 were read), so a `where` on it never holds, and a `key` on it makes every item invalid.
 - Nothing is remembered and no step runs, so a file whose steps act needs no `--allow-steps` here, and nothing is clicked.
 - It exits with 0 when the page was read and every trigger could be used, also with no matches; with 1 when a trigger has an `error`, or all its matches lack a key field, which is what would stop a real start too.
 - `--timeout` and a signal end it as they end a watch. `--once`, `--heartbeat`, `--reconnect`, `--exit-with-pid` and `--exit-on-fault` do not go with it.
