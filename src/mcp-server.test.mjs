@@ -11,6 +11,7 @@ import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { PACKAGE_VERSION } from "./package-info.mjs";
 import { TOOL_GROUPS } from "./tool-sets.mjs";
+import { backgroundRun, watchCommand } from "./tools/watch-tools.mjs";
 import {
   callRunSteps,
   callTool,
@@ -1876,8 +1877,11 @@ test("the default core tool set stays within its size budget", async () => {
     // out and how it shows a cut, that take_screenshot replaces a file only
     // with overwrite, and which more_tools calls change nothing. sessionId
     // stays undescribed: in 17 tools it would cost about 800 characters to
-    // repeat what attach_tab already says.
-    JSON.stringify(tools).length <= 20_600,
+    // repeat what attach_tab already says. And to 20,660 for wait_for's
+    // pointer to the watch tool (78): an agent asked to say when something
+    // happens, without holding the session, looked for it among the listed
+    // tools and concluded that the server could only wait in a call.
+    JSON.stringify(tools).length <= 20_660,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -1903,6 +1907,19 @@ test("the tool definitions and instructions stay within their size budget", asyn
     })
   ).result;
 
+  // The watch tool names its command by the full paths of this install,
+  // which are as long as the machine makes them: measured as if they were
+  // the command's name, on Linux.
+  const listed = JSON.stringify(tools).replace(
+    JSON.stringify(backgroundRun(watchCommand(), server.config)).slice(1, -1),
+    JSON.stringify(
+      backgroundRun(
+        { line: "mcp-browser-dev-tools watch" },
+        server.config,
+        "linux",
+      ),
+    ).slice(1, -1),
+  );
   assert.ok(
     // Raised from 27,850 for run_steps' handlers and its watch step, as
     // above, and from 28,250 for the watch group (watch, unwatch,
@@ -1916,9 +1933,11 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // set to list everything pays for them.
     // And to 34,000 for the annotations and descriptions above (2,966
     // with every tool listed), and to 34,650 for the six descriptions
-    // above (631 here, as more_tools is not in this list).
-    JSON.stringify(tools).length <= 34_650,
-    `tool definitions are ${JSON.stringify(tools).length} characters`,
+    // above (631 here, as more_tools is not in this list). And to 34,710
+    // for wait_for's pointer to the watch tool (78) and for the watch
+    // tool's saying that its command is this server's (22).
+    listed.length <= 34_715,
+    `tool definitions are ${listed.length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.
   assert.ok(instructions.length <= 150);

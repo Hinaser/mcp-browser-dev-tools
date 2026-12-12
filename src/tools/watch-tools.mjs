@@ -1,4 +1,8 @@
+import process from "node:process";
+import { fileURLToPath } from "node:url";
+
 import { requestedBrowserFamily } from "../browser-requests.mjs";
+import { isLoopbackHost, normalizeBaseUrl } from "../config.mjs";
 import { validateValue } from "../json-schema.mjs";
 import { conditionSchema, emptyObjectSchema } from "../tool-schemas.mjs";
 import {
@@ -9,11 +13,98 @@ import {
 
 const READY_SCHEMA = conditionSchema({ expression: false });
 
+// The watch command of this very install: this node and this package's
+// cli.mjs, by their full paths. A server started by npx, or by a client
+// with its own PATH, is often not on the PATH of the shell an agent runs
+// commands in, and npx there may fetch another version. A client that
+// runs the server in its own Electron app gives an execPath that starts
+// the app, not node: plain node is named then, which must be on the PATH.
+// line is the command as one line to paste, or null where no one line is
+// literal in every shell it may go to.
+export function watchCommand({
+  execPath = process.execPath,
+  cliPath = fileURLToPath(new URL("../../cli.mjs", import.meta.url)),
+  platform = process.platform,
+  electron = process.versions.electron !== undefined,
+} = {}) {
+  const parts = [electron ? "node" : execPath, cliPath, "watch"];
+  const plain = (part) => /^[\w./:@+=,-]+$/.test(part);
+  if (platform !== "win32") {
+    return {
+      parts,
+      line: parts
+        .map((part) =>
+          plain(part) ? part : `'${part.replaceAll("'", "'\\''")}'`,
+        )
+        .join(" "),
+    };
+  }
+  // Double quotes, for the spaces and for the backslashes, which Git Bash
+  // takes as escapes outside quotes. Inside them Git Bash and PowerShell
+  // still expand $ and `, cmd expands % and !, Git Bash takes \\ as one
+  // backslash, and PowerShell takes curly double quotes as quotes: a path
+  // with any of those has no one line.
+  if (parts.some((part) => /[$`%!"\u201c\u201d\u201e]|\\\\/.test(part))) {
+    return { parts, line: null };
+  }
+  return {
+    parts,
+    line: parts.map((part) => (plain(part) ? part : `"${part}"`)).join(" "),
+  };
+}
+
+// How the watch tool's description says to run that command, with the
+// browser settings of this server where they are not the defaults: the
+// command takes them from its own environment, which is the agent's
+// shell's, not this server's. An endpoint is written out only if it is a
+// bare http(s) address on this machine: no user name or password, path,
+// query or fragment, any of which may hold a token. One on another
+// machine also needs the permission this server was given for it.
+export function backgroundRun(command, config, platform = process.platform) {
+  const run = command.line
+    ? `${command.line} <file>`
+    : `the program ${command.parts[0]} with the arguments ${command.parts[1]} watch <file>, quoted for your shell`;
+  const settings = [];
+  // A Firefox server does not use CDP_BASE_URL, so it says nothing of it.
+  if (
+    config.browserFamily !== "firefox" &&
+    config.cdpBaseUrl !== normalizeBaseUrl()
+  ) {
+    const url = URL.parse(config.cdpBaseUrl);
+    const bare =
+      url !== null &&
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password &&
+      url.pathname === "/" &&
+      !url.search &&
+      !url.hash;
+    settings.push(
+      bare && isLoopbackHost(url.hostname)
+        ? `CDP_BASE_URL=${url.origin}`
+        : "CDP_BASE_URL as this server has it",
+    );
+    if (config.allowRemoteEndpoints && !(url && isLoopbackHost(url.hostname))) {
+      settings.push("MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1");
+    }
+  }
+  if (config.browserFamily === "edge") {
+    settings.push("MCP_BROWSER_FAMILY=edge");
+  }
+  return [
+    run,
+    " (same triggers, own tab), as a background command",
+    settings.length ? ` with ${settings.join(" and ")} in its environment` : "",
+    command.line && platform === "win32" ? ", & before it in PowerShell" : "",
+    config.browserFamily === "firefox" ? "; it needs Chrome or Edge" : "",
+  ].join("");
+}
+
 // Watches that outlive a call (see watches.mjs). They read a tab and queue
 // what fires, and run no command. One is used up by its first item unless
 // it is armed with once: false. One armed with reactions: "act" on a tab
 // of its own also acts inside the items that fire.
-export function watchTools(server) {
+export function watchTools(server, { command = watchCommand() } = {}) {
   const watches = server.watches;
   return [
     [
@@ -22,7 +113,10 @@ export function watchTools(server) {
         definition: {
           name: "watch",
           description:
-            'Watch a tab across calls for an item to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read (unless reactions), when it changes; fields are page text. Its first item uses the watch up (ended "once"); once: false keeps it reporting every new item, which arming again does not: that misses what came in between. Also ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet. To be told between calls, run "mcp-browser-dev-tools watch <file>" (same triggers, own tab) as a background command: a JSON line per event; its --help shows the file.',
+            // The last sentence names the command by where it is: see
+            // watchCommand and backgroundRun.
+            'Watch a tab across calls for an item to appear, such as a new row. Arm: {name, tab: "attached", triggers: [{name, items: selector, fields: {subject: {selector: ".subject"}}, where: {subject: {includes: "invoice"}}}], ready: {selector: ".list"}} takes what is there as the baseline and returns a cursor; tab: "own" with url opens a background tab for the watch and closes it when the watch ends. Pull: {since: cursor, timeoutMs} returns the next event, waiting for one: a trigger that fired with its fields, a fault, dropped, or ended. Pass the returned cursor as since in the next pull: that acknowledges the event, which is returned again until then. The page is only read (unless reactions), when it changes; fields are page text. Its first item uses the watch up (ended "once"); once: false keeps it reporting every new item, which arming again does not: that misses what came in between. Also ends after 10 minutes without a pull, or with unwatch. Give ready (wait_for fields) when the items may not have rendered yet. To be told between calls, run this server\'s watch command, ' +
+            `${backgroundRun(command, server.config)}: a JSON line per event; --help shows the file.`,
           inputSchema: {
             type: "object",
             properties: {

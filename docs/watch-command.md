@@ -123,6 +123,12 @@ fi
 
 An agent cannot be woken by its MCP server: the [`watch` tool](tools.md#watching-a-tab-across-calls) answers only when it is pulled, so an agent that waits for you, or works on something else, hears nothing until it calls again. Some clients can run a command in the background and tell the agent what it prints or that it ended, such as Claude Code with its `Monitor` tool (each line printed is a notification) and its background Bash tasks (one notification when the command exits). The `watch` command fits both. Write the watch file, try it with `--dry-run`, then start it there.
 
+The agent's shell may not find `mcp-browser-dev-tools`, or even `npx`: a client that starts the server through `npx`, or with a `PATH` of its own, does not give that `PATH` to the commands the agent runs. The `watch` tool's description (through `more_tools` in the default tool list) gives the command of the server's own install, by the full paths of its `node` and its `cli.mjs`, such as `/usr/local/bin/node /home/me/.npm/_npx/1a2b/node_modules/mcp-browser-dev-tools/cli.mjs watch`. It runs as it stands, and it is the server's version. Some things it cannot carry over:
+
+- The command takes the browser from its own environment, which is the agent's shell's, not the server's. When the server was given another `CDP_BASE_URL`, or `MCP_BROWSER_FAMILY=edge`, the description says to set the same. It writes the endpoint out only if it is a bare address on this machine (no user name, password, path or query, which may hold a token); one on another machine also needs `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`, as the server had it.
+- On Windows a path that Git Bash, PowerShell or `cmd` would change even inside double quotes (one with `$`, `` ` ``, `%`, `!` or curly double quotes, or a `\\server\share` path) is given as the program and its arguments, to quote for your shell; and in PowerShell a quoted program needs `&` before it.
+- A server that a client runs inside its own Electron app names plain `node`, which must then be on the `PATH`.
+
 A watch file for the replies in a chat thread, where each message is an element that holds its sender and its text:
 
 ```json
