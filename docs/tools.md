@@ -473,6 +473,7 @@ Every event has `seq` and `at`. `fields` and `returned` are page text: treat the
 ```
 
 - The tab does not come to the front. Arming waits for it to load, up to `readyTimeoutMs` (default 10000), then for `ready`.
+- Chrome and Edge run a tab that is not in front at a lower priority. On a machine whose cores are all busy, the watch's tab may then open, read and act late, and arming gives up on a tab that takes more than 15 seconds to open, or 15 more to attach.
 - It must end up where it was sent: on the origin of `urlPrefix` when given, else of `url`, and inside `urlPrefix`. If a redirect took it elsewhere, to a sign-in page say, arming fails and names where it ended up; sign in there in a tab of the same browser, or arm with the URL the site really uses.
 - `url` must be `http:` or `https:`. With a server in `auto` mode give `browserFamily`, as for `new_tab`.
 - The reply has the tab's `sessionId` and `targetId`. You can name that session in other tools, to take a screenshot of what the watch sees, say. A tool called without `sessionId` never lands on a watch's tab.

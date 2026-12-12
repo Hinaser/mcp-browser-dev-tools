@@ -50,7 +50,12 @@ function removeWorkDir(workDir) {
 }
 
 // A throwaway headless Chrome with its own profile on a free port, never
-// a browser someone is using.
+// a browser someone is using. Chrome gives the process of a tab that is
+// not in front a lower priority; on a machine whose cores are all busy it
+// then gets next to no time, and a watch's tab in the background cannot be
+// attached or read within the server's limits. Its page is still hidden,
+// with its timers slowed, as in any browser; only its priority is not
+// lowered.
 async function startChrome(executable, port, profile) {
   const chrome = spawn(
     executable,
@@ -60,6 +65,7 @@ async function startChrome(executable, port, profile) {
       `--user-data-dir=${profile}`,
       "--no-first-run",
       "--no-default-browser-check",
+      "--disable-renderer-backgrounding",
       "--window-size=1280,800",
       "about:blank",
     ],
@@ -400,6 +406,16 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   };
   const evaluate = async (sessionId, expression) =>
     (await call("evaluate_js", { sessionId, expression })).result;
+  // A watch test that fails before its unwatch would leave its watch
+  // reading, and listed for the tests after it.
+  const unwatchAfter = (subtest, name) =>
+    subtest.after(() =>
+      Promise.resolve(callTool(server, "unwatch", { name })).catch(() => {}),
+    );
+  const listedWatch = async (name) =>
+    (await call("list_watches", {})).watches.find(
+      (watch) => watch.name === name,
+    );
 
   await t.test(
     "attach_tab finds a tab by url and returns its snapshot",
@@ -1373,7 +1389,8 @@ test("locators, element queries, and settling in a real browser", async (t) => {
 
   await t.test(
     "the watch tool reports new items across calls, reloads and other sites",
-    async () => {
+    async (subtest) => {
+      unwatchAfter(subtest, "rows");
       const sessionId = await open("/deploy?watched");
       const session = manager.getSession(sessionId);
       const addRow = (text) =>
@@ -1431,7 +1448,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         timeoutMs: 700,
       });
       assert.equal(away.timedOut, true);
-      assert.equal((await call("list_watches", {})).watches[0].state, "away");
+      assert.equal((await listedWatch("rows")).state, "away");
 
       // Back, it goes on.
       await call("navigate", { sessionId, url: `${pages.origin}/deploy` });
@@ -1441,10 +1458,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         timeoutMs: 8000,
       });
       assert.deepEqual(third.event.fields, { text: "invoice 44" });
-      assert.equal(
-        (await call("list_watches", {})).watches[0].state,
-        "watching",
-      );
+      assert.equal((await listedWatch("rows")).state, "watching");
 
       // Unwatched, nothing of it is left in the tab.
       assert.equal(session.changeWatches.size, 1);
@@ -1456,7 +1470,8 @@ test("locators, element queries, and settling in a real browser", async (t) => {
 
   await t.test(
     "a watch armed with nothing more is used up by its first item, and its own tab is closed",
-    async () => {
+    async (subtest) => {
+      unwatchAfter(subtest, "single");
       const armed = await call("watch", {
         name: "single",
         tab: "own",
@@ -1504,7 +1519,8 @@ test("locators, element queries, and settling in a real browser", async (t) => {
 
   await t.test(
     "a watch opens a tab of its own, reads it while it is in the background, and closes it",
-    async () => {
+    async (subtest) => {
+      unwatchAfter(subtest, "own");
       // The tab the agent works in.
       const front = await open("/team?front");
       const armed = await call("watch", {
@@ -1552,7 +1568,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         url: `${pages.origin}/team`,
       });
       await new Promise((resolve) => setTimeout(resolve, 700));
-      const [watch] = (await call("list_watches", {})).watches;
+      const watch = await listedWatch("own");
       assert.equal(watch.state, "away");
       assert.equal(watch.tab, "own");
 
@@ -1565,7 +1581,8 @@ test("locators, element queries, and settling in a real browser", async (t) => {
 
   await t.test(
     "a watch that acts clicks in its own tab, which stays behind the one in front",
-    async () => {
+    async (subtest) => {
+      unwatchAfter(subtest, "acting");
       const front = await open("/team?acting");
       const shown = (sessionId) =>
         evaluate(
@@ -1619,7 +1636,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         "0 true",
       );
       assert.equal(await shown(front), frontBefore);
-      const [listed] = (await call("list_watches", {})).watches;
+      const listed = await listedWatch("acting");
       assert.equal(listed.reactions, "act");
       assert.equal(listed.handled, 1);
 
@@ -1743,7 +1760,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
 
   await t.test(
     "a watch that acts on a tab you attached acts between calls, inside its pin, and leaves your own calls as they were",
-    async () => {
+    async (subtest) => {
       // The watched tab is opened first, so it is not the one in front.
       const sessionId = await open("/deploy?attached=1#here");
       await open("/team?front-of-attached");
@@ -1782,6 +1799,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         }),
         browserAdapter: manager,
       });
+      subtest.after(() => allowing.watches.closeAll());
       const on = async (name, args) => {
         const response = await callTool(allowing, name, args);
         assert.equal(
@@ -1871,7 +1889,6 @@ test("locators, element queries, and settling in a real browser", async (t) => {
         true,
       );
       assert.equal(await inPage("window.stayed"), 2);
-      await allowing.watches.closeAll();
     },
   );
 

@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Changed
+
+- The tool reference says that Chrome and Edge run a watch's own tab, which is not in front, at a lower priority: on a machine whose cores are all busy it may open, read and act late, and arming gives up on a tab that takes more than 15 seconds to open, or 15 more to attach. See [Watching a Tab Across Calls](docs/tools.md#watching-a-tab-across-calls).
+
 ## [0.6.3] - 2026-12-11
 
 What an action changed keeps more of its text, `text=` and `name=` act on
