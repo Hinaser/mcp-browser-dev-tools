@@ -77,6 +77,9 @@ test("the watch command watches a page in a real browser", async (t) => {
         `--user-data-dir=${path.join(workDir, "profile")}`,
         "--no-first-run",
         "--no-default-browser-check",
+        // As in page-features.browser.test.mjs: the watch's own tab is not
+        // starved on a busy machine.
+        "--disable-renderer-backgrounding",
         "about:blank",
       ],
       { stdio: "ignore" },
