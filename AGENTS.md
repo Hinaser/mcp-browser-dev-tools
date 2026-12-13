@@ -52,6 +52,7 @@ Version-controlled ruleset definitions live in `.github/rulesets/`.
 
 - Public docs: `README.md`, `CHANGELOG.md`, `docs/tools.md`, `docs/configuration.md`, `docs/architecture.md`, `docs/setup.md`, `docs/repository-settings.md`, `PUBLISHING.md`
 - Maintainer scripts: `scripts/`
+- Watch collection: `docs/collection/` holds watch templates that people send in by pull request (not in the npm package; `docs/collection/README.md` is their guide), and `scripts/collection.mjs` makes `docs/collection.html` and its Japanese and Chinese versions from them and from `templates/`; `scripts/collection.test.mjs` gives every file to the package's own template reader and refuses a page that is not what the script makes, so run the script after changing a template in either folder
 - Agent skill for the watcher: `skills/browser-watch/` (not in the npm package; `src/skill.test.mjs` gives every example in it to the server's own checks, so change the skill with the feature)
 - Example program for `on` in a watch file: `examples/watch-notify/` (not in the npm package; it asks Claude Code with no tools by default; Anthropic's SDK, for its `"decide": "api"`, is installed in that folder by whoever uses that, never by the root install; `src/watch-command.browser.test.mjs` runs it through the real `watch` command)
 - Example program for a trigger's own `on`: `examples/watch-herdr/` (not in the npm package; given a ticket's key, it opens a herdr terminal named after the ticket and starts an agent in it; its test reads its example watch file with the command's own reader)

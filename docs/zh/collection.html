@@ -1,0 +1,207 @@
+<!doctype html>
+<!-- Made by scripts/collection.mjs from docs/collection/ and templates/: change those, not this file. -->
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>监视模板集 · mcp-browser-dev-tools</title>
+    <meta name="description" content="mcp-browser-dev-tools 的 watch 命令模板集，由使用者编写：每个模板监视一类页面，并报告其中新出现的内容。填入自己的值即可使用，也可以通过拉取请求提交自己的模板。" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="监视模板集 · mcp-browser-dev-tools" />
+    <meta property="og:description" content="mcp-browser-dev-tools 的 watch 命令模板集，由使用者编写：每个模板监视一类页面，并报告其中新出现的内容。填入自己的值即可使用，也可以通过拉取请求提交自己的模板。" />
+    <meta property="og:image" content="https://hinaser.github.io/mcp-browser-dev-tools/images/demo-watch.jpg" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="alternate" hreflang="en" href="https://hinaser.github.io/mcp-browser-dev-tools/collection.html" />
+    <link rel="alternate" hreflang="ja" href="https://hinaser.github.io/mcp-browser-dev-tools/ja/collection.html" />
+    <link rel="alternate" hreflang="zh-Hans" href="https://hinaser.github.io/mcp-browser-dev-tools/zh/collection.html" />
+    <link rel="alternate" hreflang="x-default" href="https://hinaser.github.io/mcp-browser-dev-tools/collection.html" />
+    <script src="../js/lang.js"></script>
+    <link rel="stylesheet" href="../css/gallery.css" />
+    <link rel="stylesheet" href="../css/lang.css" />
+    <link rel="stylesheet" href="../css/collection.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="wrap">
+        <div class="topbar">
+          <p class="eyebrow"><a href="./">mcp-browser-dev-tools</a></p>
+          <nav class="langs" aria-label="语言"><a href="../collection.html?lang=en" lang="en" hreflang="en" data-lang="en">English</a><a href="../ja/collection.html?lang=ja" lang="ja" hreflang="ja" data-lang="ja">日本語</a><a href="collection.html?lang=zh" lang="zh-Hans" hreflang="zh-Hans" data-lang="zh" aria-current="page">中文</a></nav>
+        </div>
+        <h1>监视模板集</h1>
+        <p class="lead">这里收集 <code>watch</code> 命令的模板，由使用它的人编写。每个模板监视一类页面，有新内容时通知你：选一个，填入自己的值，先在自己的页面上验证再使用。模板只读取页面，不启动任何程序，也没有点击或输入的步骤。</p>
+      </div>
+    </header>
+
+    <main>
+      <div class="wrap">
+        <section class="use">
+          <h2>用法</h2>
+          <ol>
+            <li>复制模板卡片上的命令，把其中的 <code>…</code> 换成你自己的值。第一行下载模板文件（在 Windows PowerShell 5 中请写 <code>curl.exe</code>）。</li>
+            <li><code>watch new</code> 用你的值在主文件夹中生成监视文件。命令里监视与模板同名；要生成多个时，请各自另起名称。</li>
+            <li><code>mcp-browser-dev-tools watch verify &lt;名称&gt;</code> 打开页面一次，告诉你监视是否读到了预期的内容。网站随时可能改动标记，所以在依赖一个监视之前，以及它长时间没有动静时，都请运行一次。</li>
+            <li><code>mcp-browser-dev-tools watch &lt;名称&gt;</code> 运行它，每发生一件事输出一行 JSON。</li>
+          </ol>
+          <p>模板需要 0.7.0 或更高版本，以及开放调试端口的 Chrome 或 Edge。事件发生时运行程序、把监视器放在终端里、编写模板的方法，见 <a href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/watch-command.md#templates" hreflang="en"><code>watch</code> 命令的说明</a>（英文）。</p>
+        </section>
+
+        <section>
+          <h2>模板集</h2>
+          <p class="note">每个模板都通过拉取请求加入，并注明了作者最后一次确认可用的日期和版本。 模板的说明保留作者的原文（英文）。</p>
+          <div class="grid">
+          <article id="hacker-news-stories">
+            <header>
+              <h3><a href="#hacker-news-stories"><code>hacker-news-stories</code></a></h3>
+              <span class="site">hn.algolia.com</span>
+            </header>
+            <p class="what" lang="en">A story is posted to Hacker News with a word in its title: its title, its link and who posted it. Read from the search that Algolia runs for Hacker News</p>
+            <dl>
+              <dt>需要提供</dt>
+              <dd>
+            <ul class="params">
+              <li><code>word</code>: <span lang="en">what the title must hold, in the case it is written in, such as Rust or Show HN</span> <small>格式 <code>[ -~]{1,60}</code></small></li>
+            </ul>
+              </dd>
+              <dt>报告内容</dt>
+              <dd><code>story</code>: <code>id</code>, <code>title</code>, <code>link</code>, <code>by</code></dd>
+              <dt>读取对象</dt>
+              <dd>网站自身的一个地址（每 2 分钟）</dd>
+              <dt>最后确认可用</dt>
+              <dd>2026-12-13，版本 0.7.0-beta.1</dd>
+            </dl>
+            <div class="cmd">
+              <pre id="cmd.hacker-news-stories">curl -fsSL -o watch-hacker-news-stories.json https://hinaser.github.io/mcp-browser-dev-tools/collection/hacker-news-stories.json
+mcp-browser-dev-tools watch new hacker-news-stories --from ./watch-hacker-news-stories.json --param 'word=…'</pre>
+              <button class="copy" type="button" data-done="已复制" data-failed="复制失败" data-copy="cmd.hacker-news-stories">复制</button>
+            </div>
+            <p class="links"><a href="../collection/hacker-news-stories.json" download="watch-hacker-news-stories.json">下载</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/collection/hacker-news-stories.json">源文件</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/commits/main/docs/collection/hacker-news-stories.json">历史</a></p>
+          </article>
+          <article id="statuspage-incidents">
+            <header>
+              <h3><a href="#statuspage-incidents"><code>statuspage-incidents</code></a></h3>
+              <span class="site">&lt;host&gt;</span>
+            </header>
+            <p class="what" lang="en">An incident is opened on a status page that Atlassian Statuspage hosts, or one comes to a status it has not had: its name, its status and how bad it is</p>
+            <dl>
+              <dt>需要提供</dt>
+              <dd>
+            <ul class="params">
+              <li><code>host</code>: <span lang="en">the status page's host name, such as www.githubstatus.com</span> <small>格式 <code>[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){1,6}</code></small></li>
+            </ul>
+              </dd>
+              <dt>报告内容</dt>
+              <dd><code>incident</code>: <code>id</code>, <code>name</code>, <code>status</code>, <code>impact</code>, <code>link</code></dd>
+              <dt>读取对象</dt>
+              <dd>网站自身的一个地址（每 2 分钟）</dd>
+              <dt>最后确认可用</dt>
+              <dd>2026-12-13，版本 0.7.0-beta.1</dd>
+            </dl>
+            <div class="cmd">
+              <pre id="cmd.statuspage-incidents">curl -fsSL -o watch-statuspage-incidents.json https://hinaser.github.io/mcp-browser-dev-tools/collection/statuspage-incidents.json
+mcp-browser-dev-tools watch new statuspage-incidents --from ./watch-statuspage-incidents.json --param 'host=…'</pre>
+              <button class="copy" type="button" data-done="已复制" data-failed="复制失败" data-copy="cmd.statuspage-incidents">复制</button>
+            </div>
+            <p class="links"><a href="../collection/statuspage-incidents.json" download="watch-statuspage-incidents.json">下载</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/docs/collection/statuspage-incidents.json">源文件</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/commits/main/docs/collection/statuspage-incidents.json">历史</a></p>
+          </article>
+          </div>
+        </section>
+
+        <section>
+          <h2>随包附带</h2>
+          <p class="note">这些模板随包附带，无需下载，可用 <code>watch templates</code> 列出。</p>
+          <div class="grid">
+          <article id="chat-messages">
+            <header>
+              <h3><a href="#chat-messages"><code>chat-messages</code></a></h3>
+              <span class="site">chat.google.com</span>
+            </header>
+            <p class="what" lang="en">A message in a Google Chat conversation, a direct message or a space: who or which app wrote it, and its text</p>
+            <dl>
+              <dt>需要提供</dt>
+              <dd>
+            <ul class="params">
+              <li><code>id</code>: <span lang="en">the conversation's id, as in its address: chat.google.com/app/chat/&lt;id&gt;, or #chat/dm/&lt;id&gt; and #chat/space/&lt;id&gt; in Gmail</span> <small>格式 <code>[A-Za-z0-9_-]{6,40}</code></small></li>
+              <li><code>account</code>: <span lang="en">which signed-in account, as the number in Chat's address (0 is the first)</span> <small>格式 <code>[0-9]</code> · 未提供时： <code>0</code></small></li>
+            </ul>
+              </dd>
+              <dt>报告内容</dt>
+              <dd><code>message</code>: <code>from</code>, <code>app</code>, <code>text</code>, <code>message</code></dd>
+              <dt>读取对象</dt>
+              <dd>页面元素（页面更新时）</dd>
+              <dt>最后确认可用</dt>
+              <dd>2026-12-13，版本 0.7.0-beta.1</dd>
+            </dl>
+            <div class="cmd">
+              <pre id="cmd.chat-messages">mcp-browser-dev-tools watch new chat-messages --from chat-messages --param 'id=…'</pre>
+              <button class="copy" type="button" data-done="已复制" data-failed="复制失败" data-copy="cmd.chat-messages">复制</button>
+            </div>
+            <p class="links"><a href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/templates/chat-messages.json">源文件</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/commits/main/templates/chat-messages.json">历史</a></p>
+          </article>
+          <article id="github-pr-checks">
+            <header>
+              <h3><a href="#github-pr-checks"><code>github-pr-checks</code></a></h3>
+              <span class="site">github.com</span>
+            </header>
+            <p class="what" lang="en">A job of a GitHub pull request's checks appears, or comes to a result it has not had: its name, and what its result reads</p>
+            <dl>
+              <dt>需要提供</dt>
+              <dd>
+            <ul class="params">
+              <li><code>repo</code>: <span lang="en">the repository, as owner/name</span> <small>格式 <code>[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}</code></small></li>
+              <li><code>number</code>: <span lang="en">the pull request's number</span> <small>格式 <code>[1-9][0-9]{0,8}</code></small></li>
+            </ul>
+              </dd>
+              <dt>报告内容</dt>
+              <dd><code>job</code>: <code>name</code>, <code>result</code>, <code>job</code></dd>
+              <dt>读取对象</dt>
+              <dd>页面元素（页面更新时）</dd>
+              <dt>最后确认可用</dt>
+              <dd>2026-12-13，版本 0.7.0-beta.1</dd>
+            </dl>
+            <div class="cmd">
+              <pre id="cmd.github-pr-checks">mcp-browser-dev-tools watch new github-pr-checks --from github-pr-checks --param 'repo=…' --param 'number=…'</pre>
+              <button class="copy" type="button" data-done="已复制" data-failed="复制失败" data-copy="cmd.github-pr-checks">复制</button>
+            </div>
+            <p class="links"><a href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/templates/github-pr-checks.json">源文件</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/commits/main/templates/github-pr-checks.json">历史</a></p>
+          </article>
+          <article id="gmail-from">
+            <header>
+              <h3><a href="#gmail-from"><code>gmail-from</code></a></h3>
+              <span class="site">mail.google.com</span>
+            </header>
+            <p class="what" lang="en">A new mail in a conversation of the Gmail inbox whose first sender shown has an address: that sender, and the subject</p>
+            <dl>
+              <dt>需要提供</dt>
+              <dd>
+            <ul class="params">
+              <li><code>sender</code>: <span lang="en">the sender's address or a part of it, in the case Gmail has it, such as billing@shop.example or @shop.example</span> <small>格式 <code>[!-~]{1,100}</code></small></li>
+              <li><code>account</code>: <span lang="en">which signed-in account, as the number in Gmail's address (0 is the first)</span> <small>格式 <code>[0-9]</code> · 未提供时： <code>0</code></small></li>
+            </ul>
+              </dd>
+              <dt>报告内容</dt>
+              <dd><code>mail</code>: <code>from</code>, <code>address</code>, <code>subject</code>, <code>message</code></dd>
+              <dt>读取对象</dt>
+              <dd>页面元素（页面更新时）</dd>
+              <dt>最后确认可用</dt>
+              <dd>2026-12-13，版本 0.7.0-beta.1</dd>
+            </dl>
+            <div class="cmd">
+              <pre id="cmd.gmail-from">mcp-browser-dev-tools watch new gmail-from --from gmail-from --param 'sender=…'</pre>
+              <button class="copy" type="button" data-done="已复制" data-failed="复制失败" data-copy="cmd.gmail-from">复制</button>
+            </div>
+            <p class="links"><a href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/templates/gmail-from.json">源文件</a> · <a href="https://github.com/Hinaser/mcp-browser-dev-tools/commits/main/templates/gmail-from.json">历史</a></p>
+          </article>
+          </div>
+        </section>
+
+        <section class="more">
+          <h2>添加你的模板</h2>
+          <p>为别人也在用的网站写的监视，可以放在这里。提交一个包含该文件和由它重新生成的页面的拉取请求即可：<a href="https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/docs/collection#readme" hreflang="en">如何添加模板</a>（英文）说明了文件要包含什么、如何生成页面、会检查什么。不要写入你自己的地址、ID 或账号：因人而异的内容都作为参数。</p>
+          <p>服务器和监视的原理见<a href="./">介绍页</a>，代理能做的事见<a href="gallery.html">示例集</a>。</p>
+        </section>
+      </div>
+    </main>
+
+    <script src="../js/copy.js"></script>
+  </body>
+</html>

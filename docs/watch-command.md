@@ -135,6 +135,8 @@ Templates are found by name in `templates/` of the home folder, and among those 
 
 Each reads a page as its site showed it, signed in, on the day `watch templates` gives under `verified`. A site changes its markup when it likes: after `watch new`, run `watch verify`, and again whenever a watch has been silent for longer than it should.
 
+Templates that other people wrote, for other sites, are in the [collection](https://hinaser.github.io/mcp-browser-dev-tools/collection.html). They are not in the package: each is a file to download and give to `--from` by its path, and [its guide](https://github.com/Hinaser/mcp-browser-dev-tools/tree/main/docs/collection#readme) says how to add your own.
+
 | Template           | Parameters                           | Reports                                                                                                                                                                                                     |
 | ------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `github-pr-checks` | `repo` (owner/name), `number`        | A job of a pull request's checks, when it appears and when it comes to a result it has not had: `name`, `result` (what the page reads, such as `In progress` or `This job succeeded`), `job` (its address). |

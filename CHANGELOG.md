@@ -8,6 +8,10 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- The [watch collection](https://hinaser.github.io/mcp-browser-dev-tools/collection.html): a page of templates for the `watch` command that people send in by pull request, with the ones the package comes with, in English, Japanese and Chinese. The templates are files in `docs/collection/` of the repository, not in the package: one is downloaded and given to `watch new --from` by its path. It begins with two that need no sign-in: `statuspage-incidents` (an incident on a status page that Atlassian Statuspage hosts) and `hacker-news-stories` (a story with a word in its title). Every file is read by the package's own template reader in the tests, so none names a program, acts on its page or runs a script in it; `docs/collection/README.md` says how to add one.
+
 ## [0.7.0-beta.1] - 2026-12-13
 
 The first beta of 0.7.0, under npm's `beta` dist-tag: `@latest` stays on

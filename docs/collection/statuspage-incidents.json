@@ -1,0 +1,31 @@
+{
+  "template": {
+    "description": "An incident is opened on a status page that Atlassian Statuspage hosts, or one comes to a status it has not had: its name, its status and how bad it is",
+    "params": {
+      "host": {
+        "description": "the status page's host name, such as www.githubstatus.com",
+        "match": "[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?){1,6}"
+      }
+    },
+    "verified": { "date": "2026-12-13", "version": "0.7.0-beta.1" }
+  },
+  "url": "https://${host}/",
+  "triggers": [
+    {
+      "name": "incident",
+      "source": "fetch",
+      "fetch": { "url": "/api/v2/incidents.json", "everyMs": 120000 },
+      "items": "$.incidents",
+      "fields": {
+        "id": { "path": "$.id" },
+        "name": { "path": "$.name" },
+        "status": { "path": "$.status" },
+        "impact": { "path": "$.impact" },
+        "link": { "path": "$.shortlink" }
+      },
+      "key": ["id", "status"],
+      "refire": "never"
+    }
+  ],
+  "verify": { "incident": { "minRead": 1, "fields": ["id", "name", "status"] } }
+}
