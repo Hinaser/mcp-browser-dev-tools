@@ -724,8 +724,19 @@ test("the watch command watches a page in a real browser", async (t) => {
     "a trigger's own program is given the row's id as an argument and a variable, and a row that is none starts nothing",
     async () => {
       // A program that writes down what it was given: its arguments, the
-      // variable, and what it could read.
+      // variable, and what it could read. It is started by a shell
+      // script of this test's own (where the Node of a CI runner is a
+      // file that others can write, the command refuses it as a
+      // program); on Windows, where a program is an .exe, by Node.
+      const windows = process.platform === "win32";
+      const quoted = (word) => `'${word.replaceAll("'", "'\\''")}'`;
       const keep = path.join(workDir, "keep-id.mjs");
+      const launcher = path.join(workDir, "keep-id");
+      await writeFile(
+        launcher,
+        `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(keep)} "$@"\n`,
+        { mode: 0o755 },
+      );
       await writeFile(
         keep,
         'import { appendFileSync } from "node:fs";\nlet input = "";\nprocess.stdin.on("data", (chunk) => { input += chunk; });\nprocess.stdin.on("end", () => appendFileSync(process.argv[2], JSON.stringify({ args: process.argv.slice(3), ticket: process.env.WATCH_TICKET ?? null, input }) + "\\n"));\n',
@@ -740,7 +751,12 @@ test("the watch command watches a page in a real browser", async (t) => {
             items: ".row",
             fields: { key: { match: "[A-Z]{2,10}-[0-9]{1,7}" } },
             on: {
-              exec: [process.execPath, keep, got, "--key", "{key}"],
+              exec: [
+                ...(windows ? [process.execPath, keep] : [launcher]),
+                got,
+                "--key",
+                "{key}",
+              ],
               env: { WATCH_TICKET: "{key}" },
             },
           },
@@ -765,7 +781,9 @@ test("the watch command watches a page in a real browser", async (t) => {
       assert.deepEqual(armed.commands, ["trigger:ticket"]);
       assert.match(
         watcher.notices(),
-        /trigger ticket runs .* with 4 arguments, 1 of them from the page \(key\), and 1 variable from the page \(WATCH_TICKET\)/,
+        new RegExp(
+          `trigger ticket runs .* with ${windows ? 4 : 3} arguments, 1 of them from the page \\(key\\), and 1 variable from the page \\(WATCH_TICKET\\)`,
+        ),
       );
       const given = async (count) => {
         for (let attempt = 0; attempt < 400; attempt += 1) {

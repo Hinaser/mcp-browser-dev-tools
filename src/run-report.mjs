@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import path from "node:path";
 
@@ -99,13 +101,39 @@ export async function claimReportFolder(
   }
   // Taken: whoever asks for this folder from now on finds it in use.
   const marker = path.join(directory, REPORT_CLAIM);
+  // It holds a word of this run's own: a file's number alone does not
+  // tell it from a later one, since a file system gives the number of a
+  // removed file to the next one made.
+  const token = randomUUID();
   let mark;
   try {
     const handle = await open(marker, "wx", 0o600);
+    // A marker that could not be given its word is not left behind: it
+    // would keep every later run out of the folder.
+    const takeBack = async () => {
+      const made = mark ?? (await handle.stat().catch(() => null));
+      const now = await lstat(marker).catch(() => null);
+      if (made && now && now.dev === made.dev && now.ino === made.ino) {
+        await unlink(marker).catch(() => {});
+      }
+    };
     try {
       mark = await handle.stat();
-    } finally {
+      await handle.writeFile(token);
+      // What a file system would say only when the file is closed is
+      // asked for here.
+      await handle.sync();
+    } catch (error) {
+      // Told by its numbers while it is still open.
+      await takeBack();
+      await handle.close().catch(() => {});
+      throw error;
+    }
+    try {
       await handle.close();
+    } catch (error) {
+      await takeBack();
+      throw error;
     }
   } catch (error) {
     throw refuse(
@@ -119,7 +147,7 @@ export async function claimReportFolder(
     directory,
     dev: info.dev,
     ino: info.ino,
-    marker: { dev: mark.dev, ino: mark.ino },
+    marker: { dev: mark.dev, ino: mark.ino, token },
   };
   if (!made) {
     // Looked at again now that it is this run's: what another run did
@@ -132,14 +160,11 @@ export async function claimReportFolder(
       // not emptied.
       const held = async () => {
         const now = await lstat(directory);
-        const mine = await lstat(marker).catch(() => null);
         if (
           now.isSymbolicLink() ||
           now.dev !== info.dev ||
           now.ino !== info.ino ||
-          !mine ||
-          mine.dev !== mark.dev ||
-          mine.ino !== mark.ino
+          !(await markerIsMine(claim))
         ) {
           throw refuse("was replaced while it was being taken");
         }
@@ -162,10 +187,50 @@ export async function claimReportFolder(
 // Lets go of a folder: of the marker this claim made, and of no other
 // that has come to stand in its place.
 async function releaseClaim(claim) {
+  await markerIsMine(claim, { remove: true });
+}
+
+// Whether the marker in the claimed folder is the one this claim made:
+// the same file by its numbers, holding this run's word. It is read
+// through one open file, and the path must still name that file once it
+// was read: while it is open, its number goes to no other file. remove:
+// it is removed then, before the file is closed.
+async function markerIsMine(claim, { remove = false } = {}) {
   const marker = path.join(claim.directory, REPORT_CLAIM);
-  const now = await lstat(marker).catch(() => null);
-  if (now && now.dev === claim.marker.dev && now.ino === claim.marker.ino) {
-    await unlink(marker).catch(() => {});
+  const { dev, ino, token } = claim.marker;
+  const same = (info) => info.isFile() && info.dev === dev && info.ino === ino;
+  let handle;
+  try {
+    // Not through a link, and not waited on where a pipe was put in its
+    // place.
+    handle = await open(
+      marker,
+      constants.O_RDONLY |
+        (constants.O_NOFOLLOW ?? 0) |
+        (constants.O_NONBLOCK ?? 0),
+    );
+  } catch {
+    return false;
+  }
+  try {
+    const opened = await handle.stat();
+    if (!same(opened) || opened.size !== token.length) {
+      return false;
+    }
+    if ((await handle.readFile("utf8")) !== token) {
+      return false;
+    }
+    if (!same(await lstat(marker))) {
+      return false;
+    }
+    if (remove) {
+      await unlink(marker).catch(() => {});
+    }
+    return true;
+  } catch {
+    return false;
+  } finally {
+    await handle.close().catch(() => {});
   }
 }
 
@@ -413,13 +478,15 @@ export async function writeReport(claim, run) {
       if (!whole) {
         await handle.truncate(0).catch(() => {});
       }
-      await handle.close().catch(() => {});
+      // Looked for while it is still open: a file system gives the
+      // number of a file that is gone to the next one made.
       if (!whole) {
         const now = await lstat(file).catch(() => null);
         if (now && now.dev === dev && now.ino === ino) {
           await unlink(file).catch(() => {});
         }
       }
+      await handle.close().catch(() => {});
     }
     // The folder is the run's no longer, whole or not.
     await releaseClaim(claim);
