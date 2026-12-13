@@ -3,8 +3,17 @@ import os from "node:os";
 import path from "node:path";
 import { constants } from "node:fs";
 
-function splitPathEntries(value) {
-  return value ? value.split(path.delimiter).filter(Boolean) : [];
+import { isFixedPath } from "./watch-state.mjs";
+
+// An entry of PATH that does not name the same folder from every working
+// directory (on Windows, one without its drive too) would mean a folder
+// the client chooses: it is passed over.
+export function splitPathEntries(value, platform = process.platform) {
+  return value
+    ? value
+        .split(platform === "win32" ? ";" : ":")
+        .filter((entry) => isFixedPath(entry, platform))
+    : [];
 }
 
 async function isExecutable(filePath) {

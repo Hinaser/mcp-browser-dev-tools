@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents in seventeen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.6.4, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents in eighteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.7.0-beta.1, and what your agent will still report."
     />
     <style>
       :root {
@@ -251,7 +251,10 @@
         named in the README; both were fixed, and the second candidate came back
         clean. The sixteenth, on the 0.6.3 candidate, found nothing in the code;
         the README gained one sentence. So did the seventeenth, on the 0.6.4
-        candidate.
+        candidate. The eighteenth, on the 0.7.0-beta.1 candidate, the largest
+        release since the watcher, found the README's Safety section behind what
+        the release adds, and led to a gap in the new <code>run</code> command's
+        hold on its origins; both were fixed, and a second candidate was read.
       </p>
 
       <div class="prompt">
@@ -271,7 +274,7 @@
         read GitHub through web search and cannot compare the npm package. Type
         the package name exactly: similarly named packages exist.
       </p>
-      <h2>Seventeen rounds</h2>
+      <h2>Eighteen rounds</h2>
       <p>
         Each round gave the prompt to a fresh Claude agent and to Codex with
         GPT-6.1 Sol, with the repository and the npm package downloaded but
@@ -747,6 +750,64 @@
                 <code>skipDoctor</code>, loads its page twice: the launch is
                 given the URL, and a tab is then opened on it. Older than this
                 release, and only with options the call sets.
+                <span class="fixed">fixed in 0.7.0-beta.1</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+        <li class="round">
+          <div class="version">0.7.0-beta.1</div>
+          <div>
+            <span class="verdict">No malicious code</span>
+            <ul>
+              <li>
+                This beta adds a home folder for watch files, a permission that
+                is kept, a program for each trigger, templates, a trigger that
+                reads a JSON endpoint, and a <code>run</code> command for a
+                batch of steps that was written down. Both agents found the
+                package identical to the release commit, twice.
+              </li>
+              <li>
+                The README's Safety section said that the
+                <code>watch</code> command acts and starts programs only with
+                <code>--allow-steps</code> and <code>--allow-exec</code>. A
+                permission kept with <code>watch allow</code> does too; a
+                trigger's own program is given an id read from the page; a
+                trigger can have its page ask an endpoint; and the state
+                directory holds more than was listed. The section had no entry
+                for the <code>run</code> command.
+                <span class="fixed">README says so</span>
+              </li>
+              <li>
+                The <code>run</code> command stops when it finds its tab outside
+                the origins its file gives. It asked before each step only: a
+                navigation that an earlier step set off could land while a later
+                step waited for the page, and that step's condition, its
+                handlers or a later try of its action then met the other site's
+                page. It now asks wherever a step turns to the page after
+                waiting for it. It is still a check and not a wall, as the
+                README says.
+                <span class="fixed">fixed in 0.7.0-beta.1</span>
+              </li>
+              <li>
+                A folder of <code>PATH</code> that is not absolute was taken
+                when looking for <code>ffmpeg</code> or a browser: a folder of
+                the working directory, which the client chooses.
+                <span class="fixed">fixed in 0.7.0-beta.1</span>
+              </li>
+              <li>
+                Headers given to <code>set_network</code> can go with any
+                request a tab makes, to other sites too, and the debug log holds
+                the start of each message when it is turned on. The README's
+                Safety section did not say so.
+                <span class="fixed">README says so</span>
+              </li>
+              <li>
+                <code>ps</code>, <code>tasklist.exe</code>,
+                <code>powershell.exe</code> and <code>node</code> are started by
+                bare name, so a relative folder of <code>PATH</code> still
+                counts for them, and <code>MCP_BROWSER_FFMPEG</code> may be a
+                relative path. Older than this release.
                 <span class="open">for a later release</span>
               </li>
             </ul>
@@ -975,7 +1036,12 @@
         once, with Codex CLI 0.177.3 and GPT-6.3 Astra at medium effort in place
         of GPT-6.1 Sol, and the Claude agent in Claude Code 2.1.340; the
         candidate that followed differs from the one read in one README sentence
-        alone, checked the same way. The fixes are in the
+        alone, checked the same way. The round on 0.7.0-beta.1 was run twice
+        with the same tools, on the candidate and on the one that followed its
+        fixes; those fixes, and the few that the second reading led to, were
+        each reviewed by GPT-6.3 Astra and run in a real headless Chrome, and
+        the candidate that was tagged was not read a third time. The fixes are
+        in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a

@@ -26,7 +26,11 @@ import {
   readTemplate,
   templateProbe,
 } from "./watch-templates.mjs";
-import { readVerified } from "./watch-verified.mjs";
+import {
+  forgetVerified,
+  hasVerified,
+  readVerified,
+} from "./watch-verified.mjs";
 import { actingStepCounts, isWatchName } from "./watches.mjs";
 import {
   WatchNameTaken,
@@ -321,10 +325,33 @@ async function adminCommand({
     }
 
     try {
-      if (!(await removeWatch({ root, name }))) {
-        say(`watch rm: nothing is kept for a watch named ${name}`);
+      // What watch verify found for the name goes with it: a name whose
+      // file is gone would be listed for it ever after. It goes first,
+      // under the name's lock: where it cannot be forgotten now, the
+      // name's saved keys are left as they are.
+      const verified = await hasVerified(root, name);
+      const removed = await removeWatch({
+        root,
+        name,
+        ...(verified ? { forget: () => forgetVerified(root, name) } : {}),
+      });
+      // A permission is not among what is kept for a name's runs: it is
+      // said where one stays, and where that could not be read, so that
+      // neither "removed" nor "nothing" is read as "revoked".
+      const permission = await readGrants(root).then(
+        (grants) =>
+          grants.some((grant) => grant.name === name)
+            ? `; the permission kept with watch allow stays (watch allow --revoke ${name} takes it back)`
+            : "",
+        () =>
+          "; whether a permission is kept with watch allow could not be read (watch allow --list)",
+      );
+      if (!removed) {
+        say(`watch rm: nothing is kept for a watch named ${name}${permission}`);
         return 1;
       }
+      say(`watch ${name}: what was kept for it is removed${permission}`);
+      return 0;
     } catch (error) {
       if (error instanceof WatchNameTaken) {
         say(
@@ -334,8 +361,6 @@ async function adminCommand({
       }
       throw error;
     }
-    say(`watch ${name}: what was kept for it is removed`);
-    return 0;
   } catch (error) {
     say(
       `watch ${command}: the state directory cannot be used (${error.message}). It is ${root}; MCP_BROWSER_STATE_DIR names another`,

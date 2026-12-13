@@ -71,7 +71,9 @@ function createServer(manager, env = { MCP_BROWSER_FAMILY: "chromium" }) {
 const read = { tool: "read_text", arguments: { maxChars: 100 } };
 
 test("run_tabs opens tabs, runs their steps at the same time, and closes them", async () => {
-  const { manager, log } = createTabManager({ navigateMs: 40 });
+  // One after another, three loads of 200 ms take 600 ms: the margin is
+  // wide, so that a busy machine does not fail the check.
+  const { manager, log } = createTabManager({ navigateMs: 200 });
   const server = createServer(manager);
   const startedAt = Date.now();
 
@@ -85,7 +87,7 @@ test("run_tabs opens tabs, runs their steps at the same time, and closes them", 
   const value = response.result.structuredContent;
 
   assert.equal(value.ok, true);
-  assert.ok(Date.now() - startedAt < 110, "tabs ran in parallel");
+  assert.ok(Date.now() - startedAt < 500, "tabs ran in parallel");
   assert.equal(log.peak, 3);
   assert.deepEqual(
     value.tabs.map((tab) => tab.steps[0].result.text),

@@ -77,7 +77,7 @@ mcp-browser-dev-tools watch verify --all
 - It reads the page once, as `--dry-run` does, but **without `where`**: every element the trigger's `items` finds is looked at (the first 500, as in any reading), so a filter that matches nothing today (no mail from that sender) is not taken for a broken watch.
 - For each trigger it expects at least one element, and one element in which every field has a value that is not empty. Elements are told apart for this by every field that is checked, so that one with all of them is not passed over for an earlier one that lacks a field. A file says otherwise with `verify`: `"verify": { "mail": { "minRead": 5, "fields": ["from"] } }` names the triggers that are checked, how many elements each must find, and which fields one element must have; the fields of the trigger's `key` are asked for with them (every field, where it has no `key`). A trigger that `verify` does not name is still one a start must be able to use.
 - It prints the dry run's lines, then one `verified` line with `ok` and, where it failed, `failed`: the trigger and why. For a trigger with a [program of its own](#a-triggers-own-program), each `match` line says what the program would be given, as in a dry run. It exits with 0 when the page was read and nothing failed, with 1 otherwise: also when the page could not be read at all, which is written down as a failed check, and when it was stopped before it had its answer. Nothing is remembered of the page, no step runs, and no program starts. The file is checked as a start checks it, its `where` included.
-- What it found is kept in the state directory, by the watch's name: `watch ls` shows `verified` (`ok`, `at`, `version`), with `"stale": true` when the file has changed since or the result is from another version of the package.
+- What it found is kept in the state directory, by the watch's name: `watch ls` shows `verified` (`ok`, `at`, `version`), with `"stale": true` when the file has changed since or the result is from another version of the package. A name is listed for it also when its file is gone: `watch rm <name>` forgets it.
 - `--all` verifies every watch file of the home folder, one after the other, and exits with 1 if any failed, if it was stopped on the way, or if the folder has more files than are looked at (500).
 
 ## Templates
@@ -108,7 +108,7 @@ Templates are found by name in `templates/` of the home folder, and among those 
         "match": "[1-9][0-9]{0,8}"
       }
     },
-    "verified": { "date": "2026-12-13", "version": "0.6.4" }
+    "verified": { "date": "2026-12-13", "version": "0.7.0-beta.1" }
   },
   "url": "https://github.com/${repo}/pull/${number}/checks",
   "urlPrefix": "https://github.com/${repo}/pull/${number}",
@@ -382,7 +382,7 @@ mcp-browser-dev-tools watch rm mail
 
 - **`watch ls`** prints one JSON line for each name that has something kept or a watch file in the home folder: `name`, `state`, and where known `pid`, `startedAt` and `saved` (when the keys were saved, and how many per trigger). At most 500 names are taken from the home folder's watch files, and a notice says when entries were left that were not looked at; a name that is listed for what is kept under it has its `file` all the same. A name with a file in the home folder has `file`, and `allowed` (`["steps"]`, `["exec"]` or both) when the file as it is now was allowed with [`watch allow`](#keeping-a-permission). `state` is `"running"`, `"stopped"`, `"new"` (a watch that never ran, or left nothing: one with a file in the home folder, or one that only `watch verify` has looked at), or `"dead"`: the watcher was killed and left its record. A killed watcher could not close its tab, so that tab may still be open in the browser; a notice says so. `pid` and `startedAt` are what the watcher wrote down, for you to read; whether a name is running is decided by its lock alone.
 - **`watch stop <name>`** asks the running watcher to stop, through a file in its folder that it looks for every second. The watcher ends as it does for a signal: `"stopped"`, exit code 0, its tab closed. `stop` waits up to 10 seconds (longer for a watcher that runs programs: [below](#when-the-watcher-ends)) and exits with 0 when the watcher is gone, with 1 when none was running or it did not stop in time; a watcher that did not stop in time still has the request, and stops when it sees it. It stops whichever watcher holds the name when it asks: under a supervisor that restarts the watcher at once, stop the supervisor.
-- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays, and so do the watch file and what `watch allow` recorded.
+- **`watch rm <name>`** removes the name's folder, saved keys included, so the next start is a first start, and what `watch verify` found for the name. It is refused while a watcher runs under the name. The name's lock file, which is empty, stays, and so do the watch file and what `watch allow` recorded.
 
 A watch file that is itself called `ls`, `stop`, `rm`, `allow`, `verify`, `templates`, `new` or `start` is given with a path: `watch ./ls`.
 

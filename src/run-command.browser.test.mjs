@@ -77,9 +77,13 @@ test("the run command runs a steps file in a real browser", async (t) => {
   chrome.once("exit", (code, signal) => {
     chromeExit = signal ?? code;
   });
+  const askedElsewhere = [];
   const other = http.createServer((request, response) => {
+    askedElsewhere.push(request.url);
     response.writeHead(200, { "content-type": "text/html" });
-    response.end("<h1>Elsewhere</h1><input aria-label='Note'>");
+    response.end(
+      "<h1>Elsewhere</h1><input aria-label='Note'><button id='ping' onclick=\"fetch('/asked-by-handler')\">Ping</button>",
+    );
   });
   await new Promise((resolve) => other.listen(0, "127.0.0.1", resolve));
   const otherOrigin = `http://127.0.0.1:${other.address().port}`;
@@ -541,6 +545,116 @@ test("the run command runs a steps file in a real browser", async (t) => {
       const hopped = run([hop]);
       assert.equal(await hopped.exited, 2, JSON.stringify(hopped.lines));
       assert.equal(hopped.lines.at(-1).reason, "left-origins");
+      // Nor does a repeat look at the page its pass left for: until is
+      // not asked of the other site.
+      askedElsewhere.length = 0;
+      const loop = await write("loop.json", {
+        url: `${origin}/orders/1`,
+        steps: [
+          {
+            name: "leave in a loop",
+            tool: "repeat",
+            arguments: {
+              max: 2,
+              steps: [{ tool: "click", arguments: { selector: "#away" } }],
+              until: {
+                expression: "fetch('/asked-by-until').then(() => false)",
+              },
+            },
+          },
+        ],
+      });
+      const looped = run([loop]);
+      assert.equal(await looped.exited, 2, JSON.stringify(looped.lines));
+      assert.equal(looped.lines.at(-1).reason, "left-origins");
+      // The click did take the tab there.
+      assert.ok(askedElsewhere.includes("/"), askedElsewhere.join());
+      assert.deepEqual(
+        askedElsewhere.filter((url) => url.includes("asked-by-until")),
+        [],
+      );
+      // Nor where the pass's last step sets the leaving off for a moment
+      // later, so that it happens while until waits for the page; nor
+      // does an if look there.
+      for (const [name, check] of [
+        [
+          "loop-later.json",
+          {
+            tool: "repeat",
+            arguments: {
+              max: 2,
+              steps: [{ tool: "click", arguments: { selector: "#later" } }],
+              until: {
+                expression: "fetch('/asked-by-until').then(() => false)",
+              },
+            },
+          },
+        ],
+        [
+          "if-later.json",
+          {
+            tool: "if",
+            arguments: {
+              condition: {
+                expression: "fetch('/asked-by-until').then(() => false)",
+              },
+              then: [],
+            },
+          },
+        ],
+        // One that polls, which does not wait for the page first.
+        [
+          "if-polls.json",
+          {
+            tool: "if",
+            arguments: {
+              condition: {
+                expression: "fetch('/asked-by-until').then(() => false)",
+              },
+              timeoutMs: 1500,
+              then: [],
+            },
+          },
+        ],
+        // A step that reads, after waiting for the page.
+        ["read-later.json", { tool: "read_text", arguments: {} }],
+      ]) {
+        askedElsewhere.length = 0;
+        const delayed = run([
+          await write(name, {
+            url: `${origin}/orders/1`,
+            // A handler that would act on the other site's page.
+            handlers: [
+              {
+                name: "ping",
+                items: "#ping",
+                steps: [{ tool: "click", arguments: { selector: "#ping" } }],
+              },
+            ],
+            steps: [
+              ...(check.tool === "repeat"
+                ? []
+                : [{ tool: "click", arguments: { selector: "#later" } }]),
+              { name: "then look", ...check },
+            ],
+          }),
+          "--results",
+        ]);
+        assert.equal(
+          await delayed.exited,
+          2,
+          name + " " + delayed.notices() + JSON.stringify(delayed.lines),
+        );
+        assert.equal(delayed.lines.at(-1).reason, "left-origins", name);
+        assert.ok(askedElsewhere.includes("/"), name);
+        assert.deepEqual(
+          askedElsewhere.filter((url) => url.includes("asked-by-")),
+          [],
+          name,
+        );
+        // Nothing of the other site's page is in a step's result.
+        assert.doesNotMatch(JSON.stringify(delayed.lines), /Elsewhere/, name);
+      }
       // Unless the file says that the other origin is its own too.
       const file = await write("both.json", {
         url: `${origin}/orders/1`,
