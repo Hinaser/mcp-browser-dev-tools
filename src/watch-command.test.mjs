@@ -4179,6 +4179,29 @@ test("a trigger's program needs the permission a file's program needs, and watch
   assert.deepEqual(run.out.state.lines[0].commands, ["trigger:updated"]);
   run.signal();
   assert.equal(await run.done, 0);
+
+  // Removing what is kept for the name's runs does not take the
+  // permission back, and says so.
+  const verified = await command(["verify", "board"]);
+  await verified.done;
+  const removed = await command(["rm", "board"]);
+  assert.equal(await removed.done, 0, removed.notices.join(""));
+  assert.match(
+    removed.notices.join(""),
+    /what was kept for it is removed; the permission kept with watch allow stays \(watch allow --revoke board takes it back\)/,
+  );
+  // Nor does a removal that finds nothing say that nothing is there.
+  const nothing = await command(["rm", "board"]);
+  assert.equal(await nothing.done, 1);
+  assert.match(
+    nothing.notices.join(""),
+    /nothing is kept for a watch named board; the permission kept with watch allow stays/,
+  );
+  const again = await command(["board"]);
+  await settled();
+  assert.deepEqual(again.out.types(), ["armed"]);
+  again.signal();
+  assert.equal(await again.done, 0);
 });
 
 test("an event that started no program because its value was refused is not for later", async (t) => {

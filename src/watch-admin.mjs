@@ -335,10 +335,23 @@ async function adminCommand({
         name,
         ...(verified ? { forget: () => forgetVerified(root, name) } : {}),
       });
+      // A permission is not among what is kept for a name's runs: it is
+      // said where one stays, and where that could not be read, so that
+      // neither "removed" nor "nothing" is read as "revoked".
+      const permission = await readGrants(root).then(
+        (grants) =>
+          grants.some((grant) => grant.name === name)
+            ? `; the permission kept with watch allow stays (watch allow --revoke ${name} takes it back)`
+            : "",
+        () =>
+          "; whether a permission is kept with watch allow could not be read (watch allow --list)",
+      );
       if (!removed) {
-        say(`watch rm: nothing is kept for a watch named ${name}`);
+        say(`watch rm: nothing is kept for a watch named ${name}${permission}`);
         return 1;
       }
+      say(`watch ${name}: what was kept for it is removed${permission}`);
+      return 0;
     } catch (error) {
       if (error instanceof WatchNameTaken) {
         say(
@@ -348,8 +361,6 @@ async function adminCommand({
       }
       throw error;
     }
-    say(`watch ${name}: what was kept for it is removed`);
-    return 0;
   } catch (error) {
     say(
       `watch ${command}: the state directory cannot be used (${error.message}). It is ${root}; MCP_BROWSER_STATE_DIR names another`,

@@ -1511,11 +1511,16 @@ export class StepRunner {
               ...(context.handlers
                 ? { onBlocked: () => this.checkHandlers(context) }
                 : {}),
-              // For a tool that looks more than once (wait_for): asked
-              // before each look, where the batch is asked about at its
-              // boundaries.
+              // Where the batch is asked about at its boundaries: before
+              // each look of a tool that looks more than once (wait_for),
+              // and before each later try of an action that waits for
+              // its element, so that it is not sent to a page the tab was
+              // taken to meanwhile.
               ...(context.beforeStep
-                ? { beforeLook: () => this.askWhere(context) }
+                ? {
+                    beforeLook: () => this.askWhere(context),
+                    beforeRetry: () => this.askWhere(context),
+                  }
                 : {}),
             },
           );
@@ -1651,6 +1656,9 @@ export class StepRunner {
     if (page === late) {
       return timedOut();
     }
+    // (Asked once more now that the page was read: the origin the
+    // handlers are pinned to below is one of the batch's own.)
+    await this.askWhere(context);
     try {
       handlers.pinOrigin(new URL(page.url).origin);
     } catch {

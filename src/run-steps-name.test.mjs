@@ -9,6 +9,7 @@ import {
   createBranchingManager,
   createFakeManager,
 } from "./mcp-test-support.mjs";
+import { ELEMENT_NOT_ACTIONABLE } from "./page-context.mjs";
 import { MAX_STEP_NAME } from "./run-steps.mjs";
 import { waitForPageCondition } from "./wait-for.mjs";
 
@@ -243,5 +244,40 @@ test("a batch that is asked about at its boundaries is asked again where a step 
     }
     assert.equal(value.value.steps[0].ok, false, what);
     assert.equal(value.value.ended, "left-origins", what);
+  }
+});
+
+test("an action of a batch that is asked about at its boundaries is asked before each later try", async () => {
+  // The element is not there yet; while the action waits to try again,
+  // the tab goes elsewhere.
+  for (const leaves of [true, false]) {
+    const { manager } = createBranchingManager({});
+    let outside = false;
+    let tries = 0;
+    manager.click = async () => {
+      tries += 1;
+      if (tries === 1) {
+        outside = leaves;
+        throw Object.assign(new Error("element is covered"), {
+          code: ELEMENT_NOT_ACTIONABLE,
+        });
+      }
+      return { found: true };
+    };
+    const { value } = await serverFor(manager).stepRunner.runSteps(
+      {
+        sessionId: "session-1",
+        steps: [
+          {
+            tool: "click",
+            arguments: { selector: "#save", timeoutMs: 2000 },
+          },
+        ],
+      },
+      { beforeStep: async () => (outside ? "left-origins" : null) },
+    );
+    assert.equal(tries, leaves ? 1 : 2);
+    assert.equal(value.steps[0].ok, !leaves);
+    assert.equal(value.ended, leaves ? "left-origins" : undefined);
   }
 });
