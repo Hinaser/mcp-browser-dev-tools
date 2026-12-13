@@ -698,12 +698,16 @@ test("the run command runs a steps file in a real browser", async (t) => {
       );
       assert.equal((await tabs("/orders/1")).length, 0);
 
-      const stopped = run([slow]);
-      await stopped.line("step");
-      stopped.child.kill("SIGINT");
-      assert.equal(await stopped.exited, 130);
-      assert.equal(stopped.lines.at(-1).reason, "stopped");
-      assert.equal((await tabs("/orders/1")).length, 0);
+      // Windows has no signal to give: kill() ends the process at once,
+      // with nothing for the command to answer.
+      if (process.platform !== "win32") {
+        const stopped = run([slow]);
+        await stopped.line("step");
+        stopped.child.kill("SIGINT");
+        assert.equal(await stopped.exited, 130);
+        assert.equal(stopped.lines.at(-1).reason, "stopped");
+        assert.equal((await tabs("/orders/1")).length, 0);
+      }
 
       const closed = run([slow]);
       await closed.line("step");
@@ -793,7 +797,8 @@ test("the run command runs a steps file in a real browser", async (t) => {
       assert.equal(await over.exited, 2);
       // A link is not a folder of its own, with or without --overwrite.
       const link = path.join(workDir, "linked-report");
-      await symlink(folder, link);
+      // (A junction on Windows, which any account may make.)
+      await symlink(folder, link, "junction");
       const linked = run([
         file,
         "--param",

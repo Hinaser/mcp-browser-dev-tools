@@ -106,7 +106,8 @@ test("a folder that was replaced under a run gets neither file", async (t) => {
   assert.deepEqual(await readdir(moved), [REPORT_CLAIM]);
   // Nor is a link in its place followed.
   await rm(folder, { recursive: true });
-  await symlink(moved, folder);
+  // (A junction on Windows, which any account may make.)
+  await symlink(moved, folder, "junction");
   await assert.rejects(writeReport(claim, RUN), { code: "replaced" });
   assert.deepEqual(await readdir(moved), [REPORT_CLAIM]);
 });
