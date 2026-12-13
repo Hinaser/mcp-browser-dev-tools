@@ -1,0 +1,34 @@
+{
+  "template": {
+    "description": "A job of a GitHub pull request's checks appears, or comes to a result it has not had: its name, and what its result reads",
+    "params": {
+      "repo": {
+        "description": "the repository, as owner/name",
+        "match": "[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}"
+      },
+      "number": {
+        "description": "the pull request's number",
+        "match": "[1-9][0-9]{0,8}"
+      }
+    },
+    "verified": { "date": "2026-12-13", "version": "0.6.4" }
+  },
+  "url": "https://github.com/${repo}/pull/${number}/checks",
+  "urlPrefix": "https://github.com/${repo}/pull/${number}",
+  "ready": { "selector": "div.checks-list-item" },
+  "readyTimeoutMs": 20000,
+  "triggers": [
+    {
+      "name": "job",
+      "items": "div.checks-list-item",
+      "fields": {
+        "name": { "selector": "a" },
+        "result": { "selector": "svg[aria-label]", "attr": "aria-label" },
+        "job": { "selector": "a", "attr": "href" }
+      },
+      "key": ["job", "result"],
+      "refire": "never"
+    }
+  ],
+  "verify": { "job": { "minRead": 1, "fields": ["name", "result", "job"] } }
+}

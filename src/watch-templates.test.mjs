@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -672,14 +672,81 @@ test("a template is found by its name in the home folder, then in the package, a
   );
 });
 
-test("every template the package comes with is one, verified on a day, and makes a watch the command takes", async () => {
+test("every template the package comes with is one, verified on a day, and makes a watch the command takes", async (t) => {
   const listed = await listTemplates({
     homeRoot: path.join(tmpdir(), "no-such-home-folder"),
     builtin: BUILTIN_TEMPLATES,
   });
+  assert.deepEqual(
+    listed.map(({ name }) => name),
+    ["chat-messages", "github-pr-checks", "gmail-from"],
+  );
+  // Each is in the package's file list, and the one the docs show is the
+  // one the package has.
+  const manifest = JSON.parse(
+    await readFile(new URL("../package.json", import.meta.url), "utf8"),
+  );
+  const docs = await readFile(
+    new URL("../docs/watch-command.md", import.meta.url),
+    "utf8",
+  );
+  for (const { name } of listed) {
+    assert.ok(manifest.files.includes(`templates/${name}.json`), name);
+  }
+  assert.ok(
+    docs.includes(
+      await readFile(
+        path.join(BUILTIN_TEMPLATES, "github-pr-checks.json"),
+        "utf8",
+      ),
+    ),
+    "the docs show github-pr-checks as the package has it",
+  );
+  // What each is given in the docs, and a value at the edge of what its
+  // patterns take.
+  const examples = {
+    "chat-messages": [
+      { id: "AbCdEfGhIjK", account: "1" },
+      { id: "a_b-C0d1E2f" },
+    ],
+    "github-pr-checks": [
+      { repo: "me/app", number: "812" },
+      { repo: "my-org/app.js", number: "1" },
+    ],
+    "gmail-from": [
+      { sender: "billing@shop.example" },
+      { sender: "o'connor+bills@shop.example", account: "2" },
+    ],
+  };
+  const directory = await mkdtemp(path.join(tmpdir(), "watch-builtin-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   for (const { name, template, error } of listed) {
     assert.equal(error, undefined, `${name}: ${error}`);
     assert.match(template.verified?.date ?? "", /^\d{4}-\d{2}-\d{2}$/, name);
     assert.ok(template.verify, `${name} says what it expects of its page`);
+    // A watch made from it is one the command takes and the server arms,
+    // and reports an item once.
+    for (const [index, params] of examples[name].entries()) {
+      const file = path.join(directory, `${name}-${index}.json`);
+      await writeFile(file, JSON.stringify(fillTemplate(template, params)));
+      const plan = await readWatchPlan([file], {});
+      assert.equal(plan.template, name);
+      new WatchRegistry({
+        browserAdapter: createFakeManager(),
+        getTools: () => new Map(),
+      }).prepare(plan.arm, undefined);
+      for (const trigger of plan.arm.triggers) {
+        assert.equal(trigger.refire, "never", `${name}: ${trigger.name}`);
+      }
+    }
+  }
+  // A value that is no address, id or repository is refused.
+  for (const [name, params] of [
+    ["chat-messages", { id: "a/b" }],
+    ["github-pr-checks", { repo: "me", number: "812" }],
+    ["gmail-from", { sender: "two words" }],
+  ]) {
+    const { template } = listed.find((entry) => entry.name === name);
+    assert.throws(() => fillTemplate(template, params), name);
   }
 });

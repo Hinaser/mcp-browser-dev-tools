@@ -86,6 +86,9 @@
     "src/tools/state-tools.mjs",
     "src/tools/watch-tools.mjs",
     "src/watches.mjs",
+    "templates/chat-messages.json",
+    "templates/github-pr-checks.json",
+    "templates/gmail-from.json",
     "README.md"
   ],
   "bin": {
