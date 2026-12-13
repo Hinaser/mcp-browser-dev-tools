@@ -2,5 +2,11 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "printWidth": 80,
   "sortPackageJson": false,
-  "ignorePatterns": ["pnpm-lock.yaml", "docs/comparison.html"]
+  "ignorePatterns": [
+    "pnpm-lock.yaml",
+    "docs/comparison.html",
+    "docs/collection.html",
+    "docs/ja/collection.html",
+    "docs/zh/collection.html"
+  ]
 }
