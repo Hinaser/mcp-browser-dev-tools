@@ -640,6 +640,13 @@ function prepareExpectStep(stepArgs, path, conditionOptions) {
 // that the page did not answer in time.
 class ExpectUnreadable extends Error {}
 class ExpectLate extends Error {}
+// A batch that is asked about at its boundaries (the run command) was
+// ended where the page was about to be looked at.
+class BatchEnded extends Error {
+  constructor() {
+    super("the run ended before this step looked at the page");
+  }
+}
 
 // A reading that failed because the page was being replaced under it:
 // not a failure of what was checked, and tried again.
@@ -922,6 +929,11 @@ export class StepRunner {
   // wait_for and of an if with timeoutMs. Returns whether a handler acted;
   // throws HandlerStop when one returns.
   async checkHandlers(context) {
+    // A batch that is asked about at its boundaries is asked where the
+    // tab is before each look, with handlers or without: this is where a
+    // step turns to the page after waiting for it, and what an earlier
+    // step set off may have landed meanwhile.
+    await this.askWhere(context);
     if (!context.handlers || context.signal?.aborted) {
       return false;
     }
@@ -932,6 +944,9 @@ export class StepRunner {
         break;
       }
       acted = true;
+      // What a handler did may have taken the tab elsewhere: asked before
+      // the next round looks, and before whoever called goes on.
+      await this.askWhere(context);
     }
     if (acted && context.settles) {
       // What the handler did leaves the page reacting, as an action does.
@@ -939,6 +954,20 @@ export class StepRunner {
       context.settling = { ...context.settling, endedAt: Date.now() };
     }
     return acted;
+  }
+
+  // Ends a batch that is asked about at its boundaries where it is found
+  // to be over, and throws BatchEnded then.
+  async askWhere(context) {
+    if (!context.beforeStep) {
+      return;
+    }
+    if (!context.ended) {
+      context.ended = (await context.beforeStep(null, { top: false })) || null;
+    }
+    if (context.ended) {
+      throw new BatchEnded();
+    }
   }
 
   // settle is false for an if that polls with timeoutMs: like wait_for, it
@@ -956,6 +985,10 @@ export class StepRunner {
     if (handlers && (await this.checkHandlers(context)) && settle) {
       settled = { ...settled, ...(await this.settlePage(context)) };
     }
+    // A batch that is asked about at its boundaries (the run command) is
+    // asked where the tab is before the condition looks, as before the
+    // handlers did: once the page has settled, where it is waited for.
+    await this.askWhere(context);
     const check = await checkPageCondition({
       getPageState: () => this.browserAdapter.getPageState(context.sessionId),
       inspectElement: (selector, options) =>
@@ -1101,6 +1134,7 @@ export class StepRunner {
     let settled = await this.settlePage(context);
     if (await this.checkHandlers(context)) {
       settled = { ...settled, ...(await this.settlePage(context)) };
+      await this.askWhere(context);
     }
     const startedAt = Date.now();
     const deadline = startedAt + step.timeoutMs;
@@ -1134,6 +1168,9 @@ export class StepRunner {
       if (stopped()) {
         return stopped();
       }
+      // (Asked before each pass where the batch is asked about at its
+      // boundaries: the tab may have gone elsewhere between two.)
+      await this.askWhere(context);
       // A pass has what is left of the time, and a little more to answer
       // in; one check with no time to wait has as long as an expression
       // may take to settle. Once its time is over, or the run is told to
@@ -1251,6 +1288,17 @@ export class StepRunner {
         runs.push({ pass, steps });
         return finish(false, false);
       }
+      // A batch that is asked about at its boundaries (the run command)
+      // is asked where this pass left the tab, before until looks at the
+      // page; one that was ended during the pass checks nothing more.
+      if (context.beforeStep && !context.ended) {
+        context.ended =
+          (await context.beforeStep(null, { top: false })) || null;
+      }
+      if (context.ended) {
+        runs.push({ pass, steps });
+        return finish(false, false);
+      }
       // A goal of the batch's watch step was reached: nothing more is done
       // before that step.
       if (this.goalLatched(context)) {
@@ -1266,6 +1314,10 @@ export class StepRunner {
       } catch (error) {
         if (error instanceof HandlerStop) {
           throw error;
+        }
+        if (error instanceof BatchEnded) {
+          runs.push({ pass, steps });
+          return finish(false, false);
         }
         runs.push({ pass, steps });
         return finish(false, false, {
@@ -1324,6 +1376,12 @@ export class StepRunner {
         } catch (error) {
           if (context.signal?.aborted) {
             return stopped();
+          }
+          if (error instanceof BatchEnded) {
+            return {
+              ok: false,
+              result: { matched: false, branch: null, checked, steps: [] },
+            };
           }
           throw error;
         }
@@ -1431,6 +1489,7 @@ export class StepRunner {
         settled = await this.settlePage(context);
         if (await this.checkHandlers(context)) {
           settled = { ...settled, ...(await this.settlePage(context)) };
+          await this.askWhere(context);
         }
       }
       // Told to stop while the handlers or the page were being waited for:
@@ -1451,6 +1510,12 @@ export class StepRunner {
               signal: context.signal,
               ...(context.handlers
                 ? { onBlocked: () => this.checkHandlers(context) }
+                : {}),
+              // For a tool that looks more than once (wait_for): asked
+              // before each look, where the batch is asked about at its
+              // boundaries.
+              ...(context.beforeStep
+                ? { beforeLook: () => this.askWhere(context) }
                 : {}),
             },
           );
@@ -1530,6 +1595,9 @@ export class StepRunner {
     // steps end here; the batch's changes are settled when it ends.
     await this.stopWatching(context);
     context.settling = null;
+    // (What an earlier step set off may have landed meanwhile: the page
+    // this step pins its handlers to is one of the batch's own.)
+    await this.askWhere(context);
 
     const deadline = startedAt + step.timeoutMs;
     const timedOut = () => ({
@@ -1831,6 +1899,7 @@ export class StepRunner {
         entry = await this.runStep(step, context);
       } catch (error) {
         if (!(error instanceof HandlerStop)) {
+          // (BatchEnded too: the step did not look at the page.)
           entry = { ok: false, error: error.message };
         } else if (context.goals?.has(error.handler) && !context.watchDone) {
           // The step was waiting, not acting: an action retries only before

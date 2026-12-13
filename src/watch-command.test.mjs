@@ -24,7 +24,8 @@ import {
   watchUsage,
 } from "./watch-command.mjs";
 import { createFakeManager } from "./mcp-test-support.mjs";
-import { openWatchStore } from "./watch-state.mjs";
+import { openWatchStore, takeFileLock } from "./watch-state.mjs";
+import { readVerified, recordVerified } from "./watch-verified.mjs";
 import { item, tab } from "./watch-test-support.mjs";
 import { WatchRegistry } from "./watches.mjs";
 
@@ -1995,6 +1996,98 @@ test("watch rm removes what is kept for a name, but not under a running watcher"
     again.notices.join(""),
     /nothing is kept for a watch named inbox/,
   );
+
+  // What watch verify found for a name goes with it, also where nothing
+  // else was kept: a watch that is gone is not listed for it ever after.
+  const root = path.join(stateDir, "watch");
+  for (const name of ["inbox", "other"]) {
+    await recordVerified(root, {
+      name,
+      ok: true,
+      at: "2026-12-13T05:00:00.000Z",
+      version: "0.7.0",
+      sha256: "a".repeat(64),
+    });
+  }
+  const listed = async () => {
+    const ls = await admin(t, stateDir, ["ls"]);
+    assert.equal(await ls.done, 0);
+    return ls.out.state.lines.map(({ name }) => name);
+  };
+  assert.deepEqual(await listed(), ["inbox", "other"]);
+  const forgot = await admin(t, stateDir, ["rm", "inbox"]);
+  assert.equal(await forgot.done, 0);
+  assert.deepEqual(await listed(), ["other"]);
+  assert.deepEqual(
+    (await readVerified(root)).map(({ name }) => name),
+    ["other"],
+  );
+
+  // While a watch verify writes, nothing of the name is removed: its
+  // saved keys are not lost to a removal that then gives up.
+  const third = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1")]), limits: FAST },
+  );
+  await settled();
+  third.signal();
+  assert.equal(await third.done, 0);
+  await recordVerified(root, {
+    name: "inbox",
+    ok: true,
+    at: "2026-12-13T06:00:00.000Z",
+    version: "0.7.0",
+    sha256: "a".repeat(64),
+  });
+  const keptBefore = (await readdir(root)).sort();
+  const release = await takeFileLock(
+    path.join(root, "verified.lock"),
+    "verified",
+  );
+  const busy = await admin(t, stateDir, ["rm", "inbox"]);
+  assert.equal(await busy.done, 1);
+  release();
+  assert.match(busy.notices.join(""), /a watch verify is writing its result/);
+  assert.deepEqual((await readdir(root)).sort(), keptBefore);
+  assert.deepEqual((await readVerified(root)).map(({ name }) => name).sort(), [
+    "inbox",
+    "other",
+  ]);
+
+  // Under a running watcher neither goes.
+  const fourth = await start(
+    t,
+    kept,
+    {},
+    { stateDir, adapter: tab(() => [item("e1")]), limits: FAST },
+  );
+  await settled();
+  const running = await admin(t, stateDir, ["rm", "inbox"]);
+  assert.equal(await running.done, 1);
+  assert.match(running.notices.join(""), /a watcher named inbox is running/);
+  assert.deepEqual((await readVerified(root)).map(({ name }) => name).sort(), [
+    "inbox",
+    "other",
+  ]);
+  fourth.signal();
+  assert.equal(await fourth.done, 0);
+
+  // A file of results that cannot be read is not taken for none: the
+  // command says so, and removes nothing.
+  await rm(path.join(root, "verified.json"));
+  await mkdir(path.join(root, "verified.json"));
+  const unreadable = await admin(t, stateDir, ["rm", "inbox"]);
+  assert.equal(await unreadable.done, 1);
+  assert.match(
+    unreadable.notices.join(""),
+    /verified\.json in the state directory could not be read/,
+  );
+  assert.deepEqual((await readdir(root)).sort(), keptBefore);
+  await rm(path.join(root, "verified.json"), { recursive: true });
+  const cleared = await admin(t, stateDir, ["rm", "inbox"]);
+  assert.equal(await cleared.done, 0);
 
   // The next start is a first start: e2 is its baseline, not late.
   const second = await start(

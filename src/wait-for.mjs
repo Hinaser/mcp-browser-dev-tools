@@ -533,6 +533,7 @@ export const WAIT_CHANGE_MIN_GAP_MS = 100;
 // step's does (see run-steps.mjs), for a wait that a check holds up.
 const WAIT_CHANGE_SLACK_MS = 5000;
 
+// beforeCheck runs before each check, the first one included.
 // onPoll runs after each check that did not match, before the next one:
 // run_steps handlers use it to clear what is in the way meanwhile.
 //
@@ -550,6 +551,7 @@ export async function waitForPageCondition({
   evaluate,
   options,
   onPoll = null,
+  beforeCheck = null,
   signal = null,
   watchChanges = null,
   changeSlackMs = WAIT_CHANGE_SLACK_MS,
@@ -695,6 +697,11 @@ export async function waitForPageCondition({
       // page's that ran over: the beat goes on from when it was due.
       const late = tick && nextTickAt > 0 ? checkedAt - nextTickAt : 0;
 
+      // For whoever must be asked before each look at the page (a batch
+      // of the run command): what it throws ends the wait.
+      if (beforeCheck) {
+        await beforeCheck();
+      }
       let check;
       try {
         check = await checkPageCondition({

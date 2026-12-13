@@ -185,6 +185,12 @@ test("findFfmpeg prefers MCP_BROWSER_FFMPEG and otherwise searches PATH", async 
     fake,
   );
   assert.equal(await findFfmpeg({}, { PATH: none }), null);
+  // A folder of PATH that is not absolute is passed over: it would be a
+  // folder of the working directory, which the client chooses.
+  const relative = path.relative(process.cwd(), dir);
+  if (!path.isAbsolute(relative)) {
+    assert.equal(await findFfmpeg({}, { PATH: relative }), null);
+  }
   assert.equal(await findFfmpeg({ ffmpegPath: fake }, { PATH: "" }), fake);
   assert.equal(
     await findFfmpeg({ ffmpegPath: path.join(dir, "missing") }, { PATH: dir }),

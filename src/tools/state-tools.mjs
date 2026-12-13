@@ -214,7 +214,11 @@ export function stateTools(server) {
               timeoutMs: args.timeoutMs,
               pollIntervalMs: args.pollIntervalMs,
             },
-            { onPoll: options?.onBlocked, signal: options?.signal },
+            {
+              onPoll: options?.onBlocked,
+              beforeCheck: options?.beforeLook,
+              signal: options?.signal,
+            },
           ),
       },
     ],

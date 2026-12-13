@@ -20,6 +20,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import { isFixedPath } from "./watch-state.mjs";
+
 import {
   SCREENSHOT_FILE_MODE,
   SHARE_REFUSED,
@@ -172,7 +174,12 @@ export async function findFfmpeg(config = {}, env = process.env) {
   }
   const names =
     process.platform === "win32" ? ["ffmpeg.exe", "ffmpeg"] : ["ffmpeg"];
-  for (const dir of (env.PATH ?? "").split(path.delimiter).filter(Boolean)) {
+  // An entry of PATH that does not name the same folder from every
+  // working directory (on Windows, one without its drive too) would mean
+  // a folder the client chooses: it is passed over.
+  for (const dir of (env.PATH ?? "")
+    .split(path.delimiter)
+    .filter((entry) => isFixedPath(entry))) {
     for (const name of names) {
       const candidate = path.join(dir, name);
       if (await isExecutable(candidate)) {

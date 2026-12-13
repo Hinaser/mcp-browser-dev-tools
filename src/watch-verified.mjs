@@ -140,3 +140,54 @@ export async function recordVerified(
     release();
   }
 }
+
+// Whether a verify's result is kept for a name. A file that is there
+// and cannot be read is an error, not an answer.
+export async function hasVerified(root, name) {
+  return (await readVerified(root, { strict: true })).some(
+    (result) => result.name === name,
+  );
+}
+
+// Forgets what a verify found for a name. True when there was something.
+export async function forgetVerified(root, name) {
+  // Nothing to forget where nothing was written down, and nothing is
+  // made for the asking.
+  if (!(await hasVerified(root, name))) {
+    return false;
+  }
+  // Written only in a state directory that is the user's alone, as a
+  // result is.
+  await privateDirectory(path.dirname(root));
+  await privateDirectory(root);
+  let release;
+  try {
+    release = await takeFileLock(
+      path.join(root, "verified.lock"),
+      "verified",
+      LOCK_TRIES,
+    );
+  } catch (error) {
+    if (error instanceof WatchNameTaken) {
+      throw new WatchStateUnusable(
+        "a watch verify is writing its result; try again",
+        { cause: error },
+      );
+    }
+    throw error;
+  }
+  try {
+    const before = await readVerified(root, { strict: true });
+    const results = before.filter((result) => result.name !== name);
+    if (results.length === before.length) {
+      return false;
+    }
+    await replaceFile(
+      verifiedFile(root),
+      `${JSON.stringify({ version: WATCH_VERIFIED_VERSION, results }, null, 2)}\n`,
+    );
+    return true;
+  } finally {
+    release();
+  }
+}

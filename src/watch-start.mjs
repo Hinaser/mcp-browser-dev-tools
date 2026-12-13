@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isWatchName } from "./watches.mjs";
-import { watchHolder, watchStateRoot } from "./watch-state.mjs";
+import { isFixedPath, watchHolder, watchStateRoot } from "./watch-state.mjs";
 
 // watch start: runs a watcher in the background, in a terminal of herdr
 // (hc), where a person can open it and read its lines, and any session
@@ -60,7 +60,7 @@ async function onPath(name, env, platform) {
     .filter(Boolean)) {
     const candidate = path.join(directory, file);
     if (
-      path.isAbsolute(candidate) &&
+      isFixedPath(directory, platform) &&
       (await access(candidate, constants.X_OK).then(
         () => true,
         () => false,

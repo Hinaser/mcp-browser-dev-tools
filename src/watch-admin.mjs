@@ -26,7 +26,11 @@ import {
   readTemplate,
   templateProbe,
 } from "./watch-templates.mjs";
-import { readVerified } from "./watch-verified.mjs";
+import {
+  forgetVerified,
+  hasVerified,
+  readVerified,
+} from "./watch-verified.mjs";
 import { actingStepCounts, isWatchName } from "./watches.mjs";
 import {
   WatchNameTaken,
@@ -321,7 +325,17 @@ async function adminCommand({
     }
 
     try {
-      if (!(await removeWatch({ root, name }))) {
+      // What watch verify found for the name goes with it: a name whose
+      // file is gone would be listed for it ever after. It goes first,
+      // under the name's lock: where it cannot be forgotten now, the
+      // name's saved keys are left as they are.
+      const verified = await hasVerified(root, name);
+      const removed = await removeWatch({
+        root,
+        name,
+        ...(verified ? { forget: () => forgetVerified(root, name) } : {}),
+      });
+      if (!removed) {
         say(`watch rm: nothing is kept for a watch named ${name}`);
         return 1;
       }

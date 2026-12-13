@@ -864,20 +864,44 @@ export async function withdrawWatchStop({ root, name, instance }) {
 // (WatchNameTaken), and none can start while it works. A link in place
 // of the directory is removed as a link. Resolves to whether there was
 // anything.
-export async function removeWatch({ root, name }) {
+// forget: removes what else is kept for the name, outside its directory
+// (what watch verify found), and resolves to whether there was anything.
+// It is asked first, under the same lock: where it fails, nothing of the
+// name was removed.
+export async function removeWatch({ root, name, forget }) {
   const directory = watchNameDirectory(root, name);
+  // Only a folder that is not there is none: one that cannot be looked
+  // at is an error, and nothing is forgotten for it.
   const there = await lstat(directory).then(
     () => true,
-    () => false,
+    (error) => {
+      if (error.code === "ENOENT") {
+        return false;
+      }
+      throw error;
+    },
   );
-  if (!there) {
+  if (!there && !forget) {
     return false;
   }
   const release = await takeLock(watchLockFile(root, name), name);
   try {
-    await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+    const forgotten = forget ? await forget() : false;
+    if (there) {
+      try {
+        await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+      } catch (error) {
+        if (forgotten) {
+          throw new WatchStateUnusable(
+            `what watch verify found for ${name} is forgotten, but what else is kept for it could not be removed (${error.code})`,
+            { cause: error },
+          );
+        }
+        throw error;
+      }
+    }
+    return there || forgotten;
   } finally {
     release();
   }
-  return true;
 }

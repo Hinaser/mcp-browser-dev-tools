@@ -1174,6 +1174,7 @@ export class FirefoxBidiSessionManager {
       evaluate: (expression) => this.evaluate(sessionId, expression),
       options,
       onPoll: hooks.onPoll,
+      beforeCheck: hooks.beforeCheck,
       signal: hooks.signal,
     });
   }

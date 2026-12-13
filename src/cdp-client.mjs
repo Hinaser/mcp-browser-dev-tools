@@ -3641,6 +3641,7 @@ export class CdpSessionManager {
       evaluate: (expression) => this.evaluate(sessionId, expression),
       options,
       onPoll: hooks.onPoll,
+      beforeCheck: hooks.beforeCheck,
       signal: hooks.signal,
       // The page says when it may have changed, so a long interval does not
       // make the wait late (see waitForPageCondition).

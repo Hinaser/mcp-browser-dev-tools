@@ -10,6 +10,7 @@ import {
   createFakeManager,
 } from "./mcp-test-support.mjs";
 import { MAX_STEP_NAME } from "./run-steps.mjs";
+import { waitForPageCondition } from "./wait-for.mjs";
 
 const serverFor = (manager) =>
   new McpBrowserDevToolsServer({
@@ -132,4 +133,115 @@ test("a step's name is one line of text, checked before anything runs", async ()
     steps: [{ name: "é".repeat(MAX_STEP_NAME), tool: "get_page_state" }],
   });
   assert.equal(longest.result.structuredContent.ok, true);
+});
+
+test("a batch that is asked about at its boundaries is asked again where a step turns to the page", async () => {
+  // As the run command asks: null to go on, a word to end the batch. The
+  // tab "leaves" right after a step was let begin, as a navigation that
+  // an earlier step set off does while the step waits for the page.
+  for (const [what, step, touched, leaves = "step begins"] of [
+    ["a reading step", { tool: "get_page_state" }, "getPageState"],
+    [
+      "an if",
+      {
+        tool: "if",
+        arguments: { condition: { expression: "true" }, then: [] },
+      },
+      "evaluate",
+    ],
+    [
+      "an if that polls",
+      {
+        tool: "if",
+        arguments: {
+          condition: { expression: "false" },
+          timeoutMs: 300,
+          then: [],
+        },
+      },
+      "evaluate",
+    ],
+    [
+      "an expect",
+      { tool: "expect", arguments: { url: "https://example.test/" } },
+      "getPageState",
+    ],
+    // Ones that look more than once: the tab leaves during the first
+    // look, and no second one follows.
+    [
+      "an expect that tries again",
+      {
+        tool: "expect",
+        arguments: { url: "https://nowhere.test/", timeoutMs: 400 },
+      },
+      "getPageState",
+      "first look",
+    ],
+    [
+      "a wait_for that polls",
+      {
+        tool: "wait_for",
+        arguments: {
+          expression: "false",
+          timeoutMs: 400,
+          pollIntervalMs: 50,
+        },
+      },
+      "evaluate",
+      "first look",
+    ],
+  ]) {
+    const { manager } = createBranchingManager({});
+    let outside = false;
+    const calls = [];
+    for (const method of ["getPageState", "evaluate", "inspectElement"]) {
+      const real = manager[method].bind(manager);
+      manager[method] = async (...rest) => {
+        calls.push({ method, outside });
+        if (leaves === "first look") {
+          outside = true;
+        }
+        return real(...rest);
+      };
+    }
+    // wait_for as the browser's clients run it, over the calls above.
+    manager.waitFor = (sessionId, options, hooks = {}) =>
+      waitForPageCondition({
+        getPageState: () => manager.getPageState(sessionId),
+        inspectElement: (selector, more) =>
+          manager.inspectElement(sessionId, selector, more),
+        evaluate: (expression) => manager.evaluate(sessionId, expression),
+        options,
+        onPoll: hooks.onPoll,
+        beforeCheck: hooks.beforeCheck,
+        signal: hooks.signal,
+      });
+    const asked = [];
+    const value = await serverFor(manager).stepRunner.runSteps(
+      { sessionId: "session-1", steps: [{ name: "look", ...step }] },
+      {
+        beforeStep: async (begun) => {
+          asked.push(begun ? "step" : "look");
+          const answer = outside ? "left-origins" : null;
+          if (begun && leaves === "step begins") {
+            outside = true;
+          }
+          return answer;
+        },
+        endWhenAborted: true,
+      },
+    );
+    assert.ok(asked.includes("step"), what);
+    // Nothing was asked of the page once it was outside.
+    assert.deepEqual(
+      calls.filter((call) => call.outside),
+      [],
+      `${what}: ${touched}`,
+    );
+    if (leaves === "first look") {
+      assert.ok(calls.length > 0, what);
+    }
+    assert.equal(value.value.steps[0].ok, false, what);
+    assert.equal(value.value.ended, "left-origins", what);
+  }
 });

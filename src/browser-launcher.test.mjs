@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import {
   assertLaunchUrl,
   buildBrowserLaunchArgs,
+  findBrowserExecutable,
   getBrowserCandidates,
+  splitPathEntries,
 } from "./browser-launcher.mjs";
 
 test("buildBrowserLaunchArgs refuses a url the browser would read as a switch", () => {
@@ -293,5 +295,45 @@ test("buildBrowserLaunchArgs uses a dedicated Firefox profile when requested", (
       "--remote-debugging-port=9222",
       "http://127.0.0.1:3000",
     ],
+  );
+});
+
+test("findBrowserExecutable passes over a folder of PATH that is not absolute", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("a program found by name is an .exe there");
+    return;
+  }
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const path = (await import("node:path")).default;
+  const dir = await mkdtemp(path.join(tmpdir(), "browser-path-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  for (const name of ["firefox", "google-chrome", "chromium"]) {
+    await writeFile(path.join(dir, name), "#!/bin/sh\nexit 0\n", {
+      mode: 0o755,
+    });
+  }
+  const relative = path.relative(process.cwd(), dir);
+  for (const family of ["firefox", "chromium"]) {
+    // One that is installed where the system keeps it may be found; the
+    // one in the relative folder is not.
+    const found = await findBrowserExecutable(family, { PATH: relative });
+    assert.ok(found === null || path.isAbsolute(found), String(found));
+    assert.ok(found === null || !found.startsWith(dir), String(found));
+  }
+});
+
+test("a folder of PATH is one that is the same from every working directory", () => {
+  assert.deepEqual(
+    splitPathEntries("/usr/bin:bin:.::./tools:/opt/x", "linux"),
+    ["/usr/bin", "/opt/x"],
+  );
+  // On Windows a folder without its drive is another on each drive.
+  assert.deepEqual(
+    splitPathEntries(
+      "C:\\Windows;\\bin;bin;.;C:tools;\\\\server\\share\\bin;d:/apps",
+      "win32",
+    ),
+    ["C:\\Windows", "\\\\server\\share\\bin", "d:/apps"],
   );
 });
