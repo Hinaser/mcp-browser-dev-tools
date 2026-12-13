@@ -1,0 +1,44 @@
+{
+  "template": {
+    "description": "A message in a Google Chat conversation, a direct message or a space: who or which app wrote it, and its text",
+    "params": {
+      "id": {
+        "description": "the conversation's id, as in its address: chat.google.com/app/chat/<id>, or #chat/dm/<id> and #chat/space/<id> in Gmail",
+        "match": "[A-Za-z0-9_-]{6,40}"
+      },
+      "account": {
+        "description": "which signed-in account, as the number in Chat's address (0 is the first)",
+        "match": "[0-9]",
+        "default": "0"
+      }
+    },
+    "verified": { "date": "2026-12-13", "version": "0.6.4" }
+  },
+  "url": "https://chat.google.com/u/${account}/app/chat/${id}",
+  "urlPrefix": "https://chat.google.com/u/${account}/app/chat/${id}",
+  "ready": { "selector": "div[role=group][data-id]" },
+  "readyTimeoutMs": 30000,
+  "triggers": [
+    {
+      "name": "message",
+      "items": "div[role=group][data-id]",
+      "fields": {
+        "from": { "selector": "[data-name]", "attr": "data-name" },
+        "app": {
+          "selector": "[data-app-profile-name]",
+          "attr": "data-app-profile-name"
+        },
+        "text": { "selector": "[jsname=bgckF], [jsname=WTKh3d]" },
+        "message": {
+          "selector": "[data-message-id]",
+          "attr": "data-message-id"
+        }
+      },
+      "key": ["message"],
+      "refire": "never"
+    }
+  ],
+  "verify": {
+    "message": { "minRead": 1, "fields": ["text", "message"] }
+  }
+}

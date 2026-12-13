@@ -1,0 +1,45 @@
+{
+  "template": {
+    "description": "A new mail in a conversation of the Gmail inbox whose first sender shown has an address: that sender, and the subject",
+    "params": {
+      "sender": {
+        "description": "the sender's address or a part of it, in the case Gmail has it, such as billing@shop.example or @shop.example",
+        "match": "[!-~]{1,100}"
+      },
+      "account": {
+        "description": "which signed-in account, as the number in Gmail's address (0 is the first)",
+        "match": "[0-9]",
+        "default": "0"
+      }
+    },
+    "verified": { "date": "2026-12-13", "version": "0.6.4" }
+  },
+  "url": "https://mail.google.com/mail/u/${account}/#inbox",
+  "urlPrefix": "https://mail.google.com/mail/u/${account}/",
+  "ready": { "selector": "div[role=main] tr.zA" },
+  "readyTimeoutMs": 30000,
+  "triggers": [
+    {
+      "name": "mail",
+      "items": "div[role=main] tr.zA",
+      "fields": {
+        "from": { "selector": "span[email]", "attr": "name" },
+        "address": { "selector": "span[email]", "attr": "email" },
+        "subject": { "selector": ".bog" },
+        "message": {
+          "selector": ".bog span[data-legacy-last-message-id]",
+          "attr": "data-legacy-last-message-id"
+        }
+      },
+      "where": { "address": { "includes": "${sender}" } },
+      "key": ["message"],
+      "refire": "never"
+    }
+  ],
+  "verify": {
+    "mail": {
+      "minRead": 1,
+      "fields": ["from", "address", "subject", "message"]
+    }
+  }
+}

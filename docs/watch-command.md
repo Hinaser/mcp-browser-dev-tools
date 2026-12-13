@@ -90,14 +90,14 @@ mcp-browser-dev-tools watch new pr-812 --from github-pr-checks --param repo=me/a
 mcp-browser-dev-tools watch verify pr-812
 ```
 
-Templates are found by name in `templates/` of the home folder, and among those the package comes with (none yet; a template of the home folder stands in for one of the package's of the same name). One elsewhere is given by its path (`--from ./checks.json`): a bare name is never a file of the working directory. `watch templates` prints one JSON line for each: `name`, `description`, `params`, `source` (`"home"` or `"builtin"`), `verified` (when its writer last saw it work, and with which version), and `verifiedHere` (what `watch verify` last found for a watch that was made from it, with `"stale": true` when the template has changed since or the result is from another version of the package). One that cannot be used, or cannot make a watch, is listed with `error`.
+Templates are found by name in `templates/` of the home folder, and among those the package comes with ([below](#the-templates-the-package-comes-with); a template of the home folder stands in for one of the package's of the same name). One elsewhere is given by its path (`--from ./checks.json`): a bare name is never a file of the working directory. `watch templates` prints one JSON line for each: `name`, `description`, `params`, `source` (`"home"` or `"builtin"`), `verified` (when its writer last saw it work, and with which version), and `verifiedHere` (what `watch verify` last found for a watch that was made from it, with `"stale": true` when the template has changed since or the result is from another version of the package). One that cannot be used, or cannot make a watch, is listed with `error`.
 
-A template for the jobs of a GitHub pull request, to save as `~/.mcp-browser-dev-tools/templates/github-pr-checks.json`:
+`github-pr-checks`, as the package has it:
 
 ```json
 {
   "template": {
-    "description": "A job of a GitHub pull request's checks has a result: its name, and how it ended",
+    "description": "A job of a GitHub pull request's checks appears, or comes to a result it has not had: its name, and what its result reads",
     "params": {
       "repo": {
         "description": "the repository, as owner/name",
@@ -123,14 +123,35 @@ A template for the jobs of a GitHub pull request, to save as `~/.mcp-browser-dev
         "result": { "selector": "svg[aria-label]", "attr": "aria-label" },
         "job": { "selector": "a", "attr": "href" }
       },
-      "key": ["job", "result"]
+      "key": ["job", "result"],
+      "refire": "never"
     }
   ],
   "verify": { "job": { "minRead": 1, "fields": ["name", "result", "job"] } }
 }
 ```
 
-(It read that page of a public repository on the day it says. A watch reports what its page comes to show: GitHub brings this page up to date by itself for someone who is signed in.)
+### The templates the package comes with
+
+Each reads a page as its site showed it, signed in, on the day `watch templates` gives under `verified`. A site changes its markup when it likes: after `watch new`, run `watch verify`, and again whenever a watch has been silent for longer than it should.
+
+| Template           | Parameters                           | Reports                                                                                                                                                                                                     |
+| ------------------ | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `github-pr-checks` | `repo` (owner/name), `number`        | A job of a pull request's checks, when it appears and when it comes to a result it has not had: `name`, `result` (what the page reads, such as `In progress` or `This job succeeded`), `job` (its address). |
+| `gmail-from`       | `sender`, `account` (0 if not given) | A new mail in a conversation of the Gmail inbox whose first sender shown has `sender` in its address: `from` and `address` (that first sender), `subject`.                                                  |
+| `chat-messages`    | `id`, `account` (0 if not given)     | A message in a Google Chat conversation, a direct message or a space: `from` (a person) or `app` (an app), and `text`.                                                                                      |
+
+```sh
+mcp-browser-dev-tools watch new billing --from gmail-from --param sender=billing@shop.example
+mcp-browser-dev-tools watch new dm-kim --from chat-messages --param id=AbCdEfGhIjK --param account=1
+```
+
+- **An item is reported once** (`"refire": "never"`), for as long as the watch remembers it: a mail that leaves the inbox and comes back, or a message that the page lets go of and shows again, is not reported a second time. What a watch remembers across a restart, or a tab that `--reconnect` replaced, is what `afterGap` says ([What came while it was away](#what-came-while-it-was-away)).
+- **For Gmail and Chat the browser must be signed in**, in the profile the command's browser runs with. A watch never signs in. A public repository's checks are read signed out as well, but GitHub brings that page up to date by itself only for someone who is signed in.
+- **`account`** is the number in the address when several Google accounts are signed in (`/u/1/`): 0 is the first.
+- **`gmail-from` reads the inbox's first page**, and of a conversation the first sender its row shows, whoever wrote the newest mail in it. So it reports a new mail in a conversation that the sender began, an answer by someone else too, and misses the sender's answer in a conversation that someone else began. `sender` is compared as it is written, capitals included, with the address as Gmail has it. Gmail brings a tab that is not in front up to date slowly: the mail it was tried with was reported about two minutes after it arrived.
+- **`chat-messages` takes the conversation's id** from its address: `chat.google.com/app/chat/<id>`, or `#chat/dm/<id>` and `#chat/space/<id>` where Chat is open inside Gmail. It opens Chat by itself (`chat.google.com`), since inside Gmail the messages are in a frame of another site, which a watch does not read. It reports each new message that the page shows, your own too. A person's message has `from`, and `app` is `null`; an app's has `app`, and `from` is `null`; `text` is a person's text or an app's card. `watch verify` asks for a text and a message id, not for an author: where neither `from` nor `app` is read any more, the notice for a field that read nothing says so. Chat shows the latest messages of a conversation: one that scrolled out of what the page keeps before the watch looked is not reported.
+- **`github-pr-checks`** reports a job once for each result it is seen with after the watch began: when it appears, running or queued, and again when it has ended. A job that goes back to a result it had before, as one that is run again may, is not reported for that.
 
 - `template` describes it: `description`, each parameter with its `description` and `match` (a pattern the whole value must match, as for a [field](#a-triggers-own-program)) and, where it has one, `default`, and `verified`.
 - `${param}` is filled in once, when the watch is made, with what you give. **It may stand only where a value is data:** in `url` and `urlPrefix`, and in the `equals` or `includes` of a `where`. Not in a selector, a field, a step or a name.
