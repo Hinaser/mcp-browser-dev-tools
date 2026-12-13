@@ -35,10 +35,10 @@ The tests check these, and a pull request that fails them is not merged:
 - **It is a template as the package reads one.** So it names no program (`on`), has no step that clicks, types or runs a script in the page, and takes parameters only where a value is data.
 - **`template.verified`** says the day you last saw it work and the version you ran: `{ "date": "2026-12-13", "version": "0.7.0" }`.
 - **`verify`** says what the watch expects of its page, so that `watch verify` can tell its users when the site has changed.
-- **It reads one site, over `https`**: the one its `url` names, by its name in lower case (no address in numbers, no `localhost`). `urlPrefix`, where it has one, is of that site. A parameter that stands in the host has no default. A default that stands elsewhere in an address is letters, digits, `-`, `_`, `.` and `~` only.
-- **A trigger that asks an address** (`"source": "fetch"`) asks a path of that site (`"url": "/api/..."`), no more often than once a minute (`everyMs` of 60000 or more), and not outside `urlPrefix`.
+- **It reads one site, over `https`**: the one its `url` names, by its name in lower case (no address in numbers, no `localhost`). `urlPrefix`, where it has one, is of that site. A parameter that stands in the host has no default. A default that stands elsewhere in an address is letters, digits, `-`, `_`, `.` and `~` only, and the template makes a watch with its defaults as they are. An address is written in ASCII with no space, and each `%` in it is a whole escape (`%20`): none is left for a parameter to complete.
+- **A trigger that asks an address** (`"source": "fetch"`) asks a path of that site (`"url": "/api/..."`), and not outside `urlPrefix`. The triggers of a template ask no more often than once a minute between them: `everyMs` of 60000 or more for one, of 120000 or more each for two.
 - **The folder holds nothing else**: `README.md`, and one plain `.json` file of at most 64 KB for each template.
-- **Its descriptions are plain words**, with no `` ` ``, `$` or backslash: they stand beside commands that their reader fills in.
+- **Its descriptions are plain words**, with no quote (`'`), `` ` ``, `$` or backslash: they stand beside commands that their reader fills in, and a value they suggest is typed between single quotes.
 - **Its name** is not a template's that the package comes with, and not a word of the `watch` command.
 
 A reviewer checks what no test can:

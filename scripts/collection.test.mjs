@@ -26,7 +26,10 @@ const entry = {
   template: {
     description: "A row is added to a board",
     params: {
-      board: { description: "the board's number", match: "[1-9][0-9]{0,8}" },
+      board: {
+        description: "the number of the board",
+        match: "[1-9][0-9]{0,8}",
+      },
     },
     verified: { date: "2026-12-13", version: "0.7.0" },
   },
@@ -107,7 +110,7 @@ test("an entry reads one site, the one its card names, over https", () => {
     problems((copy) => {
       copy.url = "https://${board}.tracker.example/";
       copy.template.params.board = {
-        description: "the board's host",
+        description: "the host of the board",
         match: "[a-z0-9.]{1,40}",
         default: "localhost",
       };
@@ -135,6 +138,74 @@ test("an entry reads one site, the one its card names, over https", () => {
   for (const value of ["all", "v1.2", "a_b-c~d", "..."]) {
     assert.equal(withDefault(value), "", value);
   }
+  // And one that only reads badly with what the template wrote around it,
+  // or makes an address too long: the watch is made here as watch new
+  // would make it, with each default in its place.
+  assert.match(
+    withDefault("2e", (copy) => {
+      copy.url = "https://tracker.example/boards/%${board}%2e/list";
+    }),
+    /with its defaults, it makes no watch: url would lead elsewhere/,
+  );
+  assert.match(
+    withDefault("a".repeat(200), (copy) => {
+      copy.url = `https://tracker.example/${"${board}".repeat(11)}`;
+      copy.urlPrefix = copy.url;
+    }),
+    /with its defaults, it makes no watch: /,
+  );
+  assert.match(
+    withDefault("a".repeat(200), (copy) => {
+      copy.url = `https://tracker.example/?q=${"${board}".repeat(330)}`;
+    }),
+    /with its defaults, it makes no watch: the watch file would be larger than 64 KB/,
+  );
+  // An escape that the template begins and a value ends.
+  for (const url of [
+    "https://tracker.example/boards/%${board}/list",
+    "https://tracker.example/boards/%2${board}/list",
+    "https://tracker.example/boards/%2g/${board}",
+  ]) {
+    assert.match(
+      problems((copy) => {
+        copy.url = url;
+      }).join("; "),
+      /url has a % that is not a whole escape/,
+      url,
+    );
+  }
+  // Nor what a browser takes out of an address before it reads it.
+  for (const url of [
+    "https://tracker.example/boards/%\t2${board}/list",
+    "https://tracker.example/boards/a b/${board}",
+    "https://tracker.example/boards/\u00e9/${board}",
+  ]) {
+    assert.match(
+      problems((copy) => {
+        copy.url = url;
+      }).join("; "),
+      /url is written in ASCII, with no space/,
+      url,
+    );
+  }
+  assert.equal(
+    problems((copy) => {
+      copy.url = "https://tracker.example/a%20b/${board}";
+    }).join("; "),
+    "",
+  );
+  // A value that its user gives is theirs to get right: a short one
+  // stands for it, in the host too.
+  assert.equal(
+    problems((copy) => {
+      copy.url = "https://${site}/boards/${board}";
+      copy.template.params.site = {
+        description: "the host of the tracker",
+        match: "[a-z0-9.-]{4,60}\\.example",
+      };
+    }).join("; "),
+    "",
+  );
   // In a where, a default is data and may be anything a value may.
   assert.equal(
     withDefault("a/b c", (copy) => {
@@ -175,6 +246,21 @@ test("an entry's descriptions hold nothing that a shell reads as its own", () =>
       "template.params.board.description",
       (copy) => {
         copy.template.params.board.description = "the board, such as a\\b";
+      },
+    ],
+    // A value that a description suggests is typed between single quotes:
+    // one with a quote in it would end them.
+    [
+      "template.params.board.description",
+      (copy) => {
+        copy.template.params.board.description =
+          "the board, such as abc' ; echo gone ; #";
+      },
+    ],
+    [
+      "template.params.board.description",
+      (copy) => {
+        copy.template.params.board.description = "the board\u2019s number";
       },
     ],
   ]) {
@@ -251,6 +337,36 @@ test("an entry asks a site's address once a minute at most", () => {
   assert.deepEqual(asking(COLLECTION_FETCH_MS), []);
   assert.deepEqual(asking(undefined), []);
   assert.match(asking(10_000)[0], /more often than once a minute/);
+  // Each trigger asks by itself: two share the minute.
+  const two = (everyMs) =>
+    problems((copy) => {
+      two.triggers(copy, [everyMs, everyMs]);
+    });
+  two.triggers = (copy, each) => {
+    copy.triggers = each.map((everyMs, index) => ({
+      name: ["row", "other"][index],
+      source: "fetch",
+      fetch: { url: "/api/rows", everyMs },
+      items: "$.rows",
+      fields: { title: { path: "$.title" } },
+      key: ["title"],
+    }));
+    delete copy.ready;
+  };
+  assert.match(two(COLLECTION_FETCH_MS)[0], /more often than once a minute/);
+  assert.deepEqual(two(2 * COLLECTION_FETCH_MS), []);
+  assert.match(
+    problems((copy) => {
+      two.triggers(copy, [119_900, 120_100]);
+    })[0],
+    /more often than once a minute/,
+  );
+  assert.deepEqual(
+    problems((copy) => {
+      two.triggers(copy, [90_000, 180_000]);
+    }),
+    [],
+  );
   // A path of the entry's own site, and nowhere that urlPrefix keeps out.
   for (const url of ["https://tracker.example/api/rows", "//other.example/"]) {
     assert.match(

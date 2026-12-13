@@ -11,11 +11,12 @@ import { readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { checkWatchPlan } from "../src/watch-command.mjs";
+import { WATCH_FILE_BYTES, checkWatchPlan } from "../src/watch-command.mjs";
 import { isHomeWatchName } from "../src/watch-home.mjs";
 import {
   BUILTIN_TEMPLATES,
   TEMPLATE_BYTES,
+  fillTemplate,
   parseTemplate,
   templateProbe,
 } from "../src/watch-templates.mjs";
@@ -156,9 +157,9 @@ export function entryProblems({ name, bytes }, { builtinNames }) {
         : [[`template.params.${param}.default`, spec.default]]),
     ]),
   ]) {
-    if (/[`$\\]/.test(text)) {
+    if (/[`$\\'\u2018-\u201b]/.test(text)) {
       problems.push(
-        `${where} must be plain words: no \`, $ or backslash, which a shell reads as its own`,
+        `${where} must be plain words: no quote ('), \`, $ or backslash, which a shell reads as its own`,
       );
     }
   }
@@ -198,6 +199,73 @@ export function entryProblems({ name, bytes }, { builtinNames }) {
       );
     }
   }
+  // An address is read as it is written: nothing in it that a browser
+  // takes out (a tab, a line's end) or writes another way, and no escape
+  // that a value would complete (%${a}, %2${a}), which reads as the
+  // template's own for one value and as the value's for the next.
+  for (const [field, address] of [
+    ["url", url],
+    ["urlPrefix", urlPrefix],
+  ]) {
+    if (/[^\x21-\x7e]/.test(address ?? "")) {
+      problems.push(
+        `${field} is written in ASCII, with no space: escape what is not (%20)`,
+      );
+    }
+    if (/%(?![0-9A-Fa-f]{2})/.test(address ?? "")) {
+      problems.push(
+        `${field} has a % that is not a whole escape (% and two of 0-9, a-f): a parameter may not complete one`,
+      );
+    }
+  }
+  // And the watch it makes is one: with each default where it stands,
+  // and a short value for what its user gives, as watch new would fill it.
+  if (site) {
+    const inHost = [...site.matchAll(/\$\{([a-z][a-z0-9_]*)\}/g)].map(
+      ([, param]) => param,
+    );
+    const asked = Object.entries(template.params).filter(
+      ([, spec]) => spec.default === undefined,
+    );
+    try {
+      const filled = fillTemplate(
+        {
+          ...template,
+          // As the card's commands name it: by the file they save.
+          name: savedAs(name).slice(0, -".json".length),
+          params: Object.fromEntries(
+            Object.entries(template.params).map(([param, spec]) => [
+              param,
+              spec.default === undefined ? { ...spec, match: "[a-z.]+" } : spec,
+            ]),
+          ),
+        },
+        Object.fromEntries(
+          asked.map(([param]) => [
+            param,
+            inHost.includes(param) ? "zz.example" : "zz",
+          ]),
+        ),
+      );
+      if (
+        Buffer.byteLength(`${JSON.stringify(filled, null, 2)}\n`) >
+        WATCH_FILE_BYTES
+      ) {
+        throw new Error(
+          `the watch file would be larger than ${WATCH_FILE_BYTES / 1024} KB`,
+        );
+      }
+      const made = { ...filled };
+      delete made.from;
+      delete made.verify;
+      checkWatchPlan(
+        { acting: false, arm: { name: "template", tab: "own", ...made } },
+        { env: {} },
+      );
+    } catch (error) {
+      problems.push(`with its defaults, it makes no watch: ${error.message}`);
+    }
+  }
   if (!site || !plainHost(SITE_OF.exec(url)[1])) {
     problems.push(
       "url must begin with https:// and a host by its name, in lower case, as a browser would write it: no user name, no address in numbers, no localhost",
@@ -209,11 +277,14 @@ export function entryProblems({ name, bytes }, { builtinNames }) {
   ) {
     problems.push(`urlPrefix must be of the site of url, ${site}`);
   }
+  // Each such trigger asks by itself: what counts is all of them together.
+  const intervals = [];
   for (const trigger of triggers) {
     if (trigger.source !== "fetch") {
       continue;
     }
     const { url: asked, everyMs, outsidePrefix } = trigger.fetch ?? {};
+    intervals.push(BigInt(everyMs ?? COLLECTION_FETCH_MS));
     if (typeof asked !== "string" || !/^\/(?!\/)/.test(asked)) {
       problems.push(
         `the trigger ${trigger.name} must ask a path of its site: fetch.url begins with one /`,
@@ -224,11 +295,17 @@ export function entryProblems({ name, bytes }, { builtinNames }) {
         `the trigger ${trigger.name} may not ask outside urlPrefix (fetch.outsidePrefix)`,
       );
     }
-    if ((everyMs ?? COLLECTION_FETCH_MS) < COLLECTION_FETCH_MS) {
-      problems.push(
-        `the trigger ${trigger.name} asks its site more often than once a minute: give fetch.everyMs of ${COLLECTION_FETCH_MS} or more`,
-      );
-    }
+  }
+  // The sum of 1/everyMs against 1/minute, in whole numbers.
+  const all = intervals.reduce((product, ms) => product * ms, 1n);
+  if (
+    intervals.reduce((sum, ms) => sum + all / ms, 0n) *
+      BigInt(COLLECTION_FETCH_MS) >
+    all
+  ) {
+    problems.push(
+      `its triggers ask the site more often than once a minute between them: give one trigger fetch.everyMs of ${COLLECTION_FETCH_MS} or more, two of ${2 * COLLECTION_FETCH_MS} or more each, and so on`,
+    );
   }
   return problems;
 }
