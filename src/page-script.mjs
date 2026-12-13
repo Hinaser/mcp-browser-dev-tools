@@ -110,10 +110,14 @@ export function pageScript(payload) {
     return normalizeText(parts.join(""));
   }
 
+  // By what the element is, whatever the case of its tag (an XHTML
+  // document writes it in lower case) and of its type.
   function isPassword(element) {
     return (
-      element.tagName === "INPUT" &&
-      (element.getAttribute("type") || "").toLowerCase() === "password"
+      String(element.localName || element.tagName || "").toLowerCase() ===
+        "input" &&
+      (String(element.type || "").toLowerCase() === "password" ||
+        (element.getAttribute("type") || "").toLowerCase() === "password")
     );
   }
 
@@ -698,6 +702,49 @@ export function pageScript(payload) {
     };
   }
 
+  // Whether a form control's value is as a check expects it: of an
+  // input, a textarea or a select as it is, and "true" or "false" for a
+  // checkbox or a radio button. Anything else has no value to check.
+  function expectedValue(element, wanted) {
+    if (!element) {
+      return { found: false };
+    }
+    if (isPassword(element)) {
+      return {
+        found: true,
+        password: true,
+        unread: "a password field's value is not read",
+      };
+    }
+    const tag = String(element.localName || "").toLowerCase();
+    const type =
+      tag === "input" ? String(element.type || "").toLowerCase() : "";
+    let text = null;
+    if (tag === "input" && (type === "checkbox" || type === "radio")) {
+      text = String(element.checked === true);
+    } else if (
+      (tag === "input" || tag === "textarea" || tag === "select") &&
+      typeof element.value === "string"
+    ) {
+      text = element.value;
+    }
+    if (text === null) {
+      return {
+        found: true,
+        unread:
+          "the element has no value: it is not an input, a textarea or a select",
+      };
+    }
+    return {
+      found: true,
+      holds:
+        typeof wanted.equals === "string"
+          ? text === wanted.equals
+          : text.indexOf(String(wanted.includes)) !== -1,
+      preview: clipText(text),
+    };
+  }
+
   // The elements a locator matches, each with a ref and what its line
   // needs, and on request its box, attributes, and computed styles.
   function queryElements() {
@@ -714,6 +761,19 @@ export function pageScript(payload) {
         found: false,
         locator: summarizeLocator(resolved),
         error: resolved.error,
+      };
+    }
+    if (payload.expect) {
+      // For a check (the expect step): how many elements there are, and
+      // whether the first one's value is as expected. Compared here, on
+      // the whole value, so that no value leaves the page but a short
+      // piece to show, and a password's not at all.
+      return {
+        ...result,
+        count: matches.length,
+        ...(payload.expect.value
+          ? { value: expectedValue(matches[0], payload.expect.value) }
+          : {}),
       };
     }
     pruneRefs(refRegistry());
@@ -2678,6 +2738,12 @@ export function pageScript(payload) {
     if (error) {
       return { error };
     }
+    return valuesState(values, trigger);
+  }
+
+  // The same for values however they were read: from an element, or from
+  // an entry of a list an endpoint answered with.
+  function valuesState(values, trigger) {
     const passes = Object.entries(trigger.where ?? {}).every(([name, test]) => {
       const value = values[name];
       return (
@@ -2812,6 +2878,209 @@ export function pageScript(payload) {
     };
   }
 
+  // What a path leads to in what an endpoint answered: by an object's own
+  // members and a list's places, and nothing else.
+  function walkPath(value, steps) {
+    let at = value;
+    for (const step of steps) {
+      if (at === null || typeof at !== "object") {
+        return undefined;
+      }
+      if (
+        Array.isArray(at) !== (typeof step === "number") ||
+        !Object.prototype.hasOwnProperty.call(at, step)
+      ) {
+        return undefined;
+      }
+      at = at[step];
+    }
+    return at;
+  }
+
+  // For JSON.parse: a number stays only where the answer wrote it as a
+  // whole number in digits, and it is held exactly. A fraction that
+  // rounds to a whole number (1.0000000000000001), a number with an
+  // exponent, and one too large are no value, so none can pass for
+  // another entry's id. The browser gives the text a number was written
+  // as; one that does not takes no number at all.
+  function wholeNumbers(name, value, context) {
+    if (typeof value !== "number") {
+      return value;
+    }
+    return context &&
+      typeof context.source === "string" &&
+      /^-?(?:0|[1-9][0-9]*)$/.test(context.source) &&
+      Number.isSafeInteger(value)
+      ? value
+      : undefined;
+  }
+
+  // A value an endpoint gave, as a field's text: a string, true or false,
+  // or a whole number that is written out exactly. Anything else is no
+  // value: an id that is a large number must be a string in the answer.
+  function scalarText(value) {
+    if (typeof value === "string") {
+      return value;
+    }
+    if (typeof value === "boolean") {
+      return String(value);
+    }
+    return typeof value === "number" && Number.isSafeInteger(value)
+      ? String(value)
+      : null;
+  }
+
+  // One reading of a trigger whose items are the entries of a list that
+  // an endpoint of the page's own site answers with: asked for by this
+  // page, with the session it is signed in with, by GET, and never
+  // followed to another address. The answer is JSON of a size, read as
+  // it arrives and given up beyond that. What comes back is a trigger's
+  // reading as readTriggers gives it, without refs: there is no element.
+  // What went wrong is said in words of this script's own, never the
+  // endpoint's.
+  async function readEndpoint() {
+    const base = {
+      browserFamily: payload.browserFamily,
+      origin: location.origin,
+    };
+    // Pinned, a page outside the pin asks for nothing.
+    if (outsidePin()) {
+      return { ...base, outside: true };
+    }
+    const trigger = payload.trigger;
+    let url;
+    try {
+      url = new URL(payload.url);
+    } catch {
+      return { ...base, failed: "its address cannot be read" };
+    }
+    if (url.origin !== location.origin || url.username || url.password) {
+      return { ...base, failed: "it is not an address of this page's site" };
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), payload.timeoutMs);
+    try {
+      const response = await fetch(url.href, {
+        method: "GET",
+        mode: "same-origin",
+        credentials: "same-origin",
+        // A redirect is a failed reading: where the answer came from
+        // would be known only after the other address was asked.
+        redirect: "error",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: { accept: "application/json" },
+        signal: controller.signal,
+      });
+      if (response.status !== 200) {
+        return {
+          ...base,
+          failed: "it answered with status " + response.status,
+        };
+      }
+      const type = (response.headers.get("content-type") || "")
+        .split(";")[0]
+        .trim()
+        .toLowerCase();
+      if (!(
+        type === "application/json" ||
+        /^[a-z0-9.-]+\/[a-z0-9.+-]*\+json$/.test(type)
+      )) {
+        return { ...base, failed: "its answer is not JSON" };
+      }
+      const chunks = [];
+      let bytes = 0;
+      const reader = response.body.getReader();
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        bytes += value.byteLength;
+        if (bytes > payload.maxBytes) {
+          await reader.cancel();
+          return { ...base, failed: "its answer is larger than is read" };
+        }
+        chunks.push(value);
+      }
+      const whole = new Uint8Array(bytes);
+      let offset = 0;
+      for (const chunk of chunks) {
+        whole.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
+      let data;
+      try {
+        data = JSON.parse(
+          new TextDecoder("utf-8", { fatal: true }).decode(whole),
+          wholeNumbers,
+        );
+      } catch {
+        return { ...base, failed: "its answer is not JSON" };
+      }
+      // The page may have left while the answer came: then it is not
+      // this reading's any more.
+      if (outsidePin()) {
+        return { ...base, outside: true, asked: true };
+      }
+      const list = walkPath(data, trigger.items);
+      if (!Array.isArray(list)) {
+        return { ...base, failed: "its answer has no list where items says" };
+      }
+      const items = [];
+      const keys = new Set();
+      let invalid = 0;
+      const read = list.slice(0, TRIGGER_ITEM_LIMIT);
+      const names = Object.keys(trigger.fields);
+      const valuesRead = payload.counts
+        ? Object.fromEntries(names.map((name) => [name, 0]))
+        : {};
+      for (const entry of read) {
+        const values = {};
+        for (const name of names) {
+          values[name] = scalarText(walkPath(entry, trigger.fields[name]));
+          if (payload.counts && values[name] !== null) {
+            valuesRead[name] += 1;
+          }
+        }
+        const state = valuesState(values, trigger);
+        if (!state.passes) {
+          continue;
+        }
+        if (state.invalid) {
+          invalid += 1;
+          continue;
+        }
+        if (!keys.has(state.key)) {
+          keys.add(state.key);
+          items.push({ key: state.key, fields: state.fields });
+        }
+      }
+      return {
+        ...base,
+        trigger: {
+          name: trigger.name,
+          invalid,
+          truncated: list.length > TRIGGER_ITEM_LIMIT,
+          ...(payload.counts ? { read: read.length, valuesRead } : {}),
+          items,
+        },
+      };
+    } catch {
+      return {
+        ...base,
+        failed: controller.signal.aborted
+          ? "it did not answer in time"
+          : "the request failed, or was sent on to another address",
+      };
+    } finally {
+      clearTimeout(timer);
+      // Whatever is still arriving is given up: an answer that was
+      // refused for its status or its type is not read to its end.
+      controller.abort();
+    }
+  }
+
   // An item seen in an earlier reading, as it is now: gone, or its fields
   // and key by the trigger given. With a condition, whether it holds for
   // the item, or for the first element its selector finds inside the item.
@@ -2910,6 +3179,8 @@ export function pageScript(payload) {
         return readTriggers();
       case "trigger_item":
         return readTriggerItem();
+      case "endpoint":
+        return readEndpoint();
       case "snapshot":
         return snapshotPage();
       case "query":

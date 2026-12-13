@@ -126,7 +126,7 @@ export function watchTools(server, { command = watchCommand() } = {}) {
                 type: "array",
                 items: { type: "object" },
                 description:
-                  'Also key (field names, or "presence"), existing ("fire" for what is there at arming), refire, steps (if, return).',
+                  'Also key (field names, or "presence"), existing ("fire" for what is there at arming), refire, steps (if, return). Or a JSON endpoint of the page\'s site: {source: "fetch", fetch: {url}, items: "$.list", fields: {id: {path: "$.id"}}}.',
               },
               ready: { type: "object" },
               readyTimeoutMs: {
@@ -197,6 +197,17 @@ export function watchTools(server, { command = watchCommand() } = {}) {
             ) {
               throw new Error(
                 'reactions: "act" needs Chrome or Edge: acting on a background tab has not been checked in Firefox',
+              );
+            }
+            // Nor is an endpoint asked there: said before a tab is opened.
+            if (
+              requestedBrowserFamily(configured, args.browserFamily) ===
+                "firefox" &&
+              Array.isArray(args.triggers) &&
+              args.triggers.some((trigger) => trigger?.source === "fetch")
+            ) {
+              throw new Error(
+                'a trigger that reads an endpoint ("source": "fetch") needs Chrome or Edge',
               );
             }
             // (A call without url is refused for that, further on.)

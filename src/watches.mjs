@@ -3,11 +3,15 @@ import { randomBytes } from "node:crypto";
 import { stoppedError } from "./action-retry.mjs";
 import {
   ActionUnanswered,
+  ENDPOINT_LIMITS,
+  EndpointFailing,
+  EndpointGate,
   HANDLER_READ_TIMEOUT_MS,
   HandlerSet,
   LeftOrigin,
   MAX_HANDLERS,
   prepareHandlers,
+  settleEndpoint,
 } from "./handlers.mjs";
 import { validateValue } from "./json-schema.mjs";
 import { TabTurns, inBackground } from "./tab-turns.mjs";
@@ -183,6 +187,21 @@ export function triggersAct(triggers) {
   return false;
 }
 
+// How many steps of each tool that acts the triggers hold, for showing
+// what a watch file may do: { click: 2, type: 1 }.
+export function actingStepCounts(triggers) {
+  const counts = {};
+  for (const trigger of Array.isArray(triggers) ? triggers : []) {
+    for (const [step] of allSteps(trigger?.steps, "steps")) {
+      if (!WATCH_STEP_TOOLS.has(step?.tool)) {
+        const tool = String(step?.tool);
+        counts[tool] = (counts[tool] ?? 0) + 1;
+      }
+    }
+  }
+  return counts;
+}
+
 function assertObservingSteps(steps, path) {
   for (const [index, step] of (steps ?? []).entries()) {
     const stepPath = `${path}[${index}]`;
@@ -250,6 +269,8 @@ export class WatchRegistry {
     this.limits = { ...WATCH_LIMITS, ...limits };
     this.byName = new Map();
     this.byInstance = new Map();
+    // Who may ask an endpoint's address when, for all the watches here.
+    this.endpointGate = new EndpointGate();
     // Names being armed: each holds a place among the live watches. Those
     // of them that open a tab of their own, and what cancels each.
     this.arming = new Set();
@@ -442,6 +463,8 @@ export class WatchRegistry {
         // against its tool with a stand-in.
         sessionId: sessionId ?? "session-of-the-watch",
         path: "arguments.triggers",
+        // A watch lives longer than a call: it may read an endpoint.
+        allowEndpoints: true,
       },
     );
     let ready = null;
@@ -470,8 +493,28 @@ export class WatchRegistry {
     const readyAfterDefaults = ready
       ? normalizeWaitForOptions(ready, "ready")
       : null;
+    // An endpoint lies under urlPrefix where the caller gave one: the
+    // path a watch that acts is pinned to by itself is about where it
+    // acts, and says nothing of where its endpoint is.
+    const endpointPrefix = args.urlPrefix !== undefined ? urlPrefix : null;
+    // Where the page is known already, an endpoint that the watch would
+    // not ask is refused here, before a tab is opened for it.
+    const page = own && typeof args.url === "string" ? webUrl(args.url) : null;
+    if (page) {
+      for (const [index, trigger] of triggers.entries()) {
+        if (trigger.source === "fetch") {
+          settleEndpoint(
+            trigger,
+            page.origin,
+            endpointPrefix,
+            `arguments.triggers[${index}].fetch.url`,
+          );
+        }
+      }
+    }
     return {
       triggers,
+      endpointPrefix,
       ready,
       // A tab of its own is waited for until it has loaded, ready or not.
       loadTimeoutMs: readyTimeoutMs,
@@ -538,6 +581,7 @@ export class WatchRegistry {
     // On an attached tab a watch that acts with no urlPrefix is pinned to
     // where the tab is, which is known only once the browser was asked.
     let { urlPrefix } = prepared;
+    const { endpointPrefix } = prepared;
     const name = args.name;
     if (this.closed) {
       throw new Error("the server is shutting down");
@@ -902,28 +946,102 @@ export class WatchRegistry {
       }
 
       if (dry) {
-        const reading = await bounded(
-          Promise.resolve().then(() =>
-            this.browserAdapter.readTriggers(
-              sessionId,
-              triggers.map(({ name: trigger, items, fields, where, key }) => ({
-                name: trigger,
-                items,
-                fields,
-                where,
-                key,
-              })),
-              { origin, ...(urlPrefix ? { urlPrefix } : {}), counts: true },
-            ),
-          ),
-          this.limits.readTimeoutMs,
-          "the page did not answer the reading",
-        );
+        const pin = {
+          origin,
+          ...(urlPrefix ? { urlPrefix } : {}),
+          counts: true,
+        };
+        const left = () =>
+          new Error(`the tab left ${urlPrefix ?? origin} before it was read`);
+        // The page's elements in one reading, and each endpoint asked
+        // once, as a watch's first reading asks them.
+        const ofPage = triggers.filter((trigger) => trigger.source !== "fetch");
+        const paged =
+          ofPage.length === 0
+            ? null
+            : await bounded(
+                Promise.resolve().then(() =>
+                  this.browserAdapter.readTriggers(
+                    sessionId,
+                    ofPage.map(
+                      ({ name: trigger, items, fields, where, key }) => ({
+                        name: trigger,
+                        items,
+                        fields,
+                        where,
+                        key,
+                      }),
+                    ),
+                    pin,
+                  ),
+                ),
+                this.limits.readTimeoutMs,
+                "the page did not answer the reading",
+              );
         stopIfCancelled();
-        if (reading.origin !== origin || reading.outside) {
-          throw new Error(
-            `the tab left ${urlPrefix ?? origin} before it was read`,
-          );
+        if (paged && (paged.origin !== origin || paged.outside)) {
+          throw left();
+        }
+        const reading = { triggers: [] };
+        for (const [index, trigger] of triggers.entries()) {
+          if (trigger.source !== "fetch") {
+            reading.triggers[index] = paged.triggers[ofPage.indexOf(trigger)];
+            continue;
+          }
+          // Given up on with the dry run: what has not been sent to the
+          // page by then is not sent, whatever becomes of the tab.
+          const given = new AbortController();
+          const giveUp = () => given.abort();
+          controller.signal.addEventListener("abort", giveUp, { once: true });
+          const got = await bounded(
+            Promise.resolve().then(() =>
+              this.browserAdapter.readEndpoint(
+                sessionId,
+                {
+                  name: trigger.name,
+                  url: settleEndpoint(
+                    trigger,
+                    origin,
+                    endpointPrefix,
+                    `triggers[${index}].fetch.url`,
+                  ),
+                  items: trigger.itemsPath,
+                  fields: trigger.fieldPaths,
+                  where: trigger.where,
+                  key: trigger.key,
+                  maxBytes: ENDPOINT_LIMITS.maxBytes,
+                  timeoutMs: Math.max(
+                    1,
+                    Math.min(
+                      ENDPOINT_LIMITS.timeoutMs,
+                      Math.floor(this.limits.readTimeoutMs * 0.8),
+                    ),
+                  ),
+                },
+                pin,
+                { signal: given.signal },
+              ),
+            ),
+            this.limits.readTimeoutMs,
+            "the page did not answer the reading",
+          )
+            .catch((error) => {
+              given.abort();
+              throw error;
+            })
+            .finally(() => {
+              controller.signal.removeEventListener("abort", giveUp);
+            });
+          stopIfCancelled();
+          if (got.outside || (!got.failed && got.origin !== origin)) {
+            throw left();
+          }
+          if (got.failed || !got.trigger) {
+            throw new Error(
+              `the endpoint of ${trigger.name} could not be read: ${typeof got.failed === "string" ? got.failed : "the page gave no answer"}`,
+            );
+          }
+          reading.triggers[index] = got.trigger;
         }
         // As after the first reading of a watch: an answer the page gave
         // just before it left is not a reading of the pinned page.
@@ -1025,6 +1143,10 @@ export class WatchRegistry {
         browserAdapter: this.browserAdapter,
         getTools: this.getTools,
         signal: controller.signal,
+        endpointGate: this.endpointGate,
+        // Used up by its first item: the reading that reported it is the
+        // last, and what follows it in the same look is not begun.
+        spent: () => watch.once && watch.fired,
         readTimeoutMs: this.limits.readTimeoutMs,
         actionTimeoutMs: acting ? this.limits.actionMs : null,
         // Both in the order they happen in a reading.
@@ -1067,6 +1189,8 @@ export class WatchRegistry {
         turnMs: this.limits.turnMs,
       });
       watch.set.pinOrigin(origin, urlPrefix);
+      // The address each endpoint trigger asks, of this origin alone.
+      watch.set.settleEndpoints(origin, endpointPrefix);
       if (memory) {
         watch.memory = memory;
         // What to keep of each trigger: the keys it has seen, without
@@ -1278,9 +1402,21 @@ export class WatchRegistry {
       return;
     }
     const { minGapMs, heartbeatMs, pollMs } = this.limits;
-    const due = watch.changed
-      ? watch.lastLookAt + minGapMs
-      : watch.lastLookAt + (watch.wakeups ? heartbeatMs : pollMs);
+    // (And when the next endpoint is to be asked, where a trigger reads
+    // one: that has a clock of its own, and no change of the page moves
+    // it.)
+    const endpointAt = watch.set.nextEndpointAt?.() ?? null;
+    const due = Math.min(
+      watch.changed
+        ? watch.lastLookAt + minGapMs
+        : watch.lastLookAt + (watch.wakeups ? heartbeatMs : pollMs),
+      endpointAt === null
+        ? Infinity
+        : Math.max(
+            watch.lastLookAt + minGapMs,
+            Date.now() + Math.max(0, endpointAt - performance.now()),
+          ),
+    );
     watch.lookTimer = setTimeout(
       () => {
         void this.look(watch);
@@ -1320,8 +1456,12 @@ export class WatchRegistry {
     let failure = null;
     try {
       await watch.set.check();
-      watch.away = false;
-      watch.failed = 0;
+      // A check in which nothing was due has seen nothing: the tab is
+      // where the last reading found it, and what failed has not mended.
+      if (watch.set.looked !== false) {
+        watch.away = false;
+        watch.failed = 0;
+      }
     } catch (error) {
       if (error instanceof LeftOrigin) {
         // Not a failed reading: the page refused it, and nothing was read.
@@ -1341,9 +1481,13 @@ export class WatchRegistry {
       watch.failed += 1;
       if (!this.sessionAlive(watch)) {
         this.end(watch, "tab");
-      } else if (failure instanceof ActionUnanswered) {
+      } else if (
+        failure instanceof ActionUnanswered ||
+        failure instanceof EndpointFailing
+      ) {
         // What that action may still do cannot be taken back: ending the
-        // watch stops every input to its tab.
+        // watch stops every input to its tab. And an endpoint that has
+        // failed so many times in a row is not mended by the next look.
         this.end(watch, "readings", failure.message);
       } else if (watch.failed >= this.limits.failedReadings) {
         this.end(watch, "readings", failure.message);

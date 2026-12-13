@@ -321,6 +321,27 @@ test("a line that got no program keeps its key off the disk until a later line o
   memory.miss(alone);
   assert.deepEqual(await saved(), []);
 
+  // A line is let go for its program, a later line of the key is done
+  // with at once (held and let go, as one that starts no program), and
+  // then the first one's program cannot be started after all. The miss
+  // is the older line's: the later one had its say, and the key is kept.
+  const launching = line();
+  memory.release(launching);
+  const passedOver = line();
+  memory.release(passedOver);
+  assert.deepEqual(await saved(), [id("k")]);
+  memory.miss(launching);
+  assert.deepEqual(await saved(), [id("k")]);
+  // The other way round: the miss comes first, and the later line
+  // clears it.
+  const failing = line();
+  memory.release(failing);
+  memory.miss(failing);
+  assert.deepEqual(await saved(), []);
+  const after = line();
+  memory.release(after);
+  assert.deepEqual(await saved(), [id("k")]);
+
   // What a reaction acted on is kept whatever waits: its action must
   // not be sent again. A new tab's memory knows it was acted on, too.
   acted.push(id("k"));

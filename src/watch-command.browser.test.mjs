@@ -135,8 +135,10 @@ test("the watch command watches a page in a real browser", async (t) => {
         ...process.env,
         CDP_BASE_URL: endpoint,
         MCP_BROWSER_FAMILY: "",
-        // Never the state directory of whoever runs the tests.
+        // Never the state directory of whoever runs the tests, nor
+        // their home folder.
         MCP_BROWSER_STATE_DIR: path.join(workDir, "state"),
+        MCP_BROWSER_HOME: path.join(workDir, "home"),
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -170,6 +172,11 @@ test("the watch command watches a page in a real browser", async (t) => {
     };
     return { child, lines, exited, line, notices: () => notices };
   };
+  // The command with the words after "watch" as given (watch verify).
+  const runWords = (words) => {
+    const started = run(words[0], words.slice(1));
+    return started;
+  };
   // watch ls, stop or rm, as another process: its exit code and what it
   // printed.
   const admin = (args) =>
@@ -178,6 +185,7 @@ test("the watch command watches a page in a real browser", async (t) => {
         env: {
           ...process.env,
           MCP_BROWSER_STATE_DIR: path.join(workDir, "state"),
+          MCP_BROWSER_HOME: path.join(workDir, "home"),
         },
         stdio: ["ignore", "pipe", "pipe"],
       });
@@ -710,6 +718,176 @@ test("the watch command watches a page in a real browser", async (t) => {
       } finally {
         await new Promise((resolve) => hook.close(resolve));
       }
+    },
+  );
+  await t.test(
+    "a trigger's own program is given the row's id as an argument and a variable, and a row that is none starts nothing",
+    async () => {
+      // A program that writes down what it was given: its arguments, the
+      // variable, and what it could read. It is started by a shell
+      // script of this test's own (where the Node of a CI runner is a
+      // file that others can write, the command refuses it as a
+      // program); on Windows, where a program is an .exe, by Node.
+      const windows = process.platform === "win32";
+      const quoted = (word) => `'${word.replaceAll("'", "'\\''")}'`;
+      const keep = path.join(workDir, "keep-id.mjs");
+      const launcher = path.join(workDir, "keep-id");
+      await writeFile(
+        launcher,
+        `#!/bin/sh\nexec ${quoted(process.execPath)} ${quoted(keep)} "$@"\n`,
+        { mode: 0o755 },
+      );
+      await writeFile(
+        keep,
+        'import { appendFileSync } from "node:fs";\nlet input = "";\nprocess.stdin.on("data", (chunk) => { input += chunk; });\nprocess.stdin.on("end", () => appendFileSync(process.argv[2], JSON.stringify({ args: process.argv.slice(3), ticket: process.env.WATCH_TICKET ?? null, input }) + "\\n"));\n',
+      );
+      const got = path.join(workDir, "got-ids.txt");
+      const file = path.join(workDir, "tickets.json");
+      const text = JSON.stringify({
+        url: `${origin}/inbox?tickets`,
+        triggers: [
+          {
+            name: "ticket",
+            items: ".row",
+            fields: { key: { match: "[A-Z]{2,10}-[0-9]{1,7}" } },
+            on: {
+              exec: [
+                ...(windows ? [process.execPath, keep] : [launcher]),
+                got,
+                "--key",
+                "{key}",
+              ],
+              env: { WATCH_TICKET: "{key}" },
+            },
+          },
+        ],
+      });
+      await writeFile(file, text);
+      const hash = createHash("sha256").update(text).digest("hex");
+
+      // What it would be given is shown without starting it.
+      serverRows = 0;
+      const rehearsal = run(file, ["--dry-run"]);
+      assert.equal(await rehearsal.exited, 0, rehearsal.notices());
+      assert.deepEqual(
+        rehearsal.lines
+          .filter((line) => line.type === "program")
+          .map(({ on, fromPage }) => ({ on, fromPage })),
+        [{ on: "trigger:ticket", fromPage: ["key"] }],
+      );
+
+      const watcher = run(file, ["--allow-exec", hash]);
+      const armed = await watcher.line("armed");
+      assert.deepEqual(armed.commands, ["trigger:ticket"]);
+      assert.match(
+        watcher.notices(),
+        new RegExp(
+          `trigger ticket runs .* with ${windows ? 4 : 3} arguments, 1 of them from the page \\(key\\), and 1 variable from the page \\(WATCH_TICKET\\)`,
+        ),
+      );
+      const given = async (count) => {
+        for (let attempt = 0; attempt < 400; attempt += 1) {
+          const lines = (await readFile(got, "utf8").catch(() => ""))
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line));
+          if (lines.length >= count) {
+            return lines;
+          }
+          await sleep(50);
+        }
+        throw new Error(
+          `the program did not run ${count} times; said ${watcher.notices()}; lines ${JSON.stringify(watcher.lines)}`,
+        );
+      };
+
+      await inWatchTab(`addRow("ABC-12")`);
+      assert.deepEqual(await given(1), [
+        // The id, whole, in its own argument and its own variable, and
+        // nothing of the page to read.
+        { args: ["--key", "ABC-12"], ticket: "ABC-12", input: "" },
+      ]);
+
+      // A row whose text is a command line is reported as ever, and
+      // starts nothing: nothing is cut out of it to make an id.
+      await inWatchTab(`addRow('ABC-13"; touch owned; echo "')`);
+      const fault = await watcher.line("fault");
+      assert.deepEqual(fault.fault, {
+        kind: "exec-rejected",
+        trigger: "ticket",
+        of: (await watcher.line("event", 2)).seq,
+        field: "key",
+      });
+      await inWatchTab(`addRow("XY-7")`);
+      assert.deepEqual((await given(2))[1], {
+        args: ["--key", "XY-7"],
+        ticket: "XY-7",
+        input: "",
+      });
+
+      const stopped = await admin(["stop", "tickets"]);
+      assert.equal(stopped.code, 0, stopped.said);
+      assert.equal(await watcher.exited, 0);
+      const ended = await watcher.line("ended");
+      assert.equal(ended.rejected, 1);
+      assert.equal(ended.unrun, undefined);
+      assert.equal((await given(2)).length, 2);
+    },
+  );
+  await t.test(
+    "watch verify reads the page without where, and says which field finds nothing",
+    async () => {
+      serverRows = 3;
+      const file = path.join(workDir, "checked.json");
+      const definition = (fields) => ({
+        url: `${origin}/inbox?checked`,
+        ready: { selector: ".row" },
+        triggers: [
+          {
+            name: "rows",
+            items: ".row",
+            fields,
+            // Nothing on the page passes this.
+            where: { text: { includes: "no such invoice" } },
+          },
+        ],
+      });
+      const verify = async (fields) => {
+        await writeFile(file, JSON.stringify(definition(fields)));
+        const run = runWords(["verify", file]);
+        const code = await run.exited;
+        return {
+          code,
+          verified: run.lines.find((line) => line.type === "verified"),
+          matches: run.lines.filter((line) => line.type === "match").length,
+          said: run.notices(),
+        };
+      };
+      // Three rows, none of which where would keep: the watch reads its
+      // page all the same.
+      const good = await verify({ text: {} });
+      assert.equal(good.code, 0, good.said);
+      assert.equal(good.verified.ok, true);
+      assert.equal(good.matches, 3);
+      // A field whose selector finds nothing, as after a site changed.
+      const broken = await verify({ text: {}, sender: { selector: ".from" } });
+      assert.equal(broken.code, 1);
+      assert.deepEqual(broken.verified.failed, [
+        {
+          trigger: "rows",
+          reason: "no element has a value for each of text, sender",
+        },
+      ]);
+      assert.equal((await watchTabs()).length, 0);
+      // What was found is kept for the name.
+      const listed = await admin(["ls"]);
+      const row = listed.out
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line))
+        .find((line) => line.name === "checked");
+      assert.equal(row.verified.ok, false);
+      serverRows = 0;
     },
   );
 });

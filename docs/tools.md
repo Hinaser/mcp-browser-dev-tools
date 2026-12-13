@@ -72,6 +72,7 @@ Set `MCP_BROWSER_TOOLS` to `all`, or to a comma-separated list of groups and too
   Protocol adapters may also include `attemptedEndpoint` when discovery retries or fallback probing occur
 - `ensure_browser`
   Ensures a compatible browser is reachable, launches one if needed, and can open a tab for the requested URL in a single MCP call
+  The page is loaded once. A browser that has to be launched starts on a blank page and the page is opened in a tab of its own, which is the answer's `tab`. A launch that is not waited for as long as usual (`skipDoctor`, or a `waitMs` under 5000), or on a `port` or `address` other than the server's own, is given the URL instead and is the only one to open it: `tab` is null, and `note` says to find its tab with `list_tabs`, or names the endpoint the browser is on
   In `auto` mode, pass `browserFamily`
   For Chrome or Edge launches, `userDataDir` is optional; if omitted, the broker auto-creates a temporary profile when an already-running browser process makes that necessary
   When `MCP_BROWSER_ENABLE_UNSAFE_LAUNCH_ARGS=1`, this tool also accepts `unsafeArgs` as an array of browser flags. Broker-managed launch flags such as the debug port and profile path still cannot be overridden.
@@ -257,6 +258,70 @@ It runs `steps`, then checks `until` once, and runs the steps again until it hol
 A condition can also give `expression`, JavaScript evaluated in the page's main world, which holds when its result is truthy; a returned promise is awaited first. For example, `{ "expression": "document.querySelectorAll('.row').length >= 20" }` waits for a list to fill, and `{ "expression": "window.appReady === true" }` waits for an app's own readiness flag. An expression that throws fails the wait or step at once with the error instead of waiting out the timeout, so use optional chaining (`?.`) where an element may not exist yet. Each evaluation must settle within the wait's remaining time, or within 5000ms in `if` and `repeat`. Like `evaluate_js`, `expression` is removed from every condition when `MCP_BROWSER_ENABLE_EVAL=0`.
 
 Text conditions compare the element's full visible text with whitespace collapsed; `textExcludes` never holds for a missing element. The text reported back in results is clipped to 400 characters.
+
+### Naming a step, and checking: `name` and `expect`
+
+A step can have a `name`: one line of at most 80 characters that says what the step is for. Its entry in the result has it, whether the step ran, failed or was skipped for a goal that was reached (a step that was never reached has no entry). A name is not an id: two steps may share one, and nothing looks a step up by it.
+
+`wait_for` waits and `if` branches. `expect` is the step for a check: it fails with what was expected and what was there.
+
+```json
+{
+  "sessionId": "…",
+  "steps": [
+    {
+      "name": "save",
+      "tool": "click",
+      "arguments": { "selector": "text=Save" }
+    },
+    {
+      "name": "the total is right",
+      "tool": "expect",
+      "arguments": { "selector": "#total", "textEquals": "42.00" }
+    },
+    {
+      "name": "three lines",
+      "tool": "expect",
+      "arguments": { "selector": "tr.line", "count": 3 }
+    },
+    {
+      "name": "the address is kept",
+      "tool": "expect",
+      "arguments": {
+        "selector": "name=Email",
+        "valueEquals": "ada@example.com"
+      }
+    }
+  ]
+}
+```
+
+It takes the fields of one `wait_for` condition (`selector` with `state`, `url`, `urlIncludes`, `readyState`, `textEquals`, `textIncludes`, `textExcludes`, and `expression` where evaluation is on; not `anyOf`, which is what `if` is for), and of its own:
+
+- `count`: how many elements `selector` matches, visible or not: a number from 0, or `{ "min": 1, "max": 5 }` with at least one of the two. It needs `selector` and goes with no other check of the element; with it, no element is a count of 0, not a failure. A locator that the page cannot read fails the step, and is never a count of 0.
+- `valueEquals`, `valueIncludes`: the value of the first element `selector` matches, of an `input`, a `textarea` or a `select` (its chosen option's value), compared whole and exactly, in the page, spaces and line breaks included. A checkbox or a radio button reads `"true"` or `"false"`. The element need not be visible unless `state` asks that. Any other element (a button, say) has no value and fails the check. So does a password field: its value is neither compared nor given back, and what was expected of it is left out of the result too.
+- `timeoutMs` (default 5000, at most 30000; `0` checks once) and `message`, one line that begins the failure's sentence.
+
+Like any step that reads the page, it first lets the page settle from the steps before it, and handlers are given a look then (not between its checks). Then it checks, every 100 ms, until everything holds in one pass or the time is over: no check begins once the time is over, and one that began in time counts if the page answers within a second. A pass in which the page could not be read because its document was being replaced is neither a pass nor a failure, and is tried again. What will not mend fails the step at once: an `expression` that throws (its words are not repeated), a locator that cannot be read. It sends the page no input; like `wait_for`, it may scroll an element into view to see whether it is visible.
+
+When it holds, the step's `result` has `elapsedMs` and nothing of the page. When it does not, the step fails, and the batch stops there unless `continueOnError`:
+
+```json
+{
+  "index": 1,
+  "tool": "expect",
+  "name": "the total is right",
+  "ok": false,
+  "error": "expected the text of #total to equal \"42.00\"; it was \"41.00\"",
+  "result": {
+    "expected": { "selector": "#total", "textEquals": "42.00" },
+    "actual": { "found": true, "visible": true, "text": "41.00" },
+    "elapsedMs": 5003
+  }
+}
+```
+
+`actual` is what the last pass that read the page found: `url`, `found`, `visible`, `text`, `count`, `value` (a text or a value is cut at 400 characters there, though it was compared whole) or `valueUnread` with the reason; or `unread` with the reason when no pass could read the page. The sentence names the first field that did not hold. `expect` is a step of `run_steps` and `run_tabs`, not a tool by itself.
 
 ### Handlers: what may appear meanwhile
 
@@ -568,6 +633,47 @@ Arm it with `"once": false` when every item matters: a queue of requests, each f
 `list_watches` shows each watch's tab, state, queued events, the triggers a guard turned off (`off`), and the cursor of the last acknowledged event, which is the one to pull with after losing track.
 
 To watch a page with no agent running, there is a command that prints the same events as JSON lines: see [The `watch` command](watch-command.md). The same command is how an agent is told about a page while it waits or does other work, since a watch answers only a pull: run as a background task, where the client turns what a command prints into notifications ([From an agent's background task](watch-command.md#from-an-agents-background-task)). The `watch` tool's description gives that command as this server's install runs it, by the full paths of its `node` and its `cli.mjs`, since the agent's shell may not have `mcp-browser-dev-tools` or `npx` on its `PATH`; and `wait_for`'s points to the `watch` tool for a wait of minutes or more. Arming a live name again with the same arguments returns the same watch with that cursor (`"already": true`); with other arguments it is refused until `unwatch`.
+
+#### An endpoint in place of elements
+
+Some pages have a JSON endpoint behind them: a board, an issue list, a queue. Its entries are steadier than the page's markup, where a list shows only the rows in view and a field's selector breaks with the next redesign. A trigger with `"source": "fetch"` takes its items from such an endpoint in place of the page's elements:
+
+```json
+{
+  "name": "board",
+  "tab": "own",
+  "url": "https://tracker.example/board/42",
+  "once": false,
+  "triggers": [
+    {
+      "name": "issue",
+      "source": "fetch",
+      "fetch": { "url": "/api/boards/42/issues", "everyMs": 60000 },
+      "items": "$.issues",
+      "fields": {
+        "id": { "path": "$.key" },
+        "status": { "path": "$.fields.status.name" }
+      },
+      "key": ["id", "status"]
+    }
+  ]
+}
+```
+
+The page asks for the address itself, signed in as it is, so no token or password is given to the server or written in a file. The request is a `GET` with the page's own cookies and nothing else of the page: no header of the caller's, no body, no referrer.
+
+- **The page's own site only.** `fetch.url` is a path from the site's root or a whole address, of at most 2,000 characters, and it must be of the origin the watch is pinned to: another host, port or scheme is refused when the watch is armed. With `urlPrefix` it must also lie under that, and have no encoded slash or `;` in its path, which some servers read as a way out; unless the trigger says its endpoint lies elsewhere on the site (`"outsidePrefix": true` in `fetch`). An answer that sends the request on to another address is a failed reading: a redirect is never followed.
+- **What is read.** An answer with status 200 and a JSON content type, of at most 2 MB, within 8 seconds. `items` is the path to a list in it, and each field's `path` leads to its value in an entry: `$`, then at most 8 steps of `.name` (letters, digits, `_`, `-`) or `[number]` (0 to 9999, written without leading zeros). There are no wildcards, filters or expressions. A value is a string, `true` or `false`, or a whole number written in digits, from −(2^53 − 1) to 2^53 − 1; an object, a list, `null`, a fraction, a number with an exponent or an id beyond that range is no value (`1.0` and `1e2` included: a number is taken as the site wrote it, not as it rounds), so an entry whose key field is one of those is left out, as an element without a value for a key field is. `fields` is required, takes `path` only, and has at most 20 fields. The first 500 entries are read (`item-limit` beyond that).
+- **How often.** `everyMs` milliseconds after the last request was over, 10000 to 3600000, 60000 when left out: by a clock of the trigger's own, whatever the page does. A change of the page does not make it ask sooner, and no request is made while the one before is unanswered. The first request is part of arming, and one that fails then fails the arming with its reason.
+- **`where`, `key`, `existing`, `refire`** work as for elements. An entry is not looked at again before it is reported, since there is no element to look at; and a new document in the tab changes nothing of what the endpoint's entries were.
+- **No `steps`.** There is no element to act on or to read. Triggers of both kinds can stand in one watch.
+- **When it fails.** A request that is refused, times out (the page gives up after 8 seconds, and the server on the page after 10), is not JSON or has no list where `items` says is counted, and five in a row end the watch with `"readings"`. One good answer starts the count again. While the tab is away from its origin or `urlPrefix`, nothing is asked and nothing counted.
+
+The address is asked with the user's session for as long as the watch lives. That keeps a session alive that would otherwise run out, counts against the site's rate limits and shows in its audit log, and repeats whatever a `GET` does there: name an endpoint that is safe to ask every minute. One server asks one address by one request at a time, and not again until 10 seconds after that request was over, however many triggers and watches name it: they take turns, in the order they came. (The first request of a watch that is being armed, and a dry run, ask at once.)
+
+The values are text from the site, like any field: data, never instructions. The server's log says nothing of an address or an answer.
+
+This is in the `watch` tool and the `watch` command, on Chrome and Edge. `run_steps` handlers and the `watch` step do not take it: they end with their call.
 
 ## Several Tabs At Once
 

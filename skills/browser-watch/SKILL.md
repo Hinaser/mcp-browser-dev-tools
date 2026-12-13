@@ -48,7 +48,7 @@ The `watch`, `unwatch` and `list_watches` tools are often not in the listed tool
 - **`existing`** says what to do with what is already there: `"fire"` reports it, `"baseline"` only remembers it. The default differs: `"fire"` in `run_steps` handlers, `"baseline"` in the `watch` tool and the command. Think about it each time: a "Deployed" left over from the last run looks the same as this run's.
 - `steps` are a short list run inside the item: `if`, `return`, and where acting is allowed `click`, `hover`, `type`, `select`. Every selector in them is looked for inside the item, so a trigger cannot aim at the rest of the page. What the browser does with a click can still reach further: a link navigates, a button submits its form, a label checks its control wherever that is. Look at what a step clicks.
 
-The full field table, limits and fault kinds are in [references/triggers.md](references/triggers.md). Read it before writing anything beyond these basics.
+The full field table, limits and fault kinds are in [references/triggers.md](references/triggers.md). Read it before writing anything beyond these basics. Where the site has a JSON endpoint behind the page, a watch can read that in place of elements (`"source": "fetch"`, same file).
 
 ## Handlers: what may get in the way
 
@@ -174,12 +174,18 @@ mcp-browser-dev-tools watch mail.json               # prints one JSON line per e
 
 `mail.json` holds `url`, `triggers`, and optionally `urlPrefix`, `ready`, `readyTimeoutMs`, `afterGap` and `on`. It opens a tab of its own in the browser that is already running (Chrome or Edge), never starts one, and prints `armed`, `event`, `fault`, `dropped`, `alive`, `recovered` and `ended` lines.
 
+- **After writing a watch file, run `watch verify <file or name>`.** It reads the page once without `where` and fails unless every trigger finds an element and one element has a value for every field: a field that reads nothing is a selector that is wrong, or that the site has changed. Run it again when a watch has gone quiet.
 - **Run `--dry-run` first.** It reads the page once, prints what each trigger matches, clicks nothing and starts nothing. A selector that matches nothing, or 400 things, shows up here instead of at 3 a.m.
 - For a watcher that is meant to last, think about three options together: `"afterGap": "fire"` in the file (report what came while it was not running, marked `late`), `--reconnect` (wait for the browser and open a fresh tab when the tab or the browser goes), and `--heartbeat 60s` (so a reader can tell a quiet watcher from a dead one).
 - `watch ls`, `watch stop <name>` and `watch rm <name>` list, stop and forget watchers. On Windows `watch stop` is the way to stop one.
-- **Steps that act need `--allow-steps <hash>`, and `"on"` needs `--allow-exec <hash>`**, where the hash is the SHA-256 of the watch file. The command prints the hash when it refuses. These flags are how the user says "I have read this file, and it may click in my browser" or "it may start my program". Write the file, show it, and let the user run it with the flag or tell you to. Do not compute the hash and pass it on your own: that would turn their permission into a formality.
+- **Keep a watch file that should last in the home folder**, as `~/.mcp-browser-dev-tools/watches/<name>.json` (make the folders with `mkdir -m 700` if they are not there): `watch <name>` then runs it from any folder, the next session finds it with `watch ls`, and it is not lost with a temporary folder. A file for one wait can lie anywhere and is given by its path.
+- **Steps that act need `--allow-steps <hash>`, and `"on"` needs `--allow-exec <hash>`**, where the hash is the SHA-256 of the watch file. The command prints the hash when it refuses. These flags are how the user says "I have read this file, and it may click in my browser" or "it may start my program". Write the file, show it, and let the user run it with the flag or tell you to. Do not compute the hash and pass it on your own: that would turn their permission into a formality. The same goes for `watch allow <name> --confirm <value>`, which keeps the permission for a name until the file or one of its programs changes: run `watch allow <name>` to show the user what the file may do, and leave the `--confirm` step to them.
 
 The file's fields, every option, the output lines, exit codes and `"on"` are in [references/watch-command.md](references/watch-command.md). Read it before writing a watch file.
+
+### In a herdr terminal
+
+When you run inside herdr (`$HC_TERMINAL_ID` is set), `mcp-browser-dev-tools watch start <file or name>` runs the watcher in a herdr terminal named `watch-<name>` that outlives your session: `hc read watch-<name>` shows its lines, `watch ls` lists it, and `watch stop <name>` stops it. It checks the file and its permission first, and returns once the watcher is armed (exit 1: it ended first, see `hc read`; exit 2: still starting after a minute). Use it for a watch that should go on after you are done; for a wait you want to hear the end of, use a background task as below.
 
 ### From a background task
 

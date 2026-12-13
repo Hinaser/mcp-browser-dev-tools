@@ -15,6 +15,7 @@ import {
   runWatchCommand,
   watchUsage,
 } from "./watch-command.mjs";
+import { runRunCommand, runUsage } from "./run-command.mjs";
 
 export {
   parseFirefoxBidiServerInfo,
@@ -26,31 +27,54 @@ export function parseCliArgs(argv) {
   const command = args[0] && !args[0].startsWith("--") ? args.shift() : "serve";
   const positional = [];
   const options = {};
+  // The options that were given more than once: the last one is in
+  // options, and a command for which that matters refuses them.
+  const repeated = [];
+  // Every value of each option, in order, for an option that is meant
+  // to be given several times (watch new --param).
+  const values = {};
+  const set = (key, optionValue) => {
+    if (Object.hasOwn(options, key) && !repeated.includes(key)) {
+      repeated.push(key);
+    }
+    options[key] = optionValue;
+    values[key] = [
+      ...(Object.hasOwn(values, key) ? values[key] : []),
+      optionValue,
+    ];
+  };
 
   for (let index = 0; index < args.length; index += 1) {
     const value = args[index];
+    if (value === "--") {
+      // What follows is no option, whatever it begins with.
+      positional.push(...args.slice(index + 1));
+      break;
+    }
     if (!value.startsWith("--")) {
       positional.push(value);
       continue;
     }
 
-    const [rawKey, inlineValue] = value.slice(2).split("=", 2);
-    if (inlineValue !== undefined) {
-      options[rawKey] = inlineValue;
+    // Split at the first "=" only: the value may hold one itself.
+    const text = value.slice(2);
+    const at = text.indexOf("=");
+    if (at !== -1) {
+      set(text.slice(0, at), text.slice(at + 1));
       continue;
     }
 
     const nextValue = args[index + 1];
     if (!nextValue || nextValue.startsWith("--")) {
-      options[rawKey] = true;
+      set(text, true);
       continue;
     }
 
-    options[rawKey] = nextValue;
+    set(text, nextValue);
     index += 1;
   }
 
-  return { command, positional, options };
+  return { command, positional, options, repeated, values };
 }
 
 function printUsage() {
@@ -65,10 +89,16 @@ function printUsage() {
       "  doctor [--url URL]   Check browser endpoint and optional page reachability",
       "  open <url>           Launch a local browser with remote debugging enabled",
       "  relay                Forward TCP traffic across a local machine boundary",
-      "  watch <file>         Watch a page in a tab of its own; print what happens as JSON lines",
+      "  run <file|name>      Run the steps of a file in a tab of its own; exit 0 when every step passed (run --help)",
+      "  watch <file|name>    Watch a page in a tab of its own; print what happens as JSON lines",
       "  watch ls             List the watch names and what is kept for each",
       "  watch stop <name>    Ask a running watcher to stop (--now: without waiting for a program it runs)",
       "  watch rm <name>      Remove what is kept for a watch name",
+      "  watch allow <file>   Show what a watch file may do, and keep the permission for it (--confirm, --list, --revoke)",
+      "  watch verify <file>  Read the page once and fail unless the watch finds what it expects (--all)",
+      "  watch templates      List the templates a watch file can be made from",
+      "  watch new <name>     Make a watch file from a template (--from, --param name=value, --out, --replace)",
+      "  watch start <file>   Inside herdr: run the watcher in a herdr terminal that outlives the session",
       "  version              Print the package version",
       "  help                 Print usage information",
       "",
@@ -233,7 +263,7 @@ async function runRelay(options) {
 }
 
 export async function runCli(argv = process.argv.slice(2)) {
-  const { command, positional, options } = parseCliArgs(argv);
+  const { command, positional, options, repeated, values } = parseCliArgs(argv);
 
   if (options.version === true) {
     printVersion();
@@ -245,6 +275,8 @@ export async function runCli(argv = process.argv.slice(2)) {
   if (options.help !== undefined) {
     if (command === "watch") {
       process.stdout.write(watchUsage());
+    } else if (command === "run") {
+      process.stdout.write(runUsage());
     } else {
       printUsage();
     }
@@ -264,10 +296,18 @@ export async function runCli(argv = process.argv.slice(2)) {
     case "relay":
       await runRelay(options);
       return;
+    case "run":
+      // Its exit code is the run's verdict.
+      process.exit(
+        await runRunCommand({ positional, options, repeated, values }),
+      );
+      return;
     case "watch":
       // Its exit code says how the watch ended; by then its tab is closed
       // and its last lines were taken.
-      process.exit(await runWatchCommand({ positional, options }));
+      process.exit(
+        await runWatchCommand({ positional, options, repeated, values }),
+      );
       return;
     case "version":
     case "-v":
@@ -277,6 +317,8 @@ export async function runCli(argv = process.argv.slice(2)) {
     case "-h":
       if (positional[0] === "watch") {
         process.stdout.write(watchUsage());
+      } else if (positional[0] === "run") {
+        process.stdout.write(runUsage());
       } else {
         printUsage();
       }

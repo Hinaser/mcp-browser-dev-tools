@@ -204,6 +204,16 @@ export class MultiBrowserAdapter {
       return result;
     }
 
+    // What a trigger read is the page's, field names and all: a field
+    // called sessionId is not one of this server's ids.
+    if (
+      methodName === "readTriggers" ||
+      methodName === "readTriggerItem" ||
+      methodName === "readEndpoint"
+    ) {
+      return result;
+    }
+
     if (methodName === "getConsoleMessages" || methodName === "getEvents") {
       return mapPrefixedFields(result, browserFamily);
     }
@@ -372,6 +382,14 @@ export class MultiBrowserAdapter {
 
   readTriggerItem(sessionId, ref, query) {
     return this.delegateSession(sessionId, "readTriggerItem", [ref, query]);
+  }
+
+  readEndpoint(sessionId, spec, options, extra) {
+    return this.delegateSession(sessionId, "readEndpoint", [
+      spec,
+      options,
+      extra,
+    ]);
   }
 
   snapshotControls(sessionId) {

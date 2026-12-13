@@ -1,6 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -10,19 +9,38 @@ import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { WATCH_ADMIN_COMMANDS, runWatchAdmin } from "./watch-admin.mjs";
 import {
-  WATCH_EXEC_KINDS,
+  WATCH_ACTION_LIMITS,
   WATCH_EXEC_LIMITS,
+  actionFields,
+  actionKey,
   createLane,
   inspectProgram,
+  planPrograms,
   programUnchanged,
   readOn,
+  readTriggerPrograms,
+  resolveAction,
+  routeTrigger,
   startProgram,
 } from "./watch-exec.mjs";
+import { findGrant } from "./watch-grants.mjs";
+import {
+  homeWatchFile,
+  homeWatchesDirectory,
+  isHomeWatchName,
+  listHomeWatches,
+  readFileBytes,
+  watchHomeRoot,
+} from "./watch-home.mjs";
 import { openWatchMemory } from "./watch-memory.mjs";
+import { runWatchStart } from "./watch-start.mjs";
+import { readVerify } from "./watch-templates.mjs";
+import { recordVerified } from "./watch-verified.mjs";
 import {
   WatchNameTaken,
   openWatchStore,
   watchStateRoot,
+  watchStateRootIsFixed,
 } from "./watch-state.mjs";
 import {
   WATCH_LANDED_ELSEWHERE,
@@ -50,6 +68,7 @@ export const WATCH_OPTION_LINES = [
   "  --reconnect          when the tab or the browser goes, wait for the browser and open a fresh tab",
   "  --exit-with-pid <id> stop when the process with that id is gone",
   "  --exit-on-fault      end after the first fault line",
+  "  --expect <sha>       start only if the file has this SHA-256 (given by watch start)",
   "  --dry-run            read the page once, print what each trigger matches, and stop",
   "  --verbose            print full error messages, which can quote the page",
 ];
@@ -62,8 +81,13 @@ export function watchUsage() {
   return [
     `${PACKAGE_NAME} ${PACKAGE_VERSION}`,
     "",
-    `Usage: ${PACKAGE_NAME} watch <file> [options]`,
+    `Usage: ${PACKAGE_NAME} watch <file or name> [options]`,
     `       ${PACKAGE_NAME} watch ls | stop <name> [--now] | rm <name>`,
+    `       ${PACKAGE_NAME} watch allow <file or name> [--confirm VALUE]`,
+    `       ${PACKAGE_NAME} watch verify <file or name> | --all`,
+    `       ${PACKAGE_NAME} watch templates`,
+    `       ${PACKAGE_NAME} watch new <name> --from <template> [--param k=v]...`,
+    `       ${PACKAGE_NAME} watch start <file or name> [options]`,
     "",
     "Opens a tab of its own in the browser that is running (Chrome or Edge, at",
     "CDP_BASE_URL), reads it as the watch tool does, and prints one JSON line",
@@ -74,15 +98,29 @@ export function watchUsage() {
     "  url             the page to open (required)",
     "  triggers        what to report (required): a list of {name, items,",
     "                  fields, where, key, steps}, as in the watch tool; steps",
-    "                  that act need --allow-steps",
+    "                  that act need --allow-steps, or watch allow",
     "  urlPrefix       read the tab only while it is on the pages under this",
     "  ready           wait_for fields (no expression) to wait for first",
     "  readyTimeoutMs  how long to wait for ready",
     '  afterGap        "fire": report at the next start, as late, what came',
     '                  while no watcher ran ("baseline", the default: do not)',
-    "  on              programs to start for the lines; they need --allow-exec",
+    "  on              programs to start for the lines; they need --allow-exec,",
+    "                  or watch allow. A trigger may have an on of its own,",
+    '                  {"exec": ["/path", "{key}"]}, whose program is given a',
+    "                  field's value where it is an id (letters, digits, _ - .)",
+    '                  that matches the field\'s "match" pattern in full, as one',
+    "                  whole argument or WATCH_ variable, and nothing to read",
+    "  verify          what watch verify expects of the page: for a trigger's",
+    '                  name, {"minRead": 1, "fields": ["from"]}',
+    "  from            written by watch new: the template the file was made from",
     "Any other field is refused. What is on the page when the watch is armed",
     "is the baseline, and is not reported.",
+    "",
+    "Keep a watch file that should last as <name>.json in the home folder's",
+    "watches (~/.mcp-browser-dev-tools/watches, each folder yours alone:",
+    'mkdir -m 700; MCP_BROWSER_HOME names another): "watch <name>" runs it,',
+    "from any folder and any session, and watch ls lists it. A file elsewhere",
+    "is given by its path (./mail for one called like a watch there).",
     "",
     "For the replies in a chat thread, where each message holds its sender",
     "and its text:",
@@ -111,6 +149,12 @@ export function watchUsage() {
     "text, or with attr that attribute. where keeps the items whose fields",
     "equal or include a text; key names the fields that tell items apart.",
     "",
+    "Where the page has a JSON endpoint of its own site, a trigger can read",
+    'that in place of elements: "source": "fetch", "fetch": { "url":',
+    '"/api/items", "everyMs": 60000 }, "items": "$.items", and fields by',
+    '{ "path": "$.id" }. The page asks for it, signed in as it is, at most',
+    "every 10 seconds; no other site is asked and no redirect followed.",
+    "",
     "Try it, then start it as a background command:",
     `  ${PACKAGE_NAME} watch thread.json --dry-run`,
     "      prints what each trigger matches now",
@@ -128,6 +172,25 @@ export function watchUsage() {
     "stopping the background task instead can leave the tab open.",
     '"watch rm <name>" forgets what afterGap kept.',
     "",
+    '"watch verify <file or name>" reads the page once, without where, and',
+    "fails unless every trigger finds an element and one element has a value",
+    "for every field (or what the file's verify asks): run it after writing",
+    "a watch file, and again when a watch has gone quiet. A field that reads",
+    'nothing is a selector the site has changed. "watch templates" lists',
+    'watch files with parameters, and "watch new <name> --from <template>',
+    '--param k=v" makes a watch file from one, in the home folder.',
+    "",
+    'Inside herdr (hc), "watch start <file or name>" runs the watcher in a',
+    "herdr terminal named watch-<name> that outlives your session: hc read",
+    "watch-<name> shows its lines, and watch stop <name> stops it.",
+    "",
+    '"watch allow <file or name>" shows what a file may do beyond reading',
+    "its page (steps that act, programs) and, given back the value it shows",
+    "with --confirm, keeps that permission for the name until the file or a",
+    "program changes. It is the user's to give: show them the line, and let",
+    'them confirm. "watch allow --list" and "--revoke <name>" list and take',
+    "back.",
+    "",
     "Options:",
     ...WATCH_OPTION_LINES,
     "",
@@ -144,6 +207,8 @@ export const FILE_FIELDS = [
   "triggers",
   "afterGap",
   "on",
+  "verify",
+  "from",
 ];
 const VALUE_OPTIONS = [
   "name",
@@ -152,6 +217,8 @@ const VALUE_OPTIONS = [
   "allow-steps",
   "allow-exec",
   "exit-with-pid",
+  "expect",
+  "launch",
 ];
 const FLAG_OPTIONS = [
   "once",
@@ -214,10 +281,30 @@ function duration(value, option, { maxMs = Infinity } = {}) {
   return ms;
 }
 
+// A watch file's bytes, with what went wrong in the owner's words.
+async function readWatchFile(file) {
+  try {
+    return await readFileBytes(file, WATCH_FILE_BYTES);
+  } catch (error) {
+    throw new Error(
+      error.tooLarge
+        ? `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`
+        : `the watch file could not be read (${error.code})`,
+      { cause: error },
+    );
+  }
+}
+
 // What the command line and the watch file ask for. Its errors quote the
 // file and the command line, which are the owner's, and nothing from a
 // page.
-export async function readWatchPlan(positional, options) {
+export async function readWatchPlan(
+  positional,
+  options,
+  // verifying: for watch verify, which reads every element a trigger's
+  // items finds, whatever its where would keep.
+  { env = process.env, homeDirectory = os.homedir(), verifying = false } = {},
+) {
   const files = [...positional];
   const flags = {};
   for (const [key, value] of Object.entries(options)) {
@@ -235,10 +322,10 @@ export async function readWatchPlan(positional, options) {
   }
   if (files.length !== 1) {
     throw new Error(
-      "give one watch file: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name>. watch --help describes the file",
+      "give one watch file, or the name of one in the home folder: mcp-browser-dev-tools watch <file> [--name N] [--once] [--timeout 30m] [--heartbeat 60s] [--allow-steps SHA256] [--allow-exec SHA256] [--reconnect] [--exit-with-pid PID] [--exit-on-fault] [--dry-run] [--verbose], or watch ls | stop <name> [--now] | rm <name> | allow <file> | verify <file> | templates | new <name> --from <template> | start <file>. watch --help describes the file",
     );
   }
-  const [file] = files;
+  const [word] = files;
   const dryRun = flags["dry-run"] === true;
   for (const option of [
     "once",
@@ -254,35 +341,49 @@ export async function readWatchPlan(positional, options) {
     }
   }
 
-  // Opened without waiting, and looked at before it is read: a pipe would
-  // be waited on, and a large file read whole, before anything could stop
-  // the command. What is looked at is what is read.
-  let bytes;
-  let handle = null;
-  try {
-    handle = await open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-    const info = await handle.stat();
-    if (!info.isFile()) {
-      throw Object.assign(new Error("not a file"), { code: "not a file" });
+  // A word that can name a watch of the home folder names that watch
+  // where the folder has one: the user's own folder answers for a bare
+  // name before the working directory does, whose files may have come
+  // with a repository. Anything else, and a name the home folder does
+  // not have, is a file's path, as before.
+  let file = word;
+  let fromHome = false;
+  let homeRoot = null;
+  if (isHomeWatchName(word)) {
+    homeRoot = watchHomeRoot({ env, home: homeDirectory });
+    const inHome = await homeWatchFile({ root: homeRoot, name: word });
+    if (inHome !== null) {
+      file = inHome;
+      fromHome = true;
     }
-    if (info.size > WATCH_FILE_BYTES) {
-      throw Object.assign(new Error("too large"), { tooLarge: true });
-    }
-    bytes = await handle.readFile();
-  } catch (error) {
-    throw new Error(
-      error.tooLarge
-        ? `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`
-        : `the watch file could not be read (${error.code})`,
-      { cause: error },
-    );
-  } finally {
-    await handle?.close().catch(() => {});
   }
-  if (bytes.length > WATCH_FILE_BYTES) {
-    throw new Error(
-      `the watch file is larger than ${WATCH_FILE_BYTES / 1024} KB`,
+  // Read by where it really is, links followed first, so that the path
+  // that is shown for it (watch allow) is the path that was read.
+  let bytes;
+  let realFile;
+  try {
+    const resolved = await realpath(file, { encoding: "buffer" }).catch(
+      (error) => {
+        throw new Error(`the watch file could not be read (${error.code})`, {
+          cause: error,
+        });
+      },
     );
+    realFile = resolved.toString("utf8");
+    // A path that is not text would be read back as another path.
+    if (!Buffer.from(realFile, "utf8").equals(resolved)) {
+      throw new Error(
+        "the watch file's real path has bytes that are no text; give it a name that can be written out",
+      );
+    }
+    bytes = await readWatchFile(realFile);
+  } catch (error) {
+    throw homeRoot !== null && !fromHome && error.cause?.code === "ENOENT"
+      ? new Error(
+          `${error.message}, and no watch named ${word} is in ${homeWatchesDirectory(homeRoot)}`,
+          { cause: error.cause },
+        )
+      : error;
   }
   let definition;
   try {
@@ -319,13 +420,53 @@ export async function readWatchPlan(positional, options) {
       throw new Error("--exit-with-pid takes the id of a process");
     }
   }
-  const { afterGap = "baseline", on: onField, ...armFields } = definition;
+  const {
+    afterGap = "baseline",
+    on: onField,
+    verify: verifyField,
+    from,
+    ...armFields
+  } = definition;
+  // Where a watch that was made from a template came from. Not read by a
+  // run; said to be wrong here, so that a file is not carried along with
+  // a field that means nothing.
+  if (
+    from !== undefined &&
+    !(
+      from !== null &&
+      typeof from === "object" &&
+      !Array.isArray(from) &&
+      typeof from.template === "string" &&
+      isHomeWatchName(from.template) &&
+      typeof from.sha256 === "string" &&
+      /^[0-9a-f]{64}$/.test(from.sha256) &&
+      from.params !== null &&
+      typeof from.params === "object" &&
+      !Array.isArray(from.params) &&
+      Object.values(from.params).every((value) => typeof value === "string")
+    )
+  ) {
+    throw new Error(
+      'from in the watch file must be what "watch new" wrote: { "template", "sha256", "params" }',
+    );
+  }
   if (afterGap !== "baseline" && afterGap !== "fire") {
     throw new Error('afterGap in the watch file must be "baseline" or "fire"');
   }
   // The programs the file names for its lines.
   const on = readOn(onField);
-  if (on && flags.once === true) {
+  // And those of its triggers, with the patterns their values must
+  // match: the command's own, taken out of what the watch is armed with.
+  const { triggers: bareTriggers, actions } = readTriggerPrograms(
+    armFields.triggers,
+  );
+  const starts = Boolean(on) || Object.keys(actions).length > 0;
+  // What watch verify asks of a reading.
+  const verify = readVerify(verifyField, bareTriggers);
+  const reading = verifying
+    ? verifyTriggers(bareTriggers, verify)
+    : { triggers: bareTriggers, fields: {} };
+  if (starts && flags.once === true) {
     throw new Error(
       "a watch file with on does not go with --once: the wait has its exit code, and what started it runs the next program",
     );
@@ -333,17 +474,32 @@ export async function readWatchPlan(positional, options) {
 
   const name =
     flags.name === undefined ? path.basename(file, ".json") : flags.name;
-  if (!isWatchName(name)) {
+  // (Not beginning with "-": such a name reads as an option wherever it
+  // is typed.)
+  if (!isWatchName(name) || name.startsWith("-")) {
     throw new Error(
       flags.name === undefined
-        ? "the file's name cannot name the watch (1 to 40 characters of a-z, 0-9, - and _); give --name"
-        : "--name must be 1 to 40 characters of a-z, 0-9, - and _",
+        ? "the file's name cannot name the watch (1 to 40 characters of a-z, 0-9, - and _, not beginning with -); give --name"
+        : "--name must be 1 to 40 characters of a-z, 0-9, - and _, not beginning with -",
     );
   }
 
   // Steps that act are allowed by the hash of the file's content, so that
-  // what was read is what runs.
+  // what was read is what runs: by an option, for this run, or by what
+  // watch allow recorded for this name and this content. An option that
+  // is given and wrong is refused, whatever was recorded.
   const hash = createHash("sha256").update(bytes).digest("hex");
+  // For a watcher that watch start started: the content the file had
+  // when it was checked there, and no other.
+  if (flags.expect !== undefined && flags.expect !== hash) {
+    throw new Error(
+      "the watch file is not what it was when this watcher was asked for (--expect): its content is another now. Start it again",
+    );
+  }
+  // And the word that watch start gave this watcher, to know it by.
+  if (flags.launch !== undefined && !/^[0-9a-f]{16}$/.test(flags.launch)) {
+    throw new Error("--launch is given by watch start, and is not that");
+  }
   const acting = triggersAct(definition.triggers);
   const allowed = flags["allow-steps"];
   if (allowed !== undefined && allowed !== hash) {
@@ -351,13 +507,6 @@ export async function readWatchPlan(positional, options) {
       `--allow-steps takes the SHA-256 of the watch file as it is now: ${hash}`,
     );
   }
-  // A dry run runs no step, so it needs no permission for them.
-  if (acting && allowed === undefined && !dryRun) {
-    throw new Error(
-      `this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps ${hash}`,
-    );
-  }
-
   // Programs are allowed the same way, by an option of their own.
   const allowedExec = flags["allow-exec"];
   if (allowedExec !== undefined && allowedExec !== hash) {
@@ -365,16 +514,68 @@ export async function readWatchPlan(positional, options) {
       `--allow-exec takes the SHA-256 of the watch file as it is now: ${hash}`,
     );
   }
-  if (on && allowedExec === undefined && !dryRun) {
+  // A dry run runs no step and starts no program, so it needs no
+  // permission for them.
+  const stepsAsked = acting && allowed === undefined && !dryRun;
+  const execAsked = starts && allowedExec === undefined && !dryRun;
+  let grant = null;
+  let unreadable = "";
+  if (stepsAsked || execAsked) {
+    if (!watchStateRootIsFixed({ env, home: homeDirectory })) {
+      // A folder of the working directory is not the user's word.
+      unreadable =
+        " (a state directory that is given by a relative path keeps no permissions)";
+    } else {
+      try {
+        grant = await findGrant(watchStateRoot({ env, home: homeDirectory }), {
+          name,
+          sha256: hash,
+        });
+      } catch (error) {
+        // What cannot be read allows nothing.
+        unreadable = ` (what watch allow recorded could not be read: ${error.message})`;
+      }
+    }
+  }
+  const kept = `or keep the permission for the watch named ${name} with "watch allow"`;
+  if (stepsAsked && !grant?.steps) {
     throw new Error(
-      `this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec ${hash}`,
+      `this watch file has steps that act on the page (click, hover, type, select). Read it, and if that is what you want, allow this content with --allow-steps ${hash}, ${kept}${unreadable}`,
+    );
+  }
+  if (execAsked && !grant?.exec) {
+    throw new Error(
+      `this watch file starts programs (on). Read it, and if that is what you want, allow this content with --allow-exec ${hash}, ${kept}${unreadable}`,
     );
   }
 
   return {
     name,
+    file,
+    realFile,
+    fromHome,
+    sha256: hash,
+    // The programs that were allowed with the file, where its programs
+    // run by what watch allow recorded and not by the option: they are
+    // then the only ones that may run.
+    grantedPrograms: execAsked ? grant.programs : null,
+    // The grant this start goes by, where it goes by one: looked for
+    // again once the name is this run's, since it may have been taken
+    // back meanwhile.
+    grantId: grant && (stepsAsked || execAsked) ? grant.id : null,
     acting,
     on,
+    actions,
+    verify,
+    launch: flags.launch ?? null,
+    template: from?.template ?? null,
+    templateSha256: from?.sha256 ?? null,
+    verifying,
+    // For watch verify: the triggers as the file has them, which a start
+    // would be held to, and for each trigger that is checked the fields
+    // one element must have a value for.
+    checkedTriggers: verifying ? bareTriggers : null,
+    verifyFields: verifying ? reading.fields : null,
     once: flags.once === true,
     dryRun,
     reconnect: flags.reconnect === true,
@@ -394,16 +595,119 @@ export async function readWatchPlan(positional, options) {
       name,
       tab: "own",
       ...armFields,
+      ...(armFields.triggers === undefined
+        ? {}
+        : { triggers: verifying ? reading.triggers : bareTriggers }),
       ...(acting ? { reactions: "act" } : {}),
     },
   };
+}
+
+// What a start checks of a plan's watch before it opens a tab, with no
+// browser: the triggers, their steps, the pages. Throws what a start
+// would say. For watch allow, which allows nothing a start would refuse.
+export function checkWatchPlan(
+  plan,
+  { env = process.env, Registry = WatchRegistry } = {},
+) {
+  const {
+    FIREFOX_BIDI_WS_URL: unused,
+    MCP_BROWSER_FAMILY: family,
+    ...rest
+  } = env;
+  void unused;
+  void family;
+  const config = loadConfig({ ...rest, MCP_BROWSER_FAMILY: "chromium" });
+  // Nothing is asked of the browser: neither is started.
+  const server = new McpBrowserDevToolsServer({ config, browserAdapter: {} });
+  new Registry({
+    browserAdapter: {},
+    getTools: () => server.stepToolMap,
+    limits: { idleMs: null, endedKeepMs: null },
+    allowReactions: plan.acting,
+  }).prepare(plan.arm, undefined);
+}
+
+// The browser a watch runs in, by the setting: Chrome's, unless Edge is
+// named. Throws for one a watch cannot use.
+function watchFamily(env) {
+  const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
+  if (!["", "auto", "chromium", "edge"].includes(family)) {
+    throw new Error(
+      family === "firefox"
+        ? "watch needs Chrome or Edge: Firefox takes one automation session, and an agent's server may hold it"
+        : "MCP_BROWSER_FAMILY must be chromium or edge for watch",
+    );
+  }
+  return family;
+}
+
+// The programs a plan names, each looked at now: what was found is what
+// may run. For a run, and for watch start before it starts one. Answers
+// them by their route, or null where the file names none; throws for a
+// program that cannot be used, or that is not the one a kept permission
+// was for.
+async function inspectPlanPrograms(plan, { platform, limits, notice }) {
+  const named = planPrograms(plan.on, plan.actions);
+  if (named.length === 0) {
+    return null;
+  }
+  const programs = {};
+  for (const { route, label, exec, timeoutMs, action } of named) {
+    let found;
+    try {
+      found = await inspectProgram(exec[0], {
+        platform,
+        limits,
+      });
+    } catch (error) {
+      if (!error.refused) {
+        throw error;
+      }
+      throw new Error(
+        `the program of ${label}, ${exec[0]}, cannot be used: ${error.message}`,
+        { cause: error },
+      );
+    }
+    // A permission that was kept is for the programs as they were
+    // then: another file at that place was not allowed.
+    if (
+      plan.grantedPrograms &&
+      !plan.grantedPrograms.some(
+        (granted) =>
+          granted.on === route &&
+          granted.path === found.path &&
+          granted.sha256 === found.sha256,
+      )
+    ) {
+      throw new Error(
+        `the program of ${label}, ${found.path}, is not the one that was allowed for the watch named ${plan.name} (its content is another now). Look at it, and run "watch allow" again, or allow this run with --allow-exec`,
+      );
+    }
+    programs[route] = { label, exec, timeoutMs, action, ...found };
+    const count = exec.length - 1;
+    const said = `watch ${plan.name}: ${label} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`;
+    if (!action) {
+      notice(said);
+      continue;
+    }
+    // What of the page it is given, and where.
+    const fromPage = (parts) =>
+      parts.filter((part) => part.field !== undefined);
+    const given = fromPage(action.args);
+    const variables = action.env.filter(([, part]) => part.field !== undefined);
+    notice(
+      `${said}${given.length > 0 ? `, ${given.length} of them from the page (${[...new Set(given.map((part) => part.field))].join(", ")})` : ""}${variables.length > 0 ? `, and ${variables.length} variable${variables.length === 1 ? "" : "s"} from the page (${variables.map(([variable]) => variable).join(", ")})` : ""}`,
+    );
+  }
+  return programs;
 }
 
 // Writes one JSON line at a time. A line counts as taken when the stream
 // has handed it on, and a line is not started before the one ahead of it
 // was taken, so nothing piles up here behind a slow reader. onGone is told
 // once when the stream fails or closes.
-function lineWriter(output, onGone) {
+export function lineWriter(output, onGone) {
   let gone = false;
   let pending = Promise.resolve();
   let writing = 0;
@@ -490,10 +794,20 @@ function eventLine(name, { seq, at, ...rest }) {
 // The lines of a dry run: each item the reading kept, then one line for
 // the trigger. A line that is larger than an event may be is left out and
 // counted. Resolves to whether all of them were taken.
-async function writeReading(read, { name, stamp, write, maxBytes }) {
+async function writeReading(
+  read,
+  { name, stamp, write, maxBytes, programs = null, actionLimits },
+) {
   for (const trigger of read.triggers) {
     let tooLarge = 0;
+    // The trigger's own program, as a real start would run it for each
+    // item: its arguments with the ids in their places, or the fields
+    // whose value would be refused. Nothing is started.
+    const program = programs?.[`trigger:${trigger.name}`];
     for (const item of trigger.items) {
+      const resolved = program
+        ? resolveAction(program.action, item.fields, { limits: actionLimits })
+        : null;
       const line = {
         type: "match",
         name,
@@ -501,6 +815,16 @@ async function writeReading(read, { name, stamp, write, maxBytes }) {
         trigger: trigger.name,
         key: item.key,
         fields: item.fields,
+        ...(resolved === null
+          ? {}
+          : resolved.rejected
+            ? { rejected: resolved.rejected }
+            : {
+                exec: [program.path, ...resolved.args],
+                ...(Object.keys(resolved.env).length > 0
+                  ? { env: resolved.env }
+                  : {}),
+              }),
       };
       if (Buffer.byteLength(JSON.stringify(line)) > maxBytes) {
         tooLarge += 1;
@@ -575,10 +899,275 @@ function countsForOnce(event) {
 // The signals that stop the command, and what a second one exits with.
 // SIGHUP is a terminal that was closed; SIGBREAK is Ctrl+Break on Windows,
 // where SIGTERM cannot be caught and ends the process at once.
+// The triggers as watch verify reads them, and for each one that is
+// checked the fields one element must have a value for: those the file's
+// verify names (every field, where it names none or the file has no
+// verify) and those that tell the trigger's items apart. Such a trigger
+// is read without its where, so that every element its items finds is
+// looked at, and with those fields as its key: elements are then told
+// apart by all of them, and one that has them all is not passed over for
+// an earlier one that shares its key and lacks a field.
+function verifyTriggers(triggers, rules) {
+  const fields = {};
+  if (!Array.isArray(triggers)) {
+    return { triggers, fields };
+  }
+  const plain = (value) =>
+    value !== null && typeof value === "object" && !Array.isArray(value);
+  const read = triggers.map((trigger) => {
+    if (!plain(trigger) || typeof trigger.name !== "string") {
+      return trigger;
+    }
+    const { where: unused, ...rest } = trigger;
+    void unused;
+    if (rules && !Object.hasOwn(rules, trigger.name)) {
+      return rest;
+    }
+    const own = plain(trigger.fields) ? Object.keys(trigger.fields) : ["text"];
+    const keyed = Array.isArray(trigger.key)
+      ? trigger.key
+      : trigger.key === "presence"
+        ? []
+        : own;
+    const checked = [
+      ...new Set([
+        ...(rules?.[trigger.name]?.fields ?? own),
+        ...keyed.filter((field) => own.includes(field)),
+      ]),
+    ];
+    fields[trigger.name] = checked;
+    return { ...rest, key: checked };
+  });
+  return { triggers: read, fields };
+}
+
+// What a reading lacks of what the file expects, for watch verify: for
+// each trigger that falls short, why. checked is, for each trigger that
+// is checked, the fields one element must have a value for; rules is the
+// file's verify, or null.
+function verifyReading(read, checked, rules) {
+  const failed = [];
+  for (const trigger of read.triggers) {
+    if (!Object.hasOwn(checked, trigger.name)) {
+      // Not held to anything by the file's verify, and still a trigger a
+      // start must be able to use.
+      if (unusable(trigger)) {
+        failed.push({
+          trigger: trigger.name,
+          reason: trigger.error
+            ? "its items cannot be read"
+            : "every element lacks a field of its key",
+        });
+      }
+      continue;
+    }
+    const minRead = rules?.[trigger.name]?.minRead ?? 1;
+    const fields = checked[trigger.name];
+    const count = trigger.read ?? trigger.items.length;
+    if (trigger.error) {
+      failed.push({
+        trigger: trigger.name,
+        reason: "its items cannot be read",
+      });
+    } else if (count < minRead) {
+      failed.push({
+        trigger: trigger.name,
+        reason: `items found ${count} element${count === 1 ? "" : "s"}, and at least ${minRead} ${minRead === 1 ? "is" : "are"} expected`,
+      });
+    } else if (
+      !trigger.items.some((item) =>
+        fields.every(
+          (field) =>
+            item.fields !== null &&
+            typeof item.fields === "object" &&
+            Object.hasOwn(item.fields, field) &&
+            typeof item.fields[field] === "string" &&
+            item.fields[field] !== "",
+        ),
+      )
+    ) {
+      failed.push({
+        trigger: trigger.name,
+        // (As many elements are read as a reading takes, and no more.)
+        reason: `no element has a value for ${fields.length === 1 ? fields[0] : `each of ${fields.join(", ")}`}${trigger.truncated ? ", among the first 500 that were read" : ""}`,
+      });
+    }
+  }
+  return failed;
+}
+
+// watch verify <file or name>, or --all for every watch of the home
+// folder: resolves with 0 when every one of them read its page as its
+// file expects. verifyOne makes one check and answers "ok", "failed", or
+// "stopped" where it was ended before it had its answer.
+async function runWatchVerify({
+  positional,
+  options,
+  env,
+  output,
+  errorOutput,
+  homeDirectory,
+  platform,
+  round,
+  verifyOne,
+}) {
+  const say = (text) => {
+    try {
+      errorOutput.write(`${text}\n`);
+    } catch {
+      // Nobody reads the notices.
+    }
+  };
+  const { all, timeout, verbose, name, ...others } = options;
+  const [unknown] = Object.keys(others);
+  const words = [...positional];
+  // The option parser gives a flag the word after it.
+  for (const flag of [all, verbose]) {
+    if (typeof flag === "string") {
+      words.push(flag);
+    }
+  }
+  const usage =
+    "mcp-browser-dev-tools watch verify <file or name> [--name N] [--timeout 30s] [--verbose], or watch verify --all";
+  if (
+    unknown !== undefined ||
+    (all !== undefined
+      ? words.length > 0 || name !== undefined
+      : words.length !== 1)
+  ) {
+    say(
+      unknown !== undefined
+        ? `watch verify does not take --${unknown}: ${usage}`
+        : `give ${usage}`,
+    );
+    return WATCH_EXIT.failed;
+  }
+  // What is asked of every check is checked before any is made: a check
+  // that cannot begin for the command line's sake is no failed check of
+  // a watch.
+  try {
+    if (timeout !== undefined) {
+      duration(timeout, "timeout", { maxMs: MAX_TIMEOUT_MS });
+    }
+    if (
+      name !== undefined &&
+      !(typeof name === "string" && isWatchName(name) && !name.startsWith("-"))
+    ) {
+      throw new Error(
+        "--name must be 1 to 40 characters of a-z, 0-9, - and _, not beginning with -",
+      );
+    }
+  } catch (error) {
+    say(`watch verify: ${error.message}`);
+    return WATCH_EXIT.failed;
+  }
+  const given = {
+    ...(timeout === undefined ? {} : { timeout }),
+    ...(verbose === undefined ? {} : { verbose: true }),
+  };
+  if (all === undefined) {
+    const answer = round.stopped
+      ? { ok: null }
+      : await verifyOne(words[0], {
+          ...given,
+          ...(name === undefined ? {} : { name }),
+        });
+    return answer.ok === true ? WATCH_EXIT.ok : WATCH_EXIT.failed;
+  }
+  // The folder's files as they are now, each by its own path: a name is
+  // not looked for again when its turn comes, where it could be another
+  // file's by then.
+  let listed;
+  try {
+    listed = await listHomeWatches({
+      root: watchHomeRoot({ env, home: homeDirectory, platform }),
+      platform,
+    });
+  } catch (error) {
+    say(`watch verify: ${error.message}`);
+    return WATCH_EXIT.failed;
+  }
+  const { names, more, fileOf, unreadable } = listed;
+  if (names.length === 0 && !more && unreadable.length === 0) {
+    say("watch verify: the home folder has no watch files");
+    return WATCH_EXIT.ok;
+  }
+  // Each check listens to these streams to the end of the process, as a
+  // single run does: a write that is still under way when a check
+  // returns can fail afterwards. For the length of the round they may
+  // have that many listeners; the command exits when the round is over.
+  const streams = [output, errorOutput].filter(
+    (stream) => typeof stream.setMaxListeners === "function",
+  );
+  const limits = streams.map((stream) => stream.getMaxListeners());
+  for (const stream of streams) {
+    stream.setMaxListeners(0);
+  }
+  // One after the other: each opens a tab of its own.
+  const failed = [];
+  let done = 0;
+  try {
+    for (const each of names) {
+      // Not begun once the round is to end: a stop that was asked for,
+      // or a reader that went away, while the folder was read or the
+      // check before was put away.
+      if (round.stopped) {
+        say(
+          `watch verify: stopped after ${done} of ${names.length}; the others were not looked at`,
+        );
+        return WATCH_EXIT.failed;
+      }
+      const file = await fileOf(each);
+      const answer = round.stopped
+        ? { ok: null }
+        : await verifyOne(file, { ...given, name: each });
+      // A check that has its answer counts, also where a stop was
+      // asked for while it was given; the round ends there all the same.
+      if (answer.ok !== null) {
+        done += 1;
+        if (!answer.ok) {
+          failed.push(each);
+        }
+      }
+      // The round ends where a check had no answer, a stop was asked
+      // for at any moment of it, or nobody reads the lines any more.
+      if (answer.ok === null || (round.stopped && done < names.length)) {
+        say(
+          `watch verify: stopped after ${done} of ${names.length}${failed.length > 0 ? ` (${failed.join(", ")} did not read as expected)` : ""}; the others were not looked at`,
+        );
+        return WATCH_EXIT.failed;
+      }
+    }
+  } finally {
+    for (const [index, stream] of streams.entries()) {
+      stream.setMaxListeners(limits[index]);
+    }
+  }
+  // A file that could not be looked at is not one that is not there.
+  for (const each of unreadable) {
+    say(`watch verify: the watch file of ${each} could not be looked at`);
+  }
+  if (unreadable.length > 0) {
+    failed.push(...unreadable);
+  }
+  if (more) {
+    say(
+      `watch verify: the home folder has more watch files than the ${names.length} that were looked at; verify the others by name`,
+    );
+  }
+  const total = names.length + unreadable.length;
+  say(
+    failed.length === 0
+      ? `watch verify: ${total} of ${total} read their pages as expected`
+      : `watch verify: ${failed.length} of ${total} did not: ${failed.join(", ")}`,
+  );
+  return failed.length === 0 && !more ? WATCH_EXIT.ok : WATCH_EXIT.failed;
+}
+
 const STOP_SIGNALS = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129, SIGBREAK: 149 };
 
 // Tells listener of those signals; what it returns stops that.
-function defaultOnSignal(listener) {
+export function defaultOnSignal(listener) {
   const listeners = Object.keys(STOP_SIGNALS).map((signal) => {
     const onSignal = () => listener(signal);
     process.on(signal, onSignal);
@@ -596,6 +1185,18 @@ function defaultOnSignal(listener) {
 export async function runWatchCommand({
   positional = [],
   options = {},
+  // The options the command line gave more than once, and every value
+  // of each option.
+  repeated = [],
+  values = {},
+  // For watch verify, which is a dry run that is held to what the file
+  // expects of its page, and is told what was found.
+  verifying = false,
+  onVerified = null,
+  // Whether the round of checks this one belongs to is to end.
+  roundStopped = () => false,
+  // How watch start asks herdr, for a test to stand in for it.
+  startHost = {},
   env = process.env,
   output = process.stdout,
   errorOutput = process.stderr,
@@ -610,16 +1211,194 @@ export async function runWatchCommand({
   platform = process.platform,
   homeDirectory = os.homedir(),
 } = {}) {
-  // What is kept for watch names is listed, stopped and removed by
-  // commands of their own. (A watch file with such a name is ./ls.)
-  if (WATCH_ADMIN_COMMANDS.includes(positional[0])) {
-    return runWatchAdmin({
-      positional,
+  // An option that is given twice says two things, and which one was
+  // meant is not for the command to pick: a permission least of all.
+  // (watch new takes one --param for each parameter.)
+  const [twice] = repeated.filter(
+    (option) => !(positional[0] === "new" && option === "param"),
+  );
+  if (twice !== undefined) {
+    try {
+      errorOutput.write(`watch: --${twice} was given more than once\n`);
+    } catch {
+      // Nobody reads the notices.
+    }
+    return WATCH_EXIT.failed;
+  }
+  // watch verify: one dry run for each watch that is named, held to
+  // what its file expects.
+  if (positional[0] === "verify" && !verifying) {
+    // Whether the round is to end: a stop was asked for, or whoever
+    // reads the lines went away. Kept here, for every check and for the
+    // time between two: a check's own end says nothing of it once the
+    // check has its answer. (The reader's going is an answer not taken,
+    // never a crash.)
+    const round = { stopped: false };
+    const gone = () => {
+      round.stopped = true;
+    };
+    output.on?.("error", gone);
+    output.on?.("close", gone);
+    return runWatchVerify({
+      positional: positional.slice(1),
       options,
       env,
       output,
       errorOutput,
+      homeDirectory,
+      platform,
+      round,
+      verifyOne: async (word, given) => {
+        let verdict = null;
+        // The file as this check read it: what a failure is written down
+        // for, whatever the file is by then.
+        let checked = null;
+        const code = await runWatchCommand({
+          positional: [word],
+          options: { ...given, "dry-run": true },
+          env,
+          output,
+          errorOutput,
+          createAdapter,
+          onSignal: (listener) =>
+            onSignal((signal) => {
+              round.stopped = true;
+              listener(signal);
+            }),
+          exitNow,
+          limits,
+          Registry,
+          openStore,
+          processAlive,
+          spawnProgram,
+          platform,
+          homeDirectory,
+          verifying: true,
+          roundStopped: () => round.stopped,
+          onVerified: (found) => {
+            if (found.plan) {
+              checked = found.plan;
+            } else {
+              verdict = found;
+            }
+          },
+        });
+        // One answer for a check, from one place: the verdict whose
+        // line was taken, whatever came after it (a time limit that ran
+        // out while the result was written down, a last line that
+        // nobody took). ok is null where the check has no answer.
+        if (verdict) {
+          return { ok: verdict.delivered ? verdict.ok : null };
+        }
+        if (code === WATCH_EXIT.ok || round.stopped) {
+          // Ended before it had its answer: by a signal, or because
+          // whoever read its lines went away.
+          return { ok: null };
+        }
+        if (checked === null) {
+          // It did not get as far as a watch file it could read: there
+          // is nothing to write a result down for. The reason was said.
+          return { ok: false };
+        }
+        // It failed before it read the page: the page did not open, was
+        // not ready in time, or a program of the file cannot be used.
+        // That is a failed check of the file as it was read. It is said
+        // first, and written down only once it was taken, so that an
+        // earlier success does not stand for it: a line that is not
+        // taken is no answer, here as after a reading.
+        const at = new Date().toISOString();
+        const taken = await new Promise((resolve) => {
+          const timer = setTimeout(() => resolve(false), 5000);
+          const done = (error) => {
+            clearTimeout(timer);
+            resolve(!error);
+          };
+          try {
+            output.write(
+              `${JSON.stringify({
+                type: "verified",
+                name: checked.name,
+                at,
+                ok: false,
+                failed: [{ reason: "the page could not be read" }],
+              })}\n`,
+              done,
+            );
+          } catch (error) {
+            done(error);
+          }
+        });
+        if (!taken) {
+          return { ok: null };
+        }
+        try {
+          await recordVerified(watchStateRoot({ env, home: homeDirectory }), {
+            name: checked.name,
+            ok: false,
+            at,
+            version: PACKAGE_VERSION,
+            sha256: checked.sha256,
+            ...(checked.template
+              ? {
+                  template: checked.template,
+                  templateSha256: checked.templateSha256,
+                }
+              : {}),
+          });
+        } catch (error) {
+          try {
+            errorOutput.write(
+              `watch verify ${checked.name}: the result could not be written down (${error.message})\n`,
+            );
+          } catch {
+            // Nobody reads the notices.
+          }
+        }
+        return { ok: false };
+      },
+    });
+  }
+  // watch start: the watcher in a terminal of herdr.
+  if (positional[0] === "start" && !verifying) {
+    return runWatchStart({
+      positional: positional.slice(1),
+      options,
+      env,
+      output,
+      errorOutput,
+      readPlan: readWatchPlan,
+      // What a run checks before it opens a tab: the browser's kind, the
+      // watch itself, and each program as it is now.
+      checkPlan: async (plan) => {
+        watchFamily(env);
+        checkWatchPlan(plan, { env, Registry });
+        await inspectPlanPrograms(plan, {
+          platform,
+          limits: { ...WATCH_EXEC_LIMITS, ...limits.exec },
+          notice: () => {},
+        });
+      },
+      homeDirectory,
+      platform,
       limits,
+      ...startHost,
+    });
+  }
+  // (A watch that watch verify was given is a watch, whatever it is
+  // called.)
+  if (!verifying && WATCH_ADMIN_COMMANDS.includes(positional[0])) {
+    return runWatchAdmin({
+      positional,
+      options,
+      values,
+      env,
+      output,
+      errorOutput,
+      limits,
+      readPlan: readWatchPlan,
+      checkPlan: (plan) => checkWatchPlan(plan, { env, Registry }),
+      homeDirectory,
+      platform,
     });
   }
   const startedAt = Date.now();
@@ -672,15 +1451,31 @@ export async function runWatchCommand({
   // { exec, timeoutMs, path, sha256, size, id } by kind, or null.
   let programs = null;
   try {
-    plan = await readWatchPlan(positional, options);
-    const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
-    if (!["", "auto", "chromium", "edge"].includes(family)) {
-      throw new Error(
-        family === "firefox"
-          ? "watch needs Chrome or Edge: Firefox takes one automation session, and an agent's server may hold it"
-          : "MCP_BROWSER_FAMILY must be chromium or edge for watch",
-      );
+    plan = await readWatchPlan(positional, options, {
+      env,
+      homeDirectory,
+      verifying,
+    });
+    if (verifying && roundStopped()) {
+      // Asked to end while the file was read: no browser is asked for
+      // anything.
+      return WATCH_EXIT.ok;
     }
+    if (verifying) {
+      // The file this check is of, by its name and content.
+      onVerified?.({
+        plan: {
+          name: plan.name,
+          sha256: plan.sha256,
+          template: plan.template,
+          templateSha256: plan.templateSha256,
+        },
+      });
+    }
+    if (plan.fromHome) {
+      notice(`watch ${plan.name}: the watch file is ${plan.file}`);
+    }
+    const family = watchFamily(env);
     // The Firefox endpoint plays no part here, whatever it is set to.
     const { FIREFOX_BIDI_WS_URL: unused, ...rest } = env;
     void unused;
@@ -704,35 +1499,22 @@ export async function runWatchCommand({
       allowReactions: plan.acting,
     });
     // The file's own mistakes are said in full, before a tab is opened.
+    if (plan.verifying) {
+      // The file as it is, which a start would be held to: its where
+      // too, though the reading goes without it.
+      registry.prepare(
+        { ...plan.arm, triggers: plan.checkedTriggers },
+        undefined,
+      );
+    }
     prepared = registry.prepare(plan.arm, undefined);
     // So are its programs': each is looked at now, and what was found
     // is what may run. The command has not started until this is done.
-    if (plan.on) {
-      programs = {};
-      for (const kind of WATCH_EXEC_KINDS.filter((kind) => plan.on[kind])) {
-        const { exec, timeoutMs } = plan.on[kind];
-        let found;
-        try {
-          found = await inspectProgram(exec[0], {
-            platform,
-            limits: execLimits,
-          });
-        } catch (error) {
-          if (!error.refused) {
-            throw error;
-          }
-          throw new Error(
-            `the program of on.${kind}, ${exec[0]}, cannot be used: ${error.message}`,
-            { cause: error },
-          );
-        }
-        programs[kind] = { exec, timeoutMs, ...found };
-        const count = exec.length - 1;
-        notice(
-          `watch ${plan.name}: on.${kind} ${plan.dryRun ? "would run" : "runs"} ${found.path} (sha256 ${found.sha256}) with ${count} argument${count === 1 ? "" : "s"}`,
-        );
-      }
-    }
+    programs = await inspectPlanPrograms(plan, {
+      platform,
+      limits: execLimits,
+      notice,
+    });
   } catch (error) {
     notice(`watch: ${error.message}`);
     return WATCH_EXIT.failed;
@@ -791,34 +1573,70 @@ export async function runWatchCommand({
     notice(`watch ${name}: what it has seen could not be saved`);
     finish("error", WATCH_EXIT.failed);
   };
+  // Whether this run may start programs. One that goes by what watch
+  // allow recorded may only once it holds its name and has found the
+  // permission still there: a run that is stopped before that, or finds
+  // it taken back, starts none, the one of on.ended included.
+  let granted = plan.grantId === null;
   // Names this run among the watchers of its name, for watch stop.
   const instance = randomBytes(8).toString("hex");
+  // What this run says of itself in the state directory.
+  let runRecord = null;
   const openState = async () => {
-    const root = watchStateRoot({ env });
+    const root = watchStateRoot({ env, home: homeDirectory });
     try {
       store = await openStore({ root, name: plan.name });
+      // The name is this run's from here on, and watch stop finds it. A
+      // permission that was taken back, or given to another content,
+      // while this run was starting is gone for it too.
+      if (plan.grantId !== null) {
+        const grant = await findGrant(root, {
+          name: plan.name,
+          sha256: plan.sha256,
+        }).catch(() => null);
+        if (grant?.id !== plan.grantId) {
+          throw ownersError(
+            `what watch allow recorded for the watch named ${plan.name} was taken back or changed while it started; nothing was done`,
+          );
+        }
+        granted = true;
+      }
       // Requests to stop that were meant for a watcher before this one.
       await store.clearStopRequests();
-      await store.writeRecord({
+      runRecord = {
         instance,
         pid: process.pid,
         startedAt: new Date(startedAt).toISOString(),
+        // The word watch start knows this run by, where it started it.
+        ...(plan.launch ? { launch: plan.launch } : {}),
+        // The terminal of herdr it runs in, where it runs in one.
+        ...(/^[A-Za-z0-9/_-]{1,64}$/.test(env.HC_TERMINAL_ID ?? "")
+          ? { terminal: env.HC_TERMINAL_ID }
+          : {}),
         // How long its ending may take, for watch stop: the program that
         // is running, the one of on.ended, and the rest of an ending.
         ...(programs
           ? {
               stopWithin:
                 30 +
+                // The longest of those a line may wait for: the file's
+                // and the triggers'.
                 Math.max(
-                  programs.event?.timeoutMs ?? 0,
-                  programs.fault?.timeoutMs ?? 0,
+                  0,
+                  ...Object.entries(programs)
+                    .filter(([route]) => route !== "ended")
+                    .map(([, program]) => program.timeoutMs),
                 ) /
                   1000 +
                 (programs.ended?.timeoutMs ?? 0) / 1000,
             }
           : {}),
-      });
+      };
+      await store.writeRecord(runRecord);
     } catch (error) {
+      if (error.owners) {
+        throw error;
+      }
       throw error instanceof WatchNameTaken
         ? ownersError(
             `${error.message}. Stop that one first, or give this one another --name`,
@@ -854,7 +1672,7 @@ export async function runWatchCommand({
           prepared.triggers.find((trigger) => trigger.name === name)
             ?.existing === "fire";
         notice(
-          `watch ${plan.name}: trigger ${name} starts fresh, because it is new in the watch file or changed (its items, fields, where or key, or the file's url or urlPrefix): ${
+          `watch ${plan.name}: trigger ${name} starts fresh, because it is new in the watch file or changed (its items, fields, where or key, its endpoint's address, or the file's url or urlPrefix): ${
             reports
               ? "what is on the page now is reported, as at a first start"
               : "what is on the page now is its baseline and is not reported"
@@ -965,8 +1783,31 @@ export async function runWatchCommand({
   // whether the command is past the point where one may still start.
   let saidSave = null;
   let closing = false;
-  // The kinds whose program was found changed: not run again.
+  // The programs that are not run again, each by its route, and why: its
+  // file was found changed ("changed"), or a trigger's started too often
+  // ("max-runs").
   const off = {};
+  // What a trigger's own program keeps count of, by its route: the
+  // things a start waits or runs for, when each was last started for,
+  // the starts of late, and when a refused value was last told.
+  const actionLimits = { ...WATCH_ACTION_LIMITS, ...limits.action };
+  const actionState = {};
+  for (const [route, program] of Object.entries(programs ?? {})) {
+    if (program.action) {
+      actionState[route] = {
+        pending: new Set(),
+        started: new Map(),
+        starts: [],
+        rejectedAt: null,
+      };
+    }
+  }
+  // Events that started no program because one for the same thing waited,
+  // ran, or had run too lately, or because the trigger's program was off
+  // for starting too often; and events whose value was refused. Neither
+  // is for later: where keys are kept they count as seen.
+  let skipped = 0;
+  let rejected = 0;
   // Looks for a request of watch stop, one look at a time.
   let look = Promise.resolve(false);
   const stopAsked = () => {
@@ -986,7 +1827,7 @@ export async function runWatchCommand({
   };
   // Gives a line to the lane, to wait for its program, where the file
   // names one for lines of its kind. memo is the key an event reports.
-  function offer(kind, line, memo = null) {
+  function offer(kind, line, memo = null, given = null) {
     if (!lane || !programs[kind]) {
       return;
     }
@@ -997,8 +1838,12 @@ export async function runWatchCommand({
           text: `${JSON.stringify(line)}\n`,
           seq: line.seq,
           memo,
+          given,
         });
     if (answer !== "queued") {
+      if (given?.perKey !== undefined) {
+        actionState[kind].pending.delete(given.perKey);
+      }
       missed(memo);
       if (answer === "overflow") {
         notice(
@@ -1007,6 +1852,59 @@ export async function runWatchCommand({
         laneFault({ kind: "exec-overflow" }, { dispatch: false });
       }
     }
+  }
+  // Whether an event of a trigger with a program of its own gets that
+  // program, decided once its line was taken: what the program is given,
+  // or null where it is given nothing and the event is done with. A value
+  // that is no id, or does not match its field's pattern, is refused
+  // whole, and said once in a while. An event for a thing a start already
+  // waits or runs for, or was started for too lately, starts none.
+  function admit(route, line) {
+    const { action } = programs[route];
+    const state = actionState[route];
+    if (off[route] === "max-runs") {
+      skipped += 1;
+      return null;
+    }
+    if (off[route]) {
+      // Its file was found changed: the line is one that did not get its
+      // program, as offer says.
+      return {};
+    }
+    const resolved = resolveAction(action, line.fields, {
+      limits: actionLimits,
+    });
+    if (resolved.rejected) {
+      rejected += 1;
+      const now = performance.now();
+      if (
+        state.rejectedAt === null ||
+        now - state.rejectedAt >= actionLimits.rejectedEveryMs
+      ) {
+        state.rejectedAt = now;
+        // The field's name, never its value.
+        laneFault({
+          kind: "exec-rejected",
+          trigger: line.trigger,
+          of: line.seq,
+          field: resolved.rejected[0],
+        });
+      }
+      return null;
+    }
+    const perKey = actionKey(action, line.fields);
+    const last = state.started.get(perKey);
+    if (
+      state.pending.has(perKey) ||
+      (action.minIntervalMs > 0 &&
+        last !== undefined &&
+        performance.now() - last < action.minIntervalMs)
+    ) {
+      skipped += 1;
+      return null;
+    }
+    state.pending.add(perKey);
+    return { ...resolved, perKey };
   }
   // A line that was to get a program and does not: counted, and where
   // keys are kept its key stays off the disk, so that the next run finds
@@ -1059,9 +1957,32 @@ export async function runWatchCommand({
   }
   // Runs the program of one line: looked at again first, and where keys
   // are kept, written down before it starts.
-  async function runItem({ kind, text, seq, memo }) {
+  async function runItem(item) {
+    try {
+      await runProgramOf(item);
+    } finally {
+      // Nothing waits or runs for that thing any more.
+      if (item.given?.perKey !== undefined) {
+        actionState[item.kind].pending.delete(item.given.perKey);
+      }
+    }
+  }
+  // An event a trigger's program is not started for because it has
+  // started too often: done with, not kept for later.
+  function passedOver(memo) {
+    skipped += 1;
+    if (memo && remembered) {
+      remembered.release(memo);
+    }
+  }
+  async function runProgramOf({ kind, text, seq, memo, given }) {
     const program = programs[kind];
-    if (ending || off[kind]) {
+    const { action } = program;
+    if (off[kind] === "max-runs" && !ending && granted) {
+      passedOver(memo);
+      return;
+    }
+    if (ending || off[kind] || !granted) {
       missed(memo);
       return;
     }
@@ -1070,10 +1991,10 @@ export async function runWatchCommand({
       limits: execLimits,
     });
     if (!unchanged && !off[kind]) {
-      off[kind] = true;
+      off[kind] = "changed";
       missed(memo);
       notice(
-        `watch ${name}: the program of on.${kind} is not what it was when the watcher started; it is not run again`,
+        `watch ${name}: the program of ${program.label} is not what it was when the watcher started; it is not run again`,
       );
       // A fault of on.fault's own program runs nothing.
       laneFault(
@@ -1085,9 +2006,34 @@ export async function runWatchCommand({
     // A request to stop that is there is heard before anything is
     // written down for this line.
     heardStop(await stopAsked());
+    if (off[kind] === "max-runs" && !ending) {
+      passedOver(memo);
+      return;
+    }
     if (ending || off[kind]) {
       missed(memo);
       return;
+    }
+    if (action) {
+      // A trigger's program is started so often in a time and no more:
+      // then it is off, and what would have started it is done with.
+      const state = actionState[kind];
+      const now = performance.now();
+      while (
+        state.starts.length > 0 &&
+        now - state.starts[0] >= actionLimits.startsMs
+      ) {
+        state.starts.shift();
+      }
+      if (state.starts.length >= actionLimits.starts) {
+        off[kind] = "max-runs";
+        passedOver(memo);
+        notice(
+          `watch ${name}: the program of ${program.label} was started, or tried, ${actionLimits.starts} times in ${actionLimits.startsMs / 60_000} minutes; it is not run again`,
+        );
+        laneFault({ kind: "exec-max-runs", trigger: routeTrigger(kind) });
+        return;
+      }
     }
     if (remembered) {
       if (memo) {
@@ -1110,13 +2056,24 @@ export async function runWatchCommand({
         return;
       }
     }
+    // Counted from the start itself, by a clock that does not jump, and
+    // taken back below where nothing was started after all.
+    const startedAt = performance.now();
+    const before = action ? actionState[kind].started.get(given.perKey) : null;
+    if (action) {
+      actionState[kind].starts.push(startedAt);
+      actionState[kind].started.set(given.perKey, startedAt);
+    }
     current = startProgram({
       file: program.path,
-      args: program.exec.slice(1),
-      input: text,
+      // A trigger's program gets its arguments with the ids in their
+      // places, variables of its own in a copy of the environment, and
+      // nothing to read unless its on asks for the line.
+      args: action ? given.args : program.exec.slice(1),
+      input: action && action.stdin !== "event" ? "" : text,
       timeoutMs: program.timeoutMs,
       cwd: homeDirectory,
-      env,
+      env: action ? { ...env, ...given.env } : env,
       platform,
       ...(spawnProgram ? { spawn: spawnProgram } : {}),
       limits: execLimits,
@@ -1126,6 +2083,27 @@ export async function runWatchCommand({
     if (!result.ok && result.reason === "spawn") {
       // It never started: the line did not get its program.
       missed(memo, { held: false });
+    }
+    if (action) {
+      const state = actionState[kind];
+      if (!result.ok && result.reason === "spawn") {
+        // Nothing was started for that thing: the time before its next
+        // start is as it was. The attempt still counts towards the
+        // trigger's limit: a program that cannot be started is tried so
+        // often and no more, as one that can is started.
+        if (before === undefined) {
+          state.started.delete(given.perKey);
+        } else {
+          state.started.set(given.perKey, before);
+        }
+      } else {
+        // The things started for longest ago are let go of.
+        state.started.delete(given.perKey);
+        state.started.set(given.perKey, startedAt);
+        while (state.started.size > actionLimits.perKeys) {
+          state.started.delete(state.started.keys().next().value);
+        }
+      }
     }
     await remembered?.ended().catch(() => {});
     if (!result.ok) {
@@ -1251,6 +2229,9 @@ export async function runWatchCommand({
           path: programs[kind].path,
           sha256: programs[kind].sha256,
           arguments: programs[kind].exec.length - 1,
+          ...(programs[kind].action
+            ? { fromPage: actionFields(programs[kind].action) }
+            : {}),
         });
       }
       written &&= await writeReading(read, {
@@ -1258,17 +2239,82 @@ export async function runWatchCommand({
         stamp,
         write,
         maxBytes: registry.limits.eventBytes,
+        programs,
+        actionLimits,
       });
       if (written) {
         for (const empty of emptyFields(read)) {
           notice(
-            `watch ${name}: ${empty.field} of trigger ${empty.trigger} read nothing in any of the ${empty.read} item${empty.read === 1 ? "" : "s"}: check its selector and attr`,
+            `watch ${name}: ${empty.field} of trigger ${empty.trigger} read nothing in any of the ${empty.read} item${empty.read === 1 ? "" : "s"}: check its ${
+              plan.arm.triggers.find(
+                (trigger) => trigger?.name === empty.trigger,
+              )?.source === "fetch"
+                ? "path (a value is a string, true or false, or a whole number)"
+                : "selector and attr"
+            }`,
           );
+        }
+        let verified = true;
+        if (plan.verifying) {
+          // What the file expects of its page, trigger by trigger. With
+          // no verify of its own: an element read, and one element with
+          // a value for every field.
+          const failed = verifyReading(read, plan.verifyFields, plan.verify);
+          verified = failed.length === 0 && !read.triggers.some(unusable);
+          const at = stamp();
+          written &&= await write({
+            type: "verified",
+            name,
+            at,
+            ok: verified,
+            ...(failed.length > 0 ? { failed } : {}),
+          });
+          for (const { trigger, reason } of failed) {
+            notice(`watch verify ${name}: trigger ${trigger}: ${reason}`);
+          }
+          // Only an answer that was given counts: a check that was
+          // stopped while its line waited has none.
+          if (!written) {
+            // The verdict was made and its line was not taken: nothing
+            // is written down, and nobody may say another in its place.
+            onVerified?.({ name, ok: verified, delivered: false });
+          } else {
+            try {
+              await recordVerified(
+                watchStateRoot({ env, home: homeDirectory }),
+                {
+                  name,
+                  ok: verified,
+                  at,
+                  version: PACKAGE_VERSION,
+                  sha256: plan.sha256,
+                  ...(plan.template
+                    ? {
+                        template: plan.template,
+                        templateSha256: plan.templateSha256,
+                      }
+                    : {}),
+                },
+              );
+            } catch (error) {
+              notice(
+                `watch verify ${name}: the result could not be written down (${error.message})`,
+              );
+            }
+            onVerified?.({ name, ok: verified, delivered: true });
+          }
         }
         finish(
           "read",
-          read.triggers.some(unusable) ? WATCH_EXIT.failed : WATCH_EXIT.ok,
+          read.triggers.some(unusable) || !verified
+            ? WATCH_EXIT.failed
+            : WATCH_EXIT.ok,
         );
+      } else if (plan.verifying) {
+        // The page was read, and what was read could not be handed
+        // over: the check has no answer, and nobody may say that the
+        // page could not be read.
+        onVerified?.({ name, ok: null, delivered: false });
       }
     } else if (!ending) {
       notice(`watch ${name}: opening its tab`);
@@ -1348,6 +2394,12 @@ export async function runWatchCommand({
         }
         announced = true;
         watching = true;
+        if (!recovering && store && runRecord && !runRecord.armed) {
+          // Said in its record too, for whoever started it and waits to
+          // hear that it watches (watch start).
+          runRecord = { ...runRecord, armed: true };
+          await store.writeRecord(runRecord).catch(() => {});
+        }
         if (recovering) {
           seqBase += 1;
           lastSeq = seqBase;
@@ -1415,24 +2467,54 @@ export async function runWatchCommand({
           }
           lastSeq = seqBase + event.seq;
           const line = eventLine(name, { ...event, seq: lastSeq });
-          // The line has a program by the file.
-          const kind = lane && programs[line.type] ? line.type : null;
+          // The line has a program by the file: its trigger's own, or
+          // else the file's for lines of its kind. One route, by the
+          // trigger: a trigger's program takes the place of on.event.
+          const ofTrigger =
+            line.type === "event" ? `trigger:${line.trigger}` : null;
+          const kind = !lane
+            ? null
+            : ofTrigger && programs[ofTrigger]
+              ? ofTrigger
+              : programs[line.type]
+                ? line.type
+                : null;
           const writing = writer.write(line);
           const taken = await unlessStopped(writing);
           // Acknowledged, by the next pull, only once its line was taken.
           if (ending || !taken) {
             // It may still be taken while the command ends.
-            lastWrite = { writing, seq: event.seq, kind };
+            // owed: an event that was to get a program, the file's or
+            // its trigger's own.
+            lastWrite = {
+              writing,
+              seq: event.seq,
+              kind,
+              owed: Boolean(kind) && line.type === "event",
+            };
             break;
           }
           cursor = got.cursor;
-          if (kind === "event" && got.memo) {
-            if (remembered) {
+          // What a trigger's own program is given for this event, or
+          // null where the event starts none and is done with.
+          const given =
+            kind && kind === ofTrigger && !(plan.exitOnFault && event.fault)
+              ? admit(kind, line)
+              : undefined;
+          if (kind && line.type === "event" && got.memo) {
+            if (!remembered) {
+              lineKeys[got.memo.trigger].add(got.memo.id);
+            } else {
               // Seen from now on, and kept only once its program is
               // about to start.
               got.memo.hold = remembered.hold(got.memo);
-            } else {
-              lineKeys[got.memo.trigger].add(got.memo.id);
+              if (given === null) {
+                // It starts none and is done with: kept at once. Held
+                // for a moment all the same, so that an older line of
+                // this key that missed its program does not speak for
+                // this one.
+                remembered.release(got.memo);
+              }
             }
           }
           // Taken: where keys are kept, this one is seen from now on.
@@ -1444,8 +2526,13 @@ export async function runWatchCommand({
             finish("fault", WATCH_EXIT.ended);
           } else if (plan.once && countsForOnce(event)) {
             finish("stopped", WATCH_EXIT.ok);
-          } else if (kind) {
-            offer(kind, line, got.memo ?? null);
+          } else if (kind && given !== null) {
+            offer(
+              kind,
+              line,
+              got.memo ?? null,
+              given?.perKey === undefined ? null : given,
+            );
           }
         }
         if (ending || !lostTab) {
@@ -1568,7 +2655,7 @@ export async function runWatchCommand({
     ]).finally(() => clearTimeout(timer));
     // Not where the line is an event that was to get a program: its key
     // stays unkept, so that the next start finds it again.
-    if (taken === true && lastWrite.kind !== "event") {
+    if (taken === true && !lastWrite.owed) {
       remembered.memory.taken?.(lastWrite.seq);
     }
   }
@@ -1602,6 +2689,8 @@ export async function runWatchCommand({
         reason: ending.reason,
         ...(ending.error ? { error: ending.error } : {}),
         ...(unrun > 0 ? { unrun } : {}),
+        ...(skipped > 0 ? { skipped } : {}),
+        ...(rejected > 0 ? { rejected } : {}),
       }
     : null;
   if (endedLine && !writer.gone) {
@@ -1612,7 +2701,7 @@ export async function runWatchCommand({
   // whether or not stdout takes that line. What goes wrong with it is a
   // notice: no line follows ended, and the reason stands.
   const lastProgram = (async () => {
-    if (!lane || !programs.ended || !endedLine || stopNow) {
+    if (!lane || !programs.ended || !endedLine || stopNow || !granted) {
       return;
     }
     const program = programs.ended;

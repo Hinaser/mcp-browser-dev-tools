@@ -61,6 +61,41 @@ export class WatchStateUnusable extends Error {
   }
 }
 
+// Whether a path names the same place from every working directory: an
+// absolute one, which on Windows also names its drive, or its server and
+// its share.
+export function isFixedPath(file, platform = process.platform) {
+  return typeof file !== "string"
+    ? false
+    : platform === "win32"
+      ? /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/]+[^\\/]+)/i.test(file)
+      : file.startsWith("/");
+}
+
+// Whether the state directory is the same from every working directory:
+// what watchStateRoot takes it from, before that is made absolute. One
+// that is given by a relative path is another folder in each directory, a
+// checked-out repository's among them: such a folder keeps locks and
+// saved keys as before, and no permissions.
+export function watchStateRootIsFixed({
+  env = process.env,
+  platform = process.platform,
+  home = os.homedir(),
+} = {}) {
+  const fixed = (file) => isFixedPath(file, platform);
+  const given = (env.MCP_BROWSER_STATE_DIR ?? "").trim();
+  if (given) {
+    return given === "~" || given.startsWith("~/") ? fixed(home) : fixed(given);
+  }
+  if (platform === "darwin") {
+    return fixed(home);
+  }
+  const from = (
+    (platform === "win32" ? env.LOCALAPPDATA : env.XDG_STATE_HOME) ?? ""
+  ).trim();
+  return from ? fixed(from) : fixed(home);
+}
+
 // The directory watchers keep their state in.
 export function watchStateRoot({
   env = process.env,
@@ -117,7 +152,7 @@ function watchLockFile(root, name) {
 
 // Makes a directory that only its owner can use, or refuses one that is
 // not: whoever can write there can stop a watcher or forge its state.
-async function privateDirectory(directory, { real = false } = {}) {
+export async function privateDirectory(directory, { real = false } = {}) {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   // A name's directory is a directory of its own, not a link to one:
   // what is removed for a name must be what was kept for it.
@@ -149,7 +184,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // Reads a file of the state directory. Opened without waiting, and looked
 // at before it is read: something that is not a plain file, a pipe say,
 // would hold the watcher while it has the name. A missing file is ENOENT.
-async function readPlainFile(file, encoding) {
+export async function readPlainFile(file, encoding) {
   const handle = await open(
     file,
     constants.O_RDONLY | (constants.O_NONBLOCK ?? 0),
@@ -166,16 +201,49 @@ async function readPlainFile(file, encoding) {
   }
 }
 
+// Takes away the temporary file of a replacement that failed, and
+// answers with the failure. The file's name is random and this process's
+// own, so it is tried again for a while where another program has it
+// open (Windows); one that stays is named in the failure.
+async function withoutTemporary(temporary, error) {
+  const giveUpAt = Date.now() + RENAME_RETRY_MS;
+  for (;;) {
+    try {
+      await unlink(temporary);
+      return error;
+    } catch (failure) {
+      if (failure.code === "ENOENT") {
+        return error;
+      }
+      if (Date.now() > giveUpAt) {
+        return Object.assign(
+          new Error(
+            `${error.message}; its temporary file, ${temporary}, could not be removed (${failure.code})`,
+            { cause: error },
+          ),
+          { code: error.code },
+        );
+      }
+      await sleep(25);
+    }
+  }
+}
+
 // Replaces a file as one step: written whole under another name, synced,
 // and renamed into place.
-async function replaceFile(file, text) {
+export async function replaceFile(file, text) {
   const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
   const handle = await open(temporary, "wx", 0o600);
   try {
-    await handle.writeFile(text);
-    await handle.sync();
-  } finally {
-    await handle.close();
+    try {
+      await handle.writeFile(text);
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    // Not written whole: nothing of it is left behind.
+    throw await withoutTemporary(temporary, error);
   }
   try {
     const giveUpAt = Date.now() + RENAME_RETRY_MS;
@@ -192,8 +260,7 @@ async function replaceFile(file, text) {
       }
     }
   } catch (error) {
-    await unlink(temporary).catch(() => {});
-    throw error;
+    throw await withoutTemporary(temporary, error);
   }
   // The rename itself is on disk once its directory is. A file system
   // that has no such thing to do says so, and that is fine; one that
@@ -264,9 +331,26 @@ export function triggerDefinitionHash({ url, urlPrefix, trigger }) {
         trigger.fields,
         trigger.where ?? null,
         trigger.key,
+        // Of a trigger that reads an endpoint: that it does, and the
+        // address it asks. (How often is not part of what its keys mean.)
+        ...(trigger.source === "fetch"
+          ? ["fetch", endpointAddress(url, trigger.fetch?.url)]
+          : []),
       ]),
     )
     .digest("hex");
+}
+
+// An endpoint's address as its watch asks it: against the origin of the
+// file's url. As written where that cannot be read.
+function endpointAddress(url, address) {
+  try {
+    const whole = new URL(address, `${new URL(url).origin}/`);
+    whole.hash = "";
+    return whole.href;
+  } catch {
+    return String(address);
+  }
 }
 
 // A key as it is kept: the first 16 bytes of an HMAC under the secret.
@@ -323,7 +407,7 @@ async function takeLock(file, name, tries) {
   }
 }
 
-async function takeFileLock(file, name, tries = LOCK_TRIES) {
+export async function takeFileLock(file, name, tries = LOCK_TRIES) {
   let DatabaseSync;
   try {
     ({ DatabaseSync } = await import("node:sqlite"));
@@ -654,6 +738,14 @@ export async function watchHolder({ root, name }) {
   return {
     running,
     instance: recordInstance(record),
+    // Whether that run says its watch is armed, for whoever waits to hear
+    // it. Only a wait is decided by it.
+    armed: record?.armed === true,
+    // The word watch start gave that run, where it started it.
+    launch:
+      typeof record?.launch === "string" && /^[0-9a-f]{16}$/.test(record.launch)
+        ? record.launch
+        : null,
     // How long that run says its ending may take, where it runs programs.
     // Only a wait is decided by it, and that within bounds.
     stopWithin:
@@ -687,6 +779,11 @@ export async function inspectWatch({ root, name }) {
       ? { startedAt: record.startedAt }
       : {}),
     ...(instance ? { instance } : {}),
+    ...(record &&
+    typeof record.terminal === "string" &&
+    /^[A-Za-z0-9/_-]{1,64}$/.test(record.terminal)
+      ? { terminal: record.terminal }
+      : {}),
     ...(saved === null
       ? {}
       : {

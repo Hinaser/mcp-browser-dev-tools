@@ -27,6 +27,8 @@ A JSON object, at most 64 KB. Any field not listed here is refused, so a misspel
 | `ready`, `readyTimeoutMs` | What to wait for before the first reading. No `expression`.                      |
 | `afterGap`                | `"baseline"` (default) or `"fire"`: see below.                                   |
 | `on`                      | Programs to start for the lines: see below.                                      |
+| `verify`                  | What `watch verify` expects: for a trigger's name, `minRead` and `fields`.       |
+| `from`                    | Written by `watch new`: the template the file was made from.                     |
 
 ```json
 {
@@ -45,6 +47,8 @@ A JSON object, at most 64 KB. Any field not listed here is refused, so a misspel
   ]
 }
 ```
+
+A trigger can read a JSON endpoint of the page's own site in place of its elements (`"source": "fetch"`): see [An endpoint in place of elements](triggers.md#an-endpoint-in-place-of-elements). `--dry-run` and `watch verify` ask it once.
 
 ## Options
 
@@ -101,6 +105,10 @@ On Windows, stop it with Ctrl+C or `watch stop <name>`: ending it from Task Mana
 
 A name is one watcher at a time: a second one under a running name is refused. The lock and what a watcher saves live in a state directory (`MCP_BROWSER_STATE_DIR` names it). Nothing of a page is written there: no URL, no selector, no text; saved keys are hashes.
 
+`watch <name>` runs `watches/<name>.json` of the home folder (`~/.mcp-browser-dev-tools`, or what `MCP_BROWSER_HOME` names) when the folder has it; a file of the working directory with such a name is then `./<name>`. The folder and `watches` in it must be the user's alone (`mkdir -m 700`). `watch ls` lists these files too, with `"state": "new"` for one that never ran, and `allowed` where the file's content was allowed with `watch allow`.
+
+`watch verify <file or name>` reads the page once without `where`, prints the dry run's lines and a `verified` line, and exits with 1 unless every trigger found an element and one element has a value for every field (a file's `verify` can say how many elements and which fields). `watch verify --all` does that for every watch of the home folder. `watch templates` lists templates (watch files with `${param}` in their address or in a `where`), and `watch new <name> --from <template> --param name=value` makes a watch file from one in the home folder.
+
 ## What came while it was away
 
 Without `"afterGap": "fire"` a watcher that is started again goes by each trigger's `existing`: by default what is on the page is the baseline, so what came while it was not running is not reported (a trigger with `"existing": "fire"` reports everything on the page at every start).
@@ -113,9 +121,11 @@ Without `--reconnect` the watcher ends with `"tab"`, exit code 3. With it, it pr
 
 ## Steps that act
 
-A file whose steps `click`, `hover`, `type` or `select` does not start without `--allow-steps` and the SHA-256 of the file; the refusal prints the hash. The permission is for that content: change the file and the hash changes. The watch is then pinned to the page it was sent to (or `urlPrefix`), and a trigger whose steps act cannot have `"existing": "fire"`.
+A file whose steps `click`, `hover`, `type` or `select` does not start without `--allow-steps` and the SHA-256 of the file, unless the permission was kept with `watch allow` (below); the refusal prints the hash. The permission is for that content: change the file and the hash changes. The watch is then pinned to the page it was sent to (or `urlPrefix`), and a trigger whose steps act cannot have `"existing": "fire"`.
 
 This flag is the user's to give. Show them the file and what it will click.
+
+`watch allow <file or name>` keeps the permission, for steps and for programs, for one watch name and one content. Without `--confirm` it only prints what the file may do: the steps that act, and each program with its path, its hash and its arguments, and a `confirm` value that stands for all of it. Given that value back with `--confirm`, it records the permission, and the watch then starts without the flags until its file or one of its programs changes. `watch allow --list` and `watch allow --revoke <name>` list and take back. The `--confirm` step is the user's to run, like the flags.
 
 ## Running a program
 
@@ -130,9 +140,38 @@ This flag is the user's to give. Show them the file and what it will click.
 - `on.event` is for `event` lines, `on.fault` for `fault` lines, `on.ended` runs once after the `ended` line. One program each. Not with `--once`. A line can go without its program: when the watcher ends first, when 100 lines already wait, when the program was found changed, for the fault that `--exit-on-fault` ends on, and for a failure of the `on.fault` program itself. `ended` counts them as `unrun`.
 - `exec` is the program's **absolute path**, then its arguments, at most 32 strings. `timeout` is in seconds, 1 to 300, default 30. On Windows the program is an `.exe`; a script is run by naming its interpreter first.
 - The program gets the line on its **stdin**, exactly as printed. The arguments are passed as written: there are no placeholders, so nothing from the page can reach a command line. It is started without a shell, in the home directory, with the watcher's environment. Its output is discarded.
-- It needs `--allow-exec` and the file's hash, the user's to give, as with `--allow-steps`.
+- It needs `--allow-exec` and the file's hash, the user's to give, as with `--allow-steps`, unless the permission was kept with `watch allow`.
 - Programs run one at a time. A failed one is a `fault` line with `kind: "exec-failed"`. With `"afterGap": "fire"` a program is started at most once for one appearance of an item, and an event that did not get its program is reported again at the next start if its item is still there. The exception is an item a step already acted on: it is not acted on twice to get its program run.
 - The program must treat its stdin as text from a page: parse it as JSON, and never pass a field to a shell.
+
+### A trigger's own program
+
+A trigger can have an `on` of its own, whose program is told which item it is for:
+
+```json
+{
+  "name": "updated",
+  "items": ".ticket",
+  "fields": {
+    "key": { "selector": ".key", "match": "[A-Z]{2,10}-[0-9]{1,7}" },
+    "at": { "attr": "data-updated" }
+  },
+  "key": ["key", "at"],
+  "on": {
+    "exec": ["/Users/me/bin/open-ticket", "--key", "{key}"],
+    "env": { "WATCH_TICKET": "{key}" },
+    "per": ["key"],
+    "minIntervalMs": 60000
+  }
+}
+```
+
+- Only an **id** reaches the program: 1 to 64 characters of letters, digits, `_`, `-` and `.`, beginning with a letter or a digit, that matches the field's `match` pattern in full. A title or a name cannot be passed, and the pattern must be as tight as the ids are (`[A-Z]{2,10}-[0-9]{1,7}`): one that takes a sample sentence written with hyphens, dots or underscores is refused (a guard against `.+`, not a proof that a pattern is tight). A value that fails starts no program (`exec-rejected` fault, `rejected` in the `ended` line), and nothing is cut or escaped to make it fit.
+- `{field}` is a whole string of `exec` (not the first) or a whole value of `env`; `"--key={key}"` is refused. Every field used needs `match`. Variables are named `WATCH_…`.
+- The program is given **nothing to read** unless `"stdin": "event"`. It runs in place of `on.event` for that trigger's events.
+- `per` (default: what tells the trigger's items apart, its `key` fields or else every field) says what the program is for: one at a time for the same values, and with `minIntervalMs` none for that long after a start (`skipped` in the `ended` line). After 30 starts or failed tries within 10 minutes, the next one turns the trigger's program off for the run (`exec-max-runs`).
+- `--dry-run` shows for each match the `exec` it would be given, or `rejected`. `match` and a trigger's `on` are for the `watch` command only: the `watch` tool refuses them.
+- **To start an agent from it, pass the id only.** The agent fetches the item with its own tool and treats what it reads as data. Never put page text into a prompt, and do not turn on `"stdin": "event"` for a program that hands its stdin to a model.
 
 Where there is a shell, a pipe does the same without `on`:
 

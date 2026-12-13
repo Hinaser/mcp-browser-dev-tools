@@ -6,6 +6,7 @@ import { loadConfig } from "./config.mjs";
 import {
   findProfileProcesses,
   launchBrowser,
+  launchesOnConfiguredEndpoint,
   resolveLaunchFamily,
   supportedLaunchFamilies,
 } from "./browser-launch-service.mjs";
@@ -30,6 +31,95 @@ test("resolveLaunchFamily requires browserFamily in auto mode", () => {
   assert.throws(
     () => resolveLaunchFamily("firefox", "edge"),
     /browserFamily must be one of: firefox/,
+  );
+});
+
+test("launchesOnConfiguredEndpoint tells a launch the server reaches from one on a port or address of its own", () => {
+  const config = loadConfig({ CDP_BASE_URL: "http://localhost:9333" });
+  const same = (family, options) =>
+    launchesOnConfiguredEndpoint(config, family, options);
+  assert.equal(same("chromium"), true);
+  assert.equal(same("chromium", {}), true);
+  assert.equal(same("chromium", { port: 9333 }), true);
+  assert.equal(same("edge", { port: "9333", address: "LOCALHOST" }), true);
+  assert.equal(same("chromium", { port: 9222 }), false);
+  // The same machine under another name is another place to listen.
+  assert.equal(same("chromium", { address: "127.0.0.1" }), false);
+  assert.equal(same("chromium", { address: "0.0.0.0" }), false);
+  // What the launch refuses is not vouched for here.
+  assert.equal(same("chromium", { port: 0 }), false);
+  assert.equal(same("safari", {}), false);
+
+  // Firefox has a port of its own and takes no address.
+  const auto = loadConfig({
+    MCP_BROWSER_FAMILY: "auto",
+    FIREFOX_BIDI_WS_URL: "ws://127.0.0.1:9444",
+  });
+  assert.equal(
+    launchesOnConfiguredEndpoint(auto, "firefox", { port: 9444 }),
+    true,
+  );
+  assert.equal(
+    launchesOnConfiguredEndpoint(auto, "firefox", { address: "10.0.0.1" }),
+    true,
+  );
+  assert.equal(
+    launchesOnConfiguredEndpoint(auto, "firefox", { port: 9222 }),
+    false,
+  );
+  assert.equal(launchesOnConfiguredEndpoint(auto, "chromium", {}), true);
+  // In auto mode a launch must name its browser.
+  assert.equal(launchesOnConfiguredEndpoint(auto, null, {}), false);
+
+  // An address without a port means its scheme's own, where the server
+  // connects; the launch would fall back to 9222, which is elsewhere.
+  const portless = loadConfig({
+    MCP_BROWSER_FAMILY: "auto",
+    CDP_BASE_URL: "http://127.0.0.1:80",
+    FIREFOX_BIDI_WS_URL: "ws://127.0.0.1",
+  });
+  for (const family of ["chromium", "firefox"]) {
+    assert.equal(launchesOnConfiguredEndpoint(portless, family, {}), false);
+    assert.equal(
+      launchesOnConfiguredEndpoint(portless, family, { port: 9222 }),
+      false,
+    );
+    assert.equal(
+      launchesOnConfiguredEndpoint(portless, family, { port: 80 }),
+      true,
+    );
+  }
+  // Firefox's address may be written as http, or name the session path;
+  // one that names a session to go on with, or another host, does not
+  // lead to a browser started here.
+  const firefoxAt = (url, env = {}) =>
+    launchesOnConfiguredEndpoint(
+      loadConfig({
+        MCP_BROWSER_FAMILY: "firefox",
+        FIREFOX_BIDI_WS_URL: url,
+        ...env,
+      }),
+      "firefox",
+      { port: 9444 },
+    );
+  assert.equal(firefoxAt("ws://127.0.0.1:9444"), true);
+  assert.equal(firefoxAt("ws://localhost:9444/session"), true);
+  assert.equal(firefoxAt("http://127.0.0.1:9444"), true);
+  assert.equal(firefoxAt("ws://127.0.0.1:9444/session/old"), false);
+  assert.equal(firefoxAt("http://127.0.0.1:9444/session"), false);
+  assert.equal(firefoxAt("wss://127.0.0.1:9444"), false);
+  assert.equal(
+    firefoxAt("ws://192.0.2.7:9444", {
+      MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+    }),
+    false,
+  );
+
+  // A launched browser answers in the clear, on the port it was given.
+  const secure = loadConfig({ CDP_BASE_URL: "https://127.0.0.1:9222" });
+  assert.equal(
+    launchesOnConfiguredEndpoint(secure, "chromium", { port: 9222 }),
+    false,
   );
 });
 

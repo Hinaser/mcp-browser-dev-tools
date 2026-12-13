@@ -10,7 +10,7 @@ import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { callTool, createFakeManager } from "./mcp-test-support.mjs";
 import { readWatchPlan } from "./watch-command.mjs";
-import { readOn } from "./watch-exec.mjs";
+import { readOn, readTriggerPrograms } from "./watch-exec.mjs";
 import { WatchRegistry } from "./watches.mjs";
 
 // The agent skill in skills/browser-watch teaches the watcher by example.
@@ -149,6 +149,20 @@ test("every example in the skill is one the server accepts", async (t) => {
           readPrograms(on);
         }
         checked.file += 1;
+      } else if (has("on") && has("name") && has("items")) {
+        // A trigger with a program of its own, which the command alone
+        // reads: its on and its patterns are checked as the command
+        // checks them, and what is left is a trigger the server takes.
+        const { triggers, actions } = readTriggerPrograms([example], {
+          platform: "linux",
+        });
+        assert.deepEqual(Object.keys(actions), [example.name], said);
+        await call(
+          "watch",
+          { name: "example", tab: "attached", triggers },
+          said,
+        );
+        checked.trigger += 1;
       } else if (has("on")) {
         // The part of a watch file that names programs.
         const { on, ...rest } = example;

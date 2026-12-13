@@ -69,6 +69,29 @@ const WATCH_SIGNAL_SLACK_MS = 5000;
 // Most readings one handler check takes while handlers keep acting.
 export const MAX_HANDLER_ROUNDS = 3;
 
+// How long the end of a batch waits for a page that could not be watched
+// while it settles from the last step.
+const UNWATCHED_SETTLE_MS = 500;
+
+// How long a step's name may be.
+export const MAX_STEP_NAME = 80;
+
+// A step's name, checked: one line of text that a result, a report or a
+// terminal can show as it is.
+export function stepName(name, path) {
+  if (
+    typeof name !== "string" ||
+    name.trim() === "" ||
+    name.length > MAX_STEP_NAME ||
+    /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name)
+  ) {
+    throw new Error(
+      `${path} must be one line of 1 to ${MAX_STEP_NAME} characters, without control characters`,
+    );
+  }
+  return name;
+}
+
 export function sleepStepSchema() {
   return {
     type: "object",
@@ -140,6 +163,129 @@ export function repeatStepSchema(conditionOptions) {
   };
 }
 
+// An expect step: how long it checks by default and at most, and how
+// much of what it read it gives back.
+export const DEFAULT_EXPECT_TIMEOUT_MS = 5000;
+export const MAX_EXPECT_TIMEOUT_MS = 30_000;
+export const EXPECT_SHOWN_CHARS = 400;
+export const MAX_EXPECT_MESSAGE = 200;
+
+// The fields of one wait_for condition (not anyOf), and count and the
+// value checks, which only expect has.
+export function expectStepSchema(conditionOptions) {
+  const condition = { ...conditionSchema(conditionOptions).properties };
+  delete condition.anyOf;
+  return {
+    type: "object",
+    properties: {
+      ...condition,
+      count: {},
+      valueEquals: { type: "string" },
+      valueIncludes: { type: "string" },
+      timeoutMs: {
+        type: "integer",
+        minimum: 0,
+        maximum: MAX_EXPECT_TIMEOUT_MS,
+      },
+      message: { type: "string" },
+    },
+    additionalProperties: false,
+  };
+}
+
+// count as an expect step takes it: a number, or a range with at least
+// one end.
+function expectCount(count, path) {
+  const whole = (value) => Number.isSafeInteger(value) && value >= 0;
+  if (whole(count)) {
+    return { min: count, max: count };
+  }
+  if (count && typeof count === "object" && !Array.isArray(count)) {
+    const { min, max, ...rest } = count;
+    if (
+      Object.keys(rest).length === 0 &&
+      (min !== undefined || max !== undefined) &&
+      (min === undefined || whole(min)) &&
+      (max === undefined || whole(max)) &&
+      (min === undefined || max === undefined || min <= max)
+    ) {
+      return { min: min ?? 0, max: max ?? Infinity };
+    }
+  }
+  throw new Error(
+    `${path} must be a whole number from 0, or { "min", "max" } with at least one of them, min not above max`,
+  );
+}
+
+const quoted = (text) => JSON.stringify(clipShown(text));
+function clipShown(text) {
+  return typeof text === "string" && text.length > EXPECT_SHOWN_CHARS
+    ? `${text.slice(0, EXPECT_SHOWN_CHARS)}...`
+    : text;
+}
+
+// What did not hold, in one sentence.
+function expectSentence(step, field, actual) {
+  const { expected } = step;
+  const what = expected.selector;
+  const there =
+    actual.found !== true
+      ? "it was not there"
+      : actual.visible
+        ? "it was visible"
+        : "it was there but not visible";
+  switch (field) {
+    case "url":
+      return `expected the page's address to equal ${quoted(expected.url)}; it was ${quoted(actual.url)}`;
+    case "urlIncludes":
+      return `expected the page's address to include ${quoted(expected.urlIncludes)}; it was ${quoted(actual.url)}`;
+    case "readyState":
+      return `expected the page to be ${expected.readyState}; it was ${actual.readyState}`;
+    case "state":
+      return `expected ${what} to be ${expected.state ?? "visible"}; ${there}`;
+    case "textEquals":
+      return `expected the text of ${what} to equal ${quoted(expected.textEquals)}; it was ${quoted(actual.text)}`;
+    case "textIncludes":
+      return `expected the text of ${what} to include ${quoted(expected.textIncludes)}; it was ${quoted(actual.text)}`;
+    case "textExcludes":
+      return `expected the text of ${what} not to include ${quoted(expected.textExcludes)}; ${
+        actual.found === true ? `it was ${quoted(actual.text)}` : there
+      }`;
+    case "count": {
+      const { min, max } = step.count;
+      const wanted =
+        min === max
+          ? `${min} element${min === 1 ? "" : "s"}`
+          : max === Infinity
+            ? `at least ${min} element${min === 1 ? "" : "s"}`
+            : min === 0
+              ? `at most ${max} element${max === 1 ? "" : "s"}`
+              : `${min} to ${max} elements`;
+      return `expected ${what} to match ${wanted}; it matched ${actual.count}`;
+    }
+    case "value": {
+      if (actual.valueUnread !== undefined) {
+        // (Not what was expected of it: of a password, that is not said
+        // back either.)
+        return `expected a value of ${what}; ${actual.valueUnread}`;
+      }
+      const wanted =
+        step.value.equals !== undefined
+          ? `to equal ${quoted(step.value.equals)}`
+          : `to include ${quoted(step.value.includes)}`;
+      return `expected the value of ${what} ${wanted}; ${
+        actual.found === false
+          ? "the element was not there"
+          : `it was ${quoted(actual.value)}`
+      }`;
+    }
+    case "expression":
+      return "expected the expression to hold; it did not";
+    default:
+      return "what was expected did not hold";
+  }
+}
+
 export function watchStepSchema() {
   return {
     type: "object",
@@ -171,13 +317,18 @@ export function stepSchema(stepTools = null) {
       tool: {
         type: "string",
         ...(stepTools
-          ? { enum: ["sleep", "if", "repeat", "watch", ...stepTools] }
+          ? { enum: ["sleep", "if", "repeat", "expect", "watch", ...stepTools] }
           : {}),
-        description: "A tool that takes sessionId, or sleep, if, repeat.",
+        description:
+          "A tool that takes sessionId, or sleep, if, repeat, expect.",
       },
       arguments: {
         type: "object",
         description: "The tool's arguments without sessionId.",
+      },
+      name: {
+        type: "string",
+        description: "Shown in its result.",
       },
     },
     required: ["tool"],
@@ -331,6 +482,7 @@ function containsReadingStep(steps) {
     (step) =>
       READING_TOOLS.has(step.tool) ||
       step.tool === "if" ||
+      step.tool === "expect" ||
       step.tool === "repeat",
   );
 }
@@ -351,6 +503,148 @@ function leavesPageSettling(step) {
   );
 }
 
+// An expect step, checked: what of it is a wait_for condition, and what
+// is its own.
+function prepareExpectStep(stepArgs, path, conditionOptions) {
+  validateValue(path, stepArgs, expectStepSchema(conditionOptions));
+  const {
+    count,
+    valueEquals,
+    valueIncludes,
+    timeoutMs = DEFAULT_EXPECT_TIMEOUT_MS,
+    message,
+    ...condition
+  } = stepArgs;
+  if (
+    message !== undefined &&
+    (message.trim() === "" ||
+      message.length > MAX_EXPECT_MESSAGE ||
+      /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(message))
+  ) {
+    throw new Error(
+      `${path}.message must be one line of 1 to ${MAX_EXPECT_MESSAGE} characters`,
+    );
+  }
+  if (condition.selector !== undefined && condition.selector.trim() === "") {
+    throw new Error(`${path}.selector must not be empty`);
+  }
+  for (const field of ["state", "textEquals", "textIncludes", "textExcludes"]) {
+    if (condition[field] !== undefined && condition.selector === undefined) {
+      throw new Error(`${path}.${field} is of an element: it needs selector`);
+    }
+  }
+  const ofElement = ["state", "textEquals", "textIncludes", "textExcludes"];
+  const elementChecks = ofElement.filter(
+    (field) => condition[field] !== undefined,
+  );
+  const prepared = {
+    tool: "expect",
+    timeoutMs,
+    message: message ?? null,
+    // As given, for the result of a check that did not hold.
+    expected: { ...condition },
+    selector: condition.selector ?? null,
+    count: null,
+    value: null,
+    parts: [],
+    expression: null,
+  };
+  if (count !== undefined) {
+    prepared.count = expectCount(count, `${path}.count`);
+    prepared.expected.count = count;
+    const beside = [
+      ...elementChecks,
+      ...(valueEquals !== undefined ? ["valueEquals"] : []),
+      ...(valueIncludes !== undefined ? ["valueIncludes"] : []),
+    ];
+    if (condition.selector === undefined || beside.length > 0) {
+      throw new Error(
+        `${path}.count counts the elements selector matches: it needs selector, and goes with no other check of the element${beside.length > 0 ? ` (${beside.join(", ")})` : ""}`,
+      );
+    }
+  }
+  if (valueEquals !== undefined || valueIncludes !== undefined) {
+    if (valueEquals !== undefined && valueIncludes !== undefined) {
+      throw new Error(`${path} takes valueEquals or valueIncludes, not both`);
+    }
+    if (condition.selector === undefined) {
+      throw new Error(`${path}.selector is needed for a check of a value`);
+    }
+    prepared.value =
+      valueEquals !== undefined
+        ? { equals: valueEquals }
+        : { includes: valueIncludes };
+    Object.assign(
+      prepared.expected,
+      valueEquals !== undefined ? { valueEquals } : { valueIncludes },
+    );
+  }
+  // What wait_for checks: what is of the page, and the element itself
+  // where the step asks something of it as an element: its state or its
+  // text, or nothing else at all (a selector by itself is to be visible).
+  // A count or a value is read from the elements as they are, visible or
+  // not, whatever else of the page the step checks.
+  const { selector, state, textEquals, textIncludes, textExcludes, ...page } =
+    condition;
+  const asElement =
+    selector !== undefined &&
+    (elementChecks.length > 0 || (!prepared.count && !prepared.value));
+  const waits = {
+    ...page,
+    ...(asElement
+      ? { selector, state, textEquals, textIncludes, textExcludes }
+      : {}),
+  };
+  for (const key of Object.keys(waits)) {
+    if (waits[key] === undefined) {
+      delete waits[key];
+    }
+  }
+  if (Object.keys(waits).length > 0) {
+    // Checked whole, as wait_for checks it: what goes together and what
+    // does not.
+    normalizeWaitForOptions(waits, path);
+    // And asked of the page part by part, each by itself, so that the
+    // page says which one did not hold: on the whole text, not on the
+    // piece of it that is shown.
+    const part = (field, fields) => ({
+      field,
+      condition: normalizeWaitForOptions(fields, path),
+    });
+    const element = state === undefined ? { selector } : { selector, state };
+    prepared.parts = [
+      ...["url", "urlIncludes", "readyState"]
+        .filter((field) => waits[field] !== undefined)
+        .map((field) => part(field, { [field]: waits[field] })),
+      ...(asElement ? [part("state", element)] : []),
+      ...(asElement
+        ? ["textEquals", "textIncludes", "textExcludes"]
+            .filter((field) => waits[field] !== undefined)
+            .map((field) => part(field, { ...element, [field]: waits[field] }))
+        : []),
+    ];
+    // An expression last: after a count or a value.
+    prepared.expression =
+      waits.expression === undefined
+        ? null
+        : part("expression", { expression: waits.expression });
+  } else if (!prepared.count && !prepared.value) {
+    throw new Error(
+      `${path} needs something to check: selector, url, urlIncludes, readyState, a text, count or a value`,
+    );
+  }
+  return prepared;
+}
+
+// An expect step's reading that will not mend by trying again, and one
+// that the page did not answer in time.
+class ExpectUnreadable extends Error {}
+class ExpectLate extends Error {}
+
+// A reading that failed because the page was being replaced under it:
+// not a failure of what was checked, and tried again.
+const PAGE_REPLACED = /context|navigat|destroyed|detached/i;
+
 // Validates and runs run_steps batches against the server's tools.
 export class StepRunner {
   constructor({
@@ -370,6 +664,18 @@ export class StepRunner {
   prepareSteps(steps, context, pathPrefix, depth) {
     return steps.map((step, index) => {
       const stepPath = `${pathPrefix}[${index}]`;
+      const prepared = this.prepareStep(step, stepPath, context, depth);
+      // A name says what the step is for, in its result: nothing looks a
+      // step up by it.
+      if (step.name !== undefined) {
+        prepared.name = stepName(step.name, `${stepPath}.name`);
+      }
+      return prepared;
+    });
+  }
+
+  prepareStep(step, stepPath, context, depth) {
+    {
       validateValue(stepPath, step, this.stepSchema);
       context.count += 1;
       if (context.count > MAX_RUN_STEPS) {
@@ -383,6 +689,10 @@ export class StepRunner {
       if (step.tool === "sleep") {
         validateValue(path, stepArgs, sleepStepSchema());
         return { tool: step.tool, args: stepArgs };
+      }
+
+      if (step.tool === "expect") {
+        return prepareExpectStep(stepArgs, path, this.conditionOptions);
       }
 
       if (step.tool === "watch") {
@@ -488,7 +798,7 @@ export class StepRunner {
       validateValue(path, toolArgs, tool.definition.inputSchema);
       tool.validate?.(toolArgs);
       return { tool: step.tool, args: toolArgs };
-    });
+    }
   }
 
   // Whether the steps a context runs include one that waits for the page.
@@ -537,6 +847,10 @@ export class StepRunner {
       return null;
     }
     context.settling = null;
+    // What this wait finds of the page stands until the next one: whether
+    // it was seen to settle at all, and whether it was still busy.
+    context.unwatched = false;
+    context.busy = false;
     const startedAt = Date.now();
     const wait = (watch, since) =>
       this.changeTracker.waitUntilQuiet(watch, {
@@ -565,8 +879,13 @@ export class StepRunner {
           if (fresh) {
             context.watches.set(key, fresh);
             outcome = await wait(fresh, settling.since ?? watch.startedAt);
+            if (outcome.lost) {
+              // Lost again: the page was not seen to settle.
+              context.unwatched = true;
+            }
           } else {
             context.watches.delete(key);
+            context.unwatched = true;
           }
         }
         busy ||= outcome.timedOut;
@@ -582,6 +901,7 @@ export class StepRunner {
     if (context.signal?.aborted) {
       throw stoppedError(context.signal);
     }
+    context.busy = busy;
     return {
       settledMs: Date.now() - startedAt,
       ...(busy ? { settled: false } : {}),
@@ -665,6 +985,248 @@ export class StepRunner {
         ),
       },
     };
+  }
+
+  // One pass of an expect step: what was read, and the first field that
+  // did not hold (null where all held). Each part is asked of the page by
+  // itself. Throws where the page could not be read. open() is asked
+  // before anything is sent to the page, and throws once the pass is no
+  // longer wanted.
+  async expectPass(step, context, open) {
+    const actual = {};
+    let failed = null;
+    const ask = async (part) => {
+      open();
+      const read = await checkPageCondition({
+        getPageState: () => this.browserAdapter.getPageState(context.sessionId),
+        inspectElement: async (selector, options) => {
+          const read = await this.browserAdapter.inspectElement(
+            context.sessionId,
+            selector,
+            options,
+          );
+          if (read?.error) {
+            // A locator that cannot be read will not mend, whatever its
+            // words are.
+            throw new ExpectUnreadable(
+              `the page could not be read: ${String(read.error).slice(0, 300)}`,
+            );
+          }
+          return read;
+        },
+        evaluate: (expression) =>
+          this.browserAdapter.evaluate(context.sessionId, expression),
+        normalized: part.condition,
+      }).catch((error) => {
+        // An expression that threw is the check's own failure, whatever
+        // its words are: not a page that was being replaced.
+        throw part.field === "expression" &&
+          /^expression /.test(String(error?.message ?? ""))
+          ? new ExpectUnreadable("the expression threw, or did not settle", {
+              cause: error,
+            })
+          : error;
+      });
+      for (const [field, value] of Object.entries(
+        observeCondition(part.condition, read),
+      )) {
+        if (field === "text") {
+          actual.text = clipShown(value);
+        } else if (field !== "expression") {
+          // (Not what an expression gave: that is the page's own.)
+          actual[field] = value;
+        }
+      }
+      if (!read.matched) {
+        failed ??= part.field;
+      }
+    };
+    for (const part of step.parts) {
+      await ask(part);
+      if (failed) {
+        return { failed, actual };
+      }
+    }
+    if (step.count || step.value) {
+      // Counted and compared in the page, in one reading: no value comes
+      // out of it but a short piece of one to show, and never a
+      // password's.
+      open();
+      const read = await this.browserAdapter.queryElements(context.sessionId, {
+        selector: step.selector,
+        limit: 0,
+        expect: step.value ? { value: step.value } : {},
+      });
+      if (read?.error) {
+        // A locator that cannot be read is not a count of none.
+        throw new ExpectUnreadable(
+          `the page could not be read: ${String(read.error).slice(0, 300)}`,
+        );
+      }
+      if (!Number.isInteger(read?.count)) {
+        throw new Error("the page gave no count of the elements");
+      }
+      if (step.count) {
+        actual.count = read.count;
+        if (read.count < step.count.min || read.count > step.count.max) {
+          return { failed: "count", actual };
+        }
+      } else {
+        const value = read.value ?? { found: false };
+        actual.found = value.found === true;
+        if (typeof value.unread === "string") {
+          actual.valueUnread = value.unread;
+          if (value.password === true) {
+            actual.password = true;
+          }
+        } else if (typeof value.preview === "string") {
+          actual.value = value.preview;
+        }
+        if (value.holds !== true) {
+          return { failed: "value", actual };
+        }
+      }
+    }
+    if (step.expression) {
+      await ask(step.expression);
+    }
+    return { failed, actual };
+  }
+
+  // Checks until everything expected holds in one pass, or the time is
+  // over: then the step fails with what was expected and what was there.
+  async runExpectStep(step, context) {
+    // As before any step that reads the page: it is left to settle, and
+    // the handlers are given a look. The time counts from after that.
+    let settled = await this.settlePage(context);
+    if (await this.checkHandlers(context)) {
+      settled = { ...settled, ...(await this.settlePage(context)) };
+    }
+    const startedAt = Date.now();
+    const deadline = startedAt + step.timeoutMs;
+    const elapsed = () => Date.now() - startedAt;
+    // What was expected of a value is said back only beside a value that
+    // was read: of a password field it could be the password, and where
+    // nothing was read it is not known what the element is.
+    let password = false;
+    const fail = (sentence, actual) => {
+      const expected = { ...step.expected };
+      if (password || actual.value === undefined) {
+        if (step.value && (password || actual.found !== false)) {
+          delete expected.valueEquals;
+          delete expected.valueIncludes;
+        }
+      }
+      return {
+        ok: false,
+        error: step.message ? `${step.message}: ${sentence}` : sentence,
+        result: { ...settled, expected, actual, elapsedMs: elapsed() },
+      };
+    };
+    const stopped = () =>
+      context.signal?.aborted
+        ? { ok: false, error: stoppedError(context.signal).message }
+        : null;
+    // The last pass that read the page, and why the last one could not.
+    let last = null;
+    let unread = "no check was made";
+    for (;;) {
+      if (stopped()) {
+        return stopped();
+      }
+      // A pass has what is left of the time, and a little more to answer
+      // in; one check with no time to wait has as long as an expression
+      // may take to settle. Once its time is over, or the run is told to
+      // stop, it sends the page nothing more.
+      const budget =
+        step.timeoutMs === 0 ? 5000 : Math.max(0, deadline - Date.now()) + 1000;
+      const pass = { over: false };
+      const open = () => {
+        if (pass.over || context.signal?.aborted) {
+          throw new ExpectLate("the check was given up");
+        }
+      };
+      let timer;
+      let onAbort;
+      try {
+        const read = await Promise.race([
+          this.expectPass(step, context, open),
+          new Promise((resolve, reject) => {
+            timer = setTimeout(
+              () => reject(new ExpectLate("the page did not answer in time")),
+              budget,
+            );
+            onAbort = () => reject(new ExpectLate("the check was given up"));
+            context.signal?.addEventListener("abort", onAbort, { once: true });
+          }),
+        ]);
+        if (stopped()) {
+          return stopped();
+        }
+        if (read.actual.password) {
+          password = true;
+        }
+        if (read.failed === null) {
+          return { ok: true, result: { ...settled, elapsedMs: elapsed() } };
+        }
+        last = read;
+      } catch (error) {
+        if (error instanceof HandlerStop) {
+          throw error;
+        }
+        if (stopped()) {
+          return stopped();
+        }
+        const text = String(error?.message ?? error);
+        if (error instanceof ExpectUnreadable) {
+          // What will not mend by itself fails the step now: an
+          // expression that threw (its words are the page's, and are not
+          // repeated), a locator that cannot be read.
+          return fail(text, { unread: text });
+        }
+        if (error instanceof ExpectLate) {
+          unread = error.message;
+        } else if (PAGE_REPLACED.test(text)) {
+          // Not read: neither held nor failed, and tried again.
+          unread = "the page was replaced while it was read";
+        } else {
+          const sentence = `the page could not be read: ${text.slice(0, 300)}`;
+          return fail(sentence, { unread: sentence });
+        }
+      } finally {
+        pass.over = true;
+        clearTimeout(timer);
+        context.signal?.removeEventListener("abort", onAbort);
+      }
+      if (step.timeoutMs === 0 || Date.now() >= deadline) {
+        break;
+      }
+      await sleep(
+        Math.min(IF_POLL_INTERVAL_MS, Math.max(1, deadline - Date.now())),
+        context.signal,
+      );
+      if (Date.now() >= deadline) {
+        break;
+      }
+    }
+    if (stopped()) {
+      return stopped();
+    }
+    if (last === null) {
+      return fail(`the page could not be read: ${unread}`, { unread });
+    }
+    const actual = { ...last.actual };
+    delete actual.password;
+    if (password) {
+      // Whatever this pass found in its place, and whichever field did
+      // not hold: a field that was a password a moment ago may show the
+      // same characters as text now.
+      if (actual.value !== undefined || last.failed === "value") {
+        actual.valueUnread ??= "a password field's value is not read";
+      }
+      delete actual.value;
+    }
+    return fail(expectSentence(step, last.failed, actual), actual);
   }
 
   // Runs the steps, then checks until once, and repeats until it holds or max
@@ -815,6 +1377,9 @@ export class StepRunner {
     if (step.tool === "repeat") {
       return this.runRepeatStep(step, context);
     }
+    if (step.tool === "expect") {
+      return this.runExpectStep(step, context);
+    }
     if (step.tool === "watch") {
       try {
         return await this.runWatchStep(step, context);
@@ -832,6 +1397,10 @@ export class StepRunner {
     if (step.tool === "sleep") {
       await this.checkHandlers(context);
       await sleep(step.args.ms, context.signal);
+      // A sleep that was cut short did not sleep its time.
+      if (context.signal?.aborted) {
+        throw stoppedError(context.signal);
+      }
       result = { sleptMs: step.args.ms };
     } else {
       const reads = READING_TOOLS.has(step.tool);
@@ -1229,8 +1798,15 @@ export class StepRunner {
       // The signal aborts when the call is cancelled, the client goes away,
       // or run_tabs runs out of time for the tab; start nothing more. Nor
       // after a handler returned, at any depth.
-      if (context.signal?.aborted || context.stopped) {
+      if (context.signal?.aborted || context.stopped || context.ended) {
         break;
+      }
+      if (context.beforeStep) {
+        const ended = await context.beforeStep(step, { top });
+        if (ended) {
+          context.ended = ended;
+          break;
+        }
       }
       if (this.goalLatched(context) && step.tool !== "watch") {
         if (!top) {
@@ -1239,10 +1815,14 @@ export class StepRunner {
         results.push({
           index,
           tool: step.tool,
+          ...(step.name !== undefined ? { name: step.name } : {}),
           durationMs: 0,
           ok: true,
           skipped: `goal ${context.latched.name} was reached`,
         });
+        if (top) {
+          await context.afterStep?.(results.at(-1));
+        }
         continue;
       }
       const startedAt = Date.now();
@@ -1269,10 +1849,18 @@ export class StepRunner {
       results.push({
         index,
         tool: step.tool,
+        ...(step.name !== undefined ? { name: step.name } : {}),
         durationMs: Date.now() - startedAt,
         ...entry,
       });
-      if (context.stopped || (!entry.ok && !context.continueOnError)) {
+      if (top) {
+        await context.afterStep?.(results.at(-1));
+      }
+      if (
+        context.stopped ||
+        context.ended ||
+        (!entry.ok && !context.continueOnError)
+      ) {
         break;
       }
     }
@@ -1300,6 +1888,22 @@ export class StepRunner {
     }
   }
 
+  // Checks a batch as runSteps does before it runs anything, and runs
+  // nothing: for whoever reads a batch from a file.
+  checkSteps(args) {
+    const context = { sessionId: args.sessionId, images: [], count: 0 };
+    const handlers = args.handlers?.length
+      ? prepareHandlers(args.handlers, {
+          getTools: this.getTools,
+          sessionId: args.sessionId,
+        })
+      : null;
+    if (handlers) {
+      context.watch = { handlers: handlers.map(({ name }) => name) };
+    }
+    this.prepareSteps(args.steps, context, "arguments.steps", 0);
+  }
+
   // options.signal aborts when the call is cancelled or the client goes
   // away: no further step, retry or handler reaction starts.
   async runSteps(args, options = {}) {
@@ -1309,6 +1913,12 @@ export class StepRunner {
       images: [],
       count: 0,
       signal: options.signal,
+      // For whoever runs a batch as its own (the run command): beforeStep
+      // is asked before each step, at any depth, and what it answers ends
+      // the batch there, also with continueOnError; afterStep is told
+      // each top-level step's entry as it is added.
+      beforeStep: options.beforeStep ?? null,
+      afterStep: options.afterStep ?? null,
     };
     // Validate everything first, handlers and every step, including both
     // branches of each if, so a typo in a late step does not leave the page
@@ -1353,32 +1963,127 @@ export class StepRunner {
         }
       }
     };
-    context.settles = this.readsPage(steps);
+    // (Where the batch is asked about at its boundaries, the page is
+    // watched whatever the steps are: after the last one it is let
+    // settle before it is asked about again.)
+    context.settles =
+      this.readsPage(steps) ||
+      (Boolean(this.changeTracker) && Boolean(context.beforeStep));
     let baseline;
     let results = [];
+    let settledLast = false;
+    // Asked where no step is: before the handlers' first look, and after
+    // the last step, before anything more is read.
+    const askBoundary = async () => {
+      if (context.beforeStep && !context.ended) {
+        context.ended = (await context.beforeStep(null, { top: true })) || null;
+      }
+    };
     try {
-      await checkAtBoundary();
+      await askBoundary();
+      if (!context.ended) {
+        await checkAtBoundary();
+      }
       baseline =
-        this.changeTracker && containsChangeReportingStep(steps)
+        this.changeTracker &&
+        !context.ended &&
+        containsChangeReportingStep(steps)
           ? await this.changeTracker.begin(args.sessionId, batchFrame(steps))
           : null;
-      if (!context.stopped) {
+      if (!context.stopped && !context.ended) {
         results = await this.executeSteps(steps, context, { top: true });
+      }
+      await askBoundary();
+      // For whoever runs a batch as its own: one that was told to stop
+      // reads nothing more either.
+      const endIfAborted = () => {
+        if (options.endWhenAborted && context.signal?.aborted) {
+          context.ended ??= "stopped";
+        }
+      };
+      endIfAborted();
+      // Where the batch is asked about at its boundaries, the page is
+      // let settle from the last step first, whatever that step was (a
+      // navigation whose page goes on elsewhere a moment later, a click),
+      // and asked about again: before anything more is read of it.
+      if (!context.ended && (context.beforeStep || options.endWhenAborted)) {
+        const unsettled = Boolean(context.settling);
+        const settled = await this.settlePage(context).catch(() => null);
+        // Not seen to settle: there was something to wait for and no
+        // watch to wait with; or the last wait, this one or one before a
+        // step that read the page since, lost its watch.
+        const unwatched =
+          (settled === null && unsettled) || context.unwatched === true;
+        if (unwatched) {
+          // A moment is waited all the same, so that what the last step
+          // set off has begun.
+          await sleep(UNWATCHED_SETTLE_MS, context.signal);
+        }
+        // The change report is read at once where the last wait saw the
+        // page settle. One that was still busy, or was not seen, is
+        // waited for again by the report, which then says what it was
+        // waiting for.
+        settledLast = !unwatched && context.busy !== true;
+        await askBoundary();
+        endIfAborted();
       }
     } finally {
       await this.stopWatching(context);
     }
-    const changes = baseline
-      ? { changes: await this.changeTracker.settle(baseline) }
-      : {};
+    // (A batch that was ended from outside reads nothing more: what it
+    // was watching for is let go.)
+    if (baseline && context.ended) {
+      await this.changeTracker.stop(baseline).catch(() => {});
+    }
+    // Where the batch is asked about at its boundaries and the page was
+    // not seen to settle above, it is waited for here, and asked about
+    // once more before its report is read: a page that left meanwhile is
+    // not read.
+    let waited = settledLast;
+    if (baseline && !context.ended && !settledLast && context.beforeStep) {
+      waited = await this.changeTracker
+        .waitUntilQuiet(baseline, {
+          animations: true,
+          signal: context.signal,
+        })
+        .catch(() => ({ pending: [], timedOut: false }));
+      await askBoundary();
+      if (options.endWhenAborted && context.signal?.aborted) {
+        context.ended ??= "stopped";
+      }
+      if (context.ended) {
+        await this.changeTracker.stop(baseline).catch(() => {});
+      }
+    }
+    let changes =
+      baseline && !context.ended
+        ? {
+            changes: await this.changeTracker.settle(baseline, {
+              waited,
+              signal: context.signal,
+            }),
+          }
+        : {};
+    // (And once more before the handlers' last look and the verdict: a
+    // report that was read of a page the batch should not be on, or
+    // after it was told to stop, is not given.)
+    await askBoundary();
+    if (options.endWhenAborted && context.signal?.aborted) {
+      context.ended ??= "stopped";
+    }
+    if (context.ended) {
+      changes = {};
+    }
     // No step reads the page after this, so nothing is left watching it.
     context.settles = false;
     // After a failed step the page is reported as the failure left it.
-    if (results.every((result) => result.ok)) {
+    // (And once the batch was ended from outside, nothing more is read.)
+    if (!context.ended && results.every((result) => result.ok)) {
       await checkAtBoundary();
     }
     const ok =
       !context.stopped &&
+      !context.ended &&
       results.length === steps.length &&
       results.every((result) => result.ok);
 
@@ -1404,8 +2109,9 @@ export class StepRunner {
         steps: results,
         ...context.handlers?.summary(),
         ...(context.stopped ? { stoppedByHandler: context.stopped } : {}),
+        ...(context.ended ? { ended: context.ended } : {}),
         ...changes,
-        ...(ok || context.stopped || onlyTimedOut
+        ...(ok || context.stopped || context.ended || onlyTimedOut
           ? {}
           : await this.describePageAfterFailure(args.sessionId)),
       },
@@ -1420,7 +2126,7 @@ export function runStepsTool(runner) {
     {
       definition: {
         name: "run_steps",
-        description: `Run session tools in order in one call; prefer it to separate calls for the actions you already know, such as every field of a form: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else, timeoutMs}, which branches on wait_for fields, checked once or until one holds within timeoutMs; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. A step that reads the page after an action or navigation first waits for the page to settle, so it needs no sleep. watch {until: [handler names], timeoutMs} waits for one of those handlers to return.`,
+        description: `Run session tools in order in one call; prefer it to separate calls for the actions you already know, such as every field of a form: [{"tool":"type","arguments":{"selector":"ref=e3","text":"Ada"}},{"tool":"click","arguments":{"selector":"text=Save"}}]. Arguments omit sessionId. Also: sleep {ms}; if {condition, then, elseIf: [{condition, then}], else, timeoutMs}, which branches on wait_for fields, checked once or until one holds within timeoutMs; repeat {steps, until, max (default ${DEFAULT_REPEAT})}, which reruns steps until until holds. All steps are validated first. A step fails when it throws or reports found: false (not inspect_element); the batch stops there unless continueOnError and reports the page's controls. A batch with actions returns one changes for the whole batch. A step that reads the page after an action or navigation first waits for the page to settle, so it needs no sleep. watch {until: [handler names], timeoutMs} waits for one of those handlers to return. expect {wait_for fields, or selector with count or valueEquals} is a check: it fails with expected and actual.`,
         inputSchema: runStepsInputSchema(),
       },
       handler: async (args, options) => runner.runSteps(args, options),
