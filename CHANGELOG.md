@@ -12,8 +12,8 @@ release history retroactively.
 
 Watch files that are kept and found by name, and a command that runs
 steps with no agent, released under npm's `latest` dist-tag. The package
-is 0.7.0-beta.1 with its version changed and one line added to the
-README: everything it holds is described in that beta's section below.
+is 0.7.0-beta.1 with its version and two lines of the README changed:
+everything it holds is described in that beta's section below.
 What is new since 0.6.4:
 
 - **A home for watch files.** `mcp-browser-dev-tools watch mail` runs
@@ -23,13 +23,15 @@ What is new since 0.6.4:
 - **Templates.** `watch new <name> --from <template> --param name=value`
   makes a watch file from one with parameters. Three come with the
   package: `gmail-from`, `chat-messages` and `github-pr-checks`.
-- **`watch verify`** reads a watch's page once and fails when a trigger
-  finds nothing or a field has no value, so a site that changed its
-  markup is noticed.
+- **`watch verify`** reads a watch's page once and fails unless every
+  trigger finds an element and one element has a value for every field,
+  or what the file's `verify` asks: a site that changed its markup is
+  noticed.
 - **A trigger that reads a JSON endpoint** of the page's own site
   (`"source": "fetch"`), for pages that do not update themselves.
-- **A program for each trigger**, told which item it is for by an id and
-  nothing else of the page.
+- **A program for each trigger**, told which item it is for: of the page,
+  only an id reaches its arguments and environment (and the event's line
+  its stdin, where the file asks for that).
 - **`watch start`**, inside herdr: the watcher runs in a terminal of its
   own name and outlives the session that asked for it.
 - **The `run` command** runs a batch of steps that was written down, with
