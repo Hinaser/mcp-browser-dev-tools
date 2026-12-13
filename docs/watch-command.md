@@ -108,7 +108,7 @@ Templates are found by name in `templates/` of the home folder, and among those 
         "match": "[1-9][0-9]{0,8}"
       }
     },
-    "verified": { "date": "2026-12-13", "version": "0.6.4" }
+    "verified": { "date": "2026-12-13", "version": "0.7.0" }
   },
   "url": "https://github.com/${repo}/pull/${number}/checks",
   "urlPrefix": "https://github.com/${repo}/pull/${number}",

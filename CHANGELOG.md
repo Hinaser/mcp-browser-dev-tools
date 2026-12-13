@@ -8,6 +8,13 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-13
+
+Watch files get a home folder, a permission that is kept, a program for
+each trigger, templates and a check against the page; a trigger can read
+a JSON endpoint; and a batch of steps that was written down runs with no
+agent, with named steps, checks and a report.
+
 ### Added
 
 - A home folder for watch files, `~/.mcp-browser-dev-tools/watches/` (`MCP_BROWSER_HOME` names another). `mcp-browser-dev-tools watch mail` runs `watches/mail.json` from it, from any folder and any session, where a watch file written to a temporary folder was gone after a restart and unknown to the next session. A word that can be a watch name is that watch where the home folder has one, and a file's path otherwise, as before; no folder of the working directory is looked into for a name, so a checked-out repository cannot answer for a name the home folder has. The folders must be the user's alone. `watch ls` lists the folder's watch files too, with `"state": "new"` for one that never ran. See [The home folder](docs/watch-command.md#the-home-folder).
