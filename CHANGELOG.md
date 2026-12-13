@@ -8,6 +8,33 @@ release history retroactively.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-14
+
+Watch files that are kept and found by name, and a command that runs
+steps with no agent, released under npm's `latest` dist-tag. The package
+is 0.7.0-beta.1 with its version changed and one line added to the
+README: everything it holds is described in that beta's section below.
+What is new since 0.6.4:
+
+- **A home for watch files.** `mcp-browser-dev-tools watch mail` runs
+  `watches/mail.json` of `~/.mcp-browser-dev-tools/` from any folder and
+  any session, and `watch allow` keeps the permission that a file's steps
+  and programs need, for that name and that content.
+- **Templates.** `watch new <name> --from <template> --param name=value`
+  makes a watch file from one with parameters. Three come with the
+  package: `gmail-from`, `chat-messages` and `github-pr-checks`.
+- **`watch verify`** reads a watch's page once and fails when a trigger
+  finds nothing or a field has no value, so a site that changed its
+  markup is noticed.
+- **A trigger that reads a JSON endpoint** of the page's own site
+  (`"source": "fetch"`), for pages that do not update themselves.
+- **A program for each trigger**, told which item it is for by an id and
+  nothing else of the page.
+- **`watch start`**, inside herdr: the watcher runs in a terminal of its
+  own name and outlives the session that asked for it.
+- **The `run` command** runs a batch of steps that was written down, with
+  no agent: named steps, checks (`expect`) and a report.
+
 ### Added
 
 - The [watch collection](https://hinaser.github.io/mcp-browser-dev-tools/collection.html): a page of templates for the `watch` command that people send in by pull request, with the ones the package comes with, in English, Japanese and Chinese. The templates are files in `docs/collection/` of the repository, not in the package: one is downloaded and given to `watch new --from` by its path. It begins with two that need no sign-in: `statuspage-incidents` (an incident on a status page that Atlassian Statuspage hosts) and `hacker-news-stories` (a story with a word in its title). Every file is read by the package's own template reader in the tests, so none names a program, acts on its page or runs a script in it; `docs/collection/README.md` says how to add one.

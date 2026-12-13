@@ -8,7 +8,7 @@
     </title>
     <meta
       name="description"
-      content="We gave the README's safety-check prompt to two coding agents in eighteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.7.0-beta.1, and what your agent will still report."
+      content="We gave the README's safety-check prompt to two coding agents in eighteen rounds, on published packages and on release candidates, and fixed what they found. What every round confirmed, what was fixed in 0.5.5 to 0.7.0, and what your agent will still report."
     />
     <style>
       :root {
@@ -1040,8 +1040,10 @@
         with the same tools, on the candidate and on the one that followed its
         fixes; those fixes, and the few that the second reading led to, were
         each reviewed by GPT-6.3 Astra and run in a real headless Chrome, and
-        the candidate that was tagged was not read a third time. The fixes are
-        in the
+        the candidate that was tagged was not read a third time. The 0.7.0
+        candidate was not read again: it differs from 0.7.0-beta.1, as npm
+        serves it, in its version and two lines of the README alone, checked the
+        same way. The fixes are in the
         <a
           href="https://github.com/Hinaser/mcp-browser-dev-tools/blob/main/CHANGELOG.md"
           >changelog</a
