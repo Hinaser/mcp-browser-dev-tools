@@ -8,7 +8,12 @@ release history retroactively.
 
 ## [Unreleased]
 
-## [0.7.0] - 2026-12-13
+## [0.7.0-beta.1] - 2026-12-13
+
+The first beta of 0.7.0, under npm's `beta` dist-tag: `@latest` stays on
+0.6.4. To try it, pin the version, such as
+`npx -y mcp-browser-dev-tools@0.7.0-beta.1`. What it adds may still
+change before 0.7.0.
 
 Watch files get a home folder, a permission that is kept, a program for
 each trigger, templates and a check against the page; a trigger can read

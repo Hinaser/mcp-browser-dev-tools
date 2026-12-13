@@ -12,7 +12,7 @@
         "default": "0"
       }
     },
-    "verified": { "date": "2026-12-13", "version": "0.7.0" }
+    "verified": { "date": "2026-12-13", "version": "0.7.0-beta.1" }
   },
   "url": "https://mail.google.com/mail/u/${account}/#inbox",
   "urlPrefix": "https://mail.google.com/mail/u/${account}/",

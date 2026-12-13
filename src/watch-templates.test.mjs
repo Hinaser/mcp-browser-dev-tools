@@ -39,7 +39,7 @@ const pulls = {
         default: "failed",
       },
     },
-    verified: { date: "2026-12-13", version: "0.7.0" },
+    verified: { date: "2026-12-13", version: "0.7.0-beta.1" },
   },
   url: "https://github.com/${repo}/pull/${number}/checks",
   urlPrefix: "https://github.com/${repo}/pull/${number}",
@@ -69,7 +69,10 @@ test("a template is a watch file with parameters where a value is data", () => {
   assert.match(template.sha256, /^[0-9a-f]{64}$/);
   assert.equal(template.description, "A pull request's checks have finished");
   assert.deepEqual(Object.keys(template.params), ["repo", "number", "state"]);
-  assert.deepEqual(template.verified, { date: "2026-12-13", version: "0.7.0" });
+  assert.deepEqual(template.verified, {
+    date: "2026-12-13",
+    version: "0.7.0-beta.1",
+  });
 
   const made = fillTemplate(template, { repo: "me/my-app", number: "812" });
   assert.deepEqual(made, {
