@@ -10,7 +10,7 @@ done
 
 `mcp-browser-dev-tools watch --help` prints the short form of this page: the watch file, the ways to start it from an agent's background task, what its lines and exit codes say, and the options.
 
-It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is new in 0.6.0.
+It works with Chrome and Edge, on the endpoint the server's settings name (`CDP_BASE_URL`: the `http://` or `https://` address of a debugging port, not the `ws://` or `wss://` address of a browser), and never launches a browser: start one first, with `mcp-browser-dev-tools open` or your own. It is new in 0.6.0.
 
 A watch file kept in the [home folder](#the-home-folder) is run by its name: `mcp-browser-dev-tools watch mail`.
 

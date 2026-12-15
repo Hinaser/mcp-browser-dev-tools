@@ -531,6 +531,30 @@ test("a watch that cannot be armed says why without quoting the page, unless ask
   assert.deepEqual(none.opened, []);
 });
 
+test("a CDP_BASE_URL that is a browser's WebSocket is said to be one, and no browser is asked", async (t) => {
+  const run = await start(
+    t,
+    rows,
+    {},
+    {
+      env: {
+        CDP_BASE_URL:
+          "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+        MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+      },
+    },
+  );
+  assert.equal(await run.done, 1);
+  const said = run.notices.join("");
+  assert.match(
+    said,
+    /^watch: CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+  );
+  assert.doesNotMatch(said, /0b1c|s3cret|browser\.example/);
+  assert.deepEqual(run.configs, []);
+  assert.deepEqual(run.adapter.opened, []);
+});
+
 test("a reader that went away ends the command at its next write", async (t) => {
   const run = await start(t, rows);
   await settled();
@@ -5819,12 +5843,17 @@ test("watch start runs the watcher in a terminal of herdr, for the file as it wa
       "http://127.0.0.1:9222/private-id/..",
       "http://user:secret@127.0.0.1:9222",
       "http://127.0.0.1:9222/?token=secret",
-      "ws://127.0.0.1:9222",
     ].map((address) => [
       {},
       { env: { CDP_BASE_URL: address } },
       /CDP_BASE_URL has more in it than where the browser is/,
     ]),
+    // Not an address the watch itself could use.
+    [
+      {},
+      { env: { CDP_BASE_URL: "ws://127.0.0.1:9222" } },
+      /CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+    ],
     // A browser a watch cannot use is said here, not in the terminal.
     [
       {},

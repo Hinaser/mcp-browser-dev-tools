@@ -5,11 +5,14 @@ import assert from "node:assert/strict";
 
 import {
   assertPageUrlAllowed,
+  CDP_BASE_URL_SCHEME_MESSAGE,
   DEFAULT_BROWSER_FAMILY,
   DEFAULT_CDP_BASE_URL,
   DEFAULT_EVENT_BUFFER_SIZE,
   DEFAULT_FIREFOX_BIDI_WS_URL,
   DEFAULT_LOG_LEVEL,
+  EndpointSettingError,
+  isHttpUrl,
   isLoopbackHost,
   isLoopbackOrigin,
   loadConfig,
@@ -325,6 +328,56 @@ test("loadConfig rejects non-loopback CDP endpoints by default", () => {
   assert.throws(
     () => loadConfig({ CDP_BASE_URL: "http://192.0.2.10:9222" }),
     /loopback host/,
+  );
+});
+
+test("isHttpUrl takes an http or https address and nothing else", () => {
+  for (const address of [
+    "http://127.0.0.1:9222",
+    "https://127.0.0.1:9222",
+    "HTTP://localhost:9222/",
+  ]) {
+    assert.equal(isHttpUrl(address), true, address);
+  }
+  for (const address of [
+    "ws://127.0.0.1:9222/devtools/browser/0b1c",
+    "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+    "data:text/plain,x",
+    "not an address",
+    "",
+  ]) {
+    assert.equal(isHttpUrl(address), false, address);
+  }
+  // Whether a debugging port answers there is another matter: the
+  // message says which kind of address is wanted, and which is not.
+  assert.equal(isHttpUrl("https://example.org/orders"), true);
+  assert.match(
+    CDP_BASE_URL_SCHEME_MESSAGE,
+    /^CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one$/,
+  );
+});
+
+test("loadConfig reads a WebSocket CDP_BASE_URL without a word: not every command asks that address", () => {
+  const endpoint = "ws://127.0.0.1:9222";
+  for (const family of ["", "chromium", "edge", "firefox"]) {
+    assert.equal(
+      loadConfig({ MCP_BROWSER_FAMILY: family, CDP_BASE_URL: endpoint })
+        .cdpBaseUrl,
+      endpoint,
+    );
+  }
+});
+
+test("what loadConfig says of an endpoint on another machine is marked as fixed text", () => {
+  assert.throws(
+    () => loadConfig({ CDP_BASE_URL: "http://192.0.2.10:9222/?token=s3cret" }),
+    (error) =>
+      error instanceof EndpointSettingError &&
+      !error.message.includes("s3cret"),
+  );
+  assert.throws(
+    () => loadConfig({ MCP_BROWSER_TOOLS: "no-such-set" }),
+    (error) => !(error instanceof EndpointSettingError),
   );
 });
 

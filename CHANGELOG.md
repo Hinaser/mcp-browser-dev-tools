@@ -8,6 +8,27 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Fixed
+
+- A `CDP_BASE_URL` that is the `ws://` or `wss://` address of a browser,
+  and not the `http://` or `https://` address of a debugging port, is
+  said to be that where the address is asked: by the `watch` and `run`
+  commands and `watch start` before they begin, and in place of
+  `fetch failed` where a tool or `doctor` reports why no Chrome or Edge
+  was reached. `watch` said `no browser answers` before. The message
+  holds no address. A host that is not this machine is still refused
+  first where remote endpoints are not allowed.
+- The `run` command says without `--verbose` what is wrong with where
+  the browser is (that address, or an endpoint on another machine that
+  was not allowed): those messages are fixed text. What it is told about
+  another setting still waits for `--verbose`.
+
+### Docs
+
+- The settings reference and the guides of `run` and `watch` say which
+  address `CDP_BASE_URL` takes, and that allowing remote endpoints is
+  about the host only (#170).
+
 ## [0.7.0] - 2026-12-14
 
 Watch files that are kept and found by name, and a command that runs

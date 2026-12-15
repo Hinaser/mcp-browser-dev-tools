@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { CDP_BASE_URL_SCHEME_MESSAGE, isHttpUrl } from "./config.mjs";
 import { isWatchName } from "./watches.mjs";
 import { isFixedPath, watchHolder, watchStateRoot } from "./watch-state.mjs";
 
@@ -127,11 +128,11 @@ function settings(env, { root }) {
       } catch {
         // Said below.
       }
-      if (
-        !url ||
-        !["http:", "https:"].includes(url.protocol) ||
-        (value !== url.origin && value !== `${url.origin}/`)
-      ) {
+      // Not an address the watcher could use, whatever else is in it.
+      if (!isHttpUrl(value)) {
+        throw new Error(CDP_BASE_URL_SCHEME_MESSAGE);
+      }
+      if (!url || (value !== url.origin && value !== `${url.origin}/`)) {
         throw new Error(
           "CDP_BASE_URL has more in it than where the browser is (a user name, a path or a query, which may be a secret), and is not put on a terminal's command line: set it for herdr itself, or run the watch without watch start",
         );

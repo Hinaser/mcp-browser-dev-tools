@@ -12,7 +12,10 @@ import {
 } from "./session-events.mjs";
 import {
   assertPageUrlAllowed,
+  CDP_BASE_URL_SCHEME_MESSAGE,
   DEFAULT_CDP_BASE_URL,
+  EndpointSettingError,
+  isHttpUrl,
   isLoopbackHost,
 } from "./config.mjs";
 import {
@@ -3227,6 +3230,12 @@ export class CdpSessionManager {
 
   async fetchJsonAt(baseUrl, pathname) {
     this.lastAttemptedBaseUrl = baseUrl;
+    // What is asked here is the debugging port's own list, over HTTP. The
+    // address of one browser's WebSocket is another thing, and fetch would
+    // only say "fetch failed" for it.
+    if (!isHttpUrl(baseUrl)) {
+      throw new EndpointSettingError(CDP_BASE_URL_SCHEME_MESSAGE);
+    }
     const url = new URL(pathname, `${baseUrl}/`);
     const response = await fetch(url, {
       redirect: "error",
