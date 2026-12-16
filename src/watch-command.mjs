@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 
 import { createBrowserAdapter } from "./browser-adapter.mjs";
-import { loadConfig } from "./config.mjs";
+import {
+  CDP_BASE_URL_SCHEME_MESSAGE,
+  isHttpUrl,
+  loadConfig,
+} from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
 import { WATCH_ADMIN_COMMANDS, runWatchAdmin } from "./watch-admin.mjs";
@@ -1483,6 +1487,10 @@ export async function runWatchCommand({
       ...rest,
       MCP_BROWSER_FAMILY: family === "edge" ? "edge" : "chromium",
     });
+    // Said here, or it would read as a browser that is not running.
+    if (!isHttpUrl(config.cdpBaseUrl)) {
+      throw new Error(CDP_BASE_URL_SCHEME_MESSAGE);
+    }
     adapter = createAdapter(config);
     // The tools a reaction's steps run through. The server is not
     // started: nothing reads its input or writes its output.

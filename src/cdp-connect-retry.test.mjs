@@ -199,3 +199,34 @@ test("a tab's websocket that did not open is opened again, and the session is cl
   assert.equal(none.length, 3);
   assert.equal(lost.closed, true);
 });
+
+test("a CDP_BASE_URL that is a browser's WebSocket is told so, and nothing is asked of it", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(String(url));
+    throw refused();
+  });
+  for (const cdpBaseUrl of [
+    "ws://127.0.0.1:9333/devtools/browser/0b1c",
+    "wss://browser.example/devtools/browser/0b1c",
+    // One a path cannot be resolved against.
+    "data:text/plain,0b1c",
+  ]) {
+    const manager = new CdpSessionManager({
+      browserFamily: "auto",
+      cdpBaseUrl,
+      eventBufferSize: 10,
+    });
+    manager.connectRetryMs = [0, 0];
+
+    const status = await manager.getBrowserStatus();
+
+    assert.equal(status.available, false);
+    assert.match(
+      status.error,
+      /^CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+    );
+    assert.doesNotMatch(status.error, /0b1c/);
+  }
+  assert.deepEqual(asked, []);
+});

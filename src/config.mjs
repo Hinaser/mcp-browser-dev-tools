@@ -152,6 +152,27 @@ export function isFalsyFlag(value) {
   return value === "0" || value === "false";
 }
 
+// An error about an endpoint setting whose message is fixed text: it
+// quotes no value, so a command may say it where it says little else.
+export class EndpointSettingError extends Error {}
+
+// What a CDP_BASE_URL of another kind is told. It names no address: an
+// endpoint may hold a secret, and this goes to the logs. It is not said
+// when the settings are read: "open" with a port of its own, the WSL
+// relay and a check of a steps file never ask that address, and with
+// "auto" a Firefox may answer. It is said where the address is asked.
+export const CDP_BASE_URL_SCHEME_MESSAGE =
+  "CDP_BASE_URL must be the http:// or https:// address of a debugging port, where /json/version answers; the ws:// or wss:// address of a browser is not one";
+
+export function isHttpUrl(value) {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "http:" || protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export function isLoopbackOrigin(value) {
   const url = new URL(value);
   return isLoopbackHost(url.hostname);
@@ -212,7 +233,7 @@ export function loadConfig(env = process.env) {
   if (!allowRemoteEndpoints) {
     for (const [name, endpoint] of endpointsToValidate) {
       if (!isLoopbackOrigin(endpoint)) {
-        throw new Error(
+        throw new EndpointSettingError(
           `${name} must point to a loopback host unless MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`,
         );
       }

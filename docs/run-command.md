@@ -6,7 +6,7 @@
 mcp-browser-dev-tools run orders.json --param id=42 --report out/
 ```
 
-It needs a Chrome or Edge that listens on a debugging port, as the server does (`CDP_BASE_URL`, loopback unless remote endpoints are allowed).
+It needs a Chrome or Edge that listens on a debugging port, as the server does: `CDP_BASE_URL` is the `http://` or `https://` address of that port, where `/json/version` answers, on this machine unless [remote endpoints are allowed](configuration.md#environment-variables). The `ws://` or `wss://` address of a browser is not taken, on any host.
 
 ## Contents
 

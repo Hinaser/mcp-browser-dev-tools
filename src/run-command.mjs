@@ -2,7 +2,12 @@ import os from "node:os";
 import path from "node:path";
 
 import { createBrowserAdapter } from "./browser-adapter.mjs";
-import { loadConfig } from "./config.mjs";
+import {
+  CDP_BASE_URL_SCHEME_MESSAGE,
+  EndpointSettingError,
+  isHttpUrl,
+  loadConfig,
+} from "./config.mjs";
 import { validateValue } from "./json-schema.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import {
@@ -374,10 +379,19 @@ export async function runRunCommand({
     }
     const { FIREFOX_BIDI_WS_URL: unused, ...rest } = env;
     void unused;
-    const config = loadConfig({
-      ...rest,
-      MCP_BROWSER_FAMILY: family === "edge" ? "edge" : "chromium",
-    });
+    // What is wrong with where the browser is is said in full: those
+    // messages are fixed text. Another setting's may quote its value.
+    let config;
+    try {
+      config = loadConfig({
+        ...rest,
+        MCP_BROWSER_FAMILY: family === "edge" ? "edge" : "chromium",
+      });
+    } catch (error) {
+      throw error instanceof EndpointSettingError
+        ? new OwnersError(error.message)
+        : error;
+    }
     adapter = createAdapter(config);
     server = new McpBrowserDevToolsServer({ config, browserAdapter: adapter });
     // Everything that can be checked without a page, as run_steps checks
@@ -427,6 +441,10 @@ export async function runRunCommand({
       });
       await adapter.closeAll?.().catch(() => {});
       return await finish(0);
+    }
+    // From here the browser is asked.
+    if (!isHttpUrl(config.cdpBaseUrl)) {
+      throw new OwnersError(CDP_BASE_URL_SCHEME_MESSAGE);
     }
     if (options.report !== undefined) {
       try {
