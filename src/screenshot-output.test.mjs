@@ -99,13 +99,29 @@ test("take_screenshot with path writes the decoded image and returns its path", 
   }
 });
 
+// A link to a file: on Windows an account may lack the privilege to
+// make one, and then there is nothing here to test.
+const fileLink = (target, link) =>
+  symlink(target, link).then(
+    () => true,
+    (error) => {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        return false;
+      }
+      throw error;
+    },
+  );
+
 test("take_screenshot replaces a symlink instead of writing through it", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "screenshot-as-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const config = path.join(dir, ".bashrc");
   const link = path.join(dir, "shot.png");
   await writeFile(config, "keep");
-  await symlink(config, link);
+  if (!(await fileLink(config, link))) {
+    t.skip("this account may not make a link to a file");
+    return;
+  }
   const server = new McpBrowserDevToolsServer({
     config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
     browserAdapter: createFakeManager(),

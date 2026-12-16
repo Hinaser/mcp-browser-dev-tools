@@ -24,6 +24,8 @@ const program =
   process.platform === "win32"
     ? "C:\\tools\\open.exe"
     : "/usr/local/bin/open-ticket";
+const shell =
+  process.platform === "win32" ? "C:\\Windows\\System32\\cmd.exe" : "/bin/sh";
 const read = (triggers) => readTriggerPrograms(triggers, {});
 const updated = (on, fields = {}) => ({
   name: "updated",
@@ -233,7 +235,7 @@ test("a value from the page is a whole argument or a whole variable, of a field 
     );
   // Never inside a longer string: that is how a shell's line is written.
   refused(
-    { exec: ["/bin/sh", "-c", "open {key}"] },
+    { exec: [shell, "-c", "open {key}"] },
     /on\.exec\[2\] has \{key\} inside a longer string/,
   );
   refused({ exec: [program, "--key={key}"] }, /inside a longer string/);

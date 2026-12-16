@@ -2230,7 +2230,9 @@ test("watch <name> runs the watch file of that name in the home folder", async (
   }
   await refused(
     ["mail"],
-    /MCP_BROWSER_HOME must be an absolute path, or begin with ~\//,
+    process.platform === "win32"
+      ? /MCP_BROWSER_HOME must be a full path with its drive, or begin with ~\//
+      : /MCP_BROWSER_HOME must be an absolute path, or begin with ~\//,
     { MCP_BROWSER_HOME: "relative/home" },
   );
   if (process.platform !== "win32") {
@@ -4160,11 +4162,14 @@ test("a trigger's program needs the permission a file's program needs, and watch
   // What the file may not say is said before anything is opened.
   const embedded = board(file, { exec: [file, "--key={key}"] });
   await refused(embedded, allowed(embedded), /inside a longer string/);
-  const missing = board(path.join(path.dirname(file), "gone"));
+  const gone = process.platform === "win32" ? "gone.exe" : "gone";
+  const missing = board(path.join(path.dirname(file), gone));
   await refused(
     missing,
     allowed(missing),
-    /the program of trigger updated, .*gone, cannot be used: it cannot be found/,
+    new RegExp(
+      `the program of trigger updated, .*${RegExp.escape(path.sep + gone)}, cannot be used: it cannot be found`,
+    ),
   );
 
   // Kept with watch allow, which shows where each value from the page

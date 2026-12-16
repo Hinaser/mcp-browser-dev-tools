@@ -210,6 +210,19 @@ test("record_video stop without ffmpeg keeps the frames and says where", async (
   assert.ok((await stat(path.join(result.framesDir, "000000.jpg"))).isFile());
 });
 
+// A link to a file: on Windows an account may lack the privilege to
+// make one, and then there is nothing here to test.
+const fileLink = (target, link) =>
+  symlink(target, link).then(
+    () => true,
+    (error) => {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        return false;
+      }
+      throw error;
+    },
+  );
+
 test("record_video checks the path before stopping and never writes through a symlink", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "video-test-"));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -227,11 +240,17 @@ test("record_video checks the path before stopping and never writes through a sy
   const victim = path.join(dir, "victim.txt");
   await writeFile(victim, "keep");
   const link = path.join(dir, "link.mp4");
-  await symlink(victim, link);
-  const replaced = await call({ action: "stop", path: link, overwrite: true });
-  assert.equal(replaced.path, link);
-  assert.equal((await lstat(link)).isSymbolicLink(), false);
-  assert.equal(await readFile(link, "utf8"), "mp4\n");
+  // Where no link to a file can be made, the file that was in the way
+  // is the one replaced.
+  const target = (await fileLink(victim, link)) ? link : taken;
+  const replaced = await call({
+    action: "stop",
+    path: target,
+    overwrite: true,
+  });
+  assert.equal(replaced.path, target);
+  assert.equal((await lstat(target)).isSymbolicLink(), false);
+  assert.equal(await readFile(target, "utf8"), "mp4\n");
   assert.equal(await readFile(victim, "utf8"), "keep");
 });
 

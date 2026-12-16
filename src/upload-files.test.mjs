@@ -10,6 +10,19 @@ import {
   shareRoot,
 } from "./upload-files.mjs";
 
+// A link to a file: on Windows an account may lack the privilege to
+// make one, and then there is nothing here to test.
+const fileLink = (target, link) =>
+  symlink(target, link).then(
+    () => true,
+    (error) => {
+      if (process.platform === "win32" && error.code === "EPERM") {
+        return false;
+      }
+      throw error;
+    },
+  );
+
 test("upload paths must be absolute files inside the allowed directories", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "upload-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -21,15 +34,18 @@ test("upload paths must be absolute files inside the allowed directories", async
   await writeFile(path.join(allowed, "..notes.txt"), "n");
   await writeFile(path.join(outside, "secret.txt"), "s");
   await mkdir(path.join(allowed, "sub"));
-  await symlink(
+  // Where no link to a file can be made, those two paths are refused
+  // as paths with nothing there.
+  await fileLink(
     path.join(outside, "secret.txt"),
     path.join(allowed, "link.txt"),
   );
-  await symlink(
+  await fileLink(
     path.join(outside, "missing.txt"),
     path.join(allowed, "dangling.txt"),
   );
-  await symlink(outside, path.join(allowed, "out"));
+  // (A junction on Windows, which any account may make.)
+  await symlink(outside, path.join(allowed, "out"), "junction");
   const dirs = await allowedUploadDirs({ uploadDirs: [allowed] });
   const onlyAllowed = dirs.filter((dir) => dir.endsWith("allowed"));
 
