@@ -5,7 +5,8 @@ import { createBrowserAdapter } from "./browser-adapter.mjs";
 import {
   CDP_BASE_URL_SCHEME_MESSAGE,
   EndpointSettingError,
-  isHttpUrl,
+  isCdpEndpointUrl,
+  isWebSocketUrl,
   loadConfig,
 } from "./config.mjs";
 import { validateValue } from "./json-schema.mjs";
@@ -43,6 +44,9 @@ export const RUN_LIMITS = {
   timeoutMs: 5 * 60_000,
   maxTimeoutMs: 60 * 60_000,
   openTabMs: 15_000,
+  // How long one asking of a browser that is reached by its WebSocket may
+  // take: longer than the connection itself waits for the browser.
+  connectMs: 30_000,
   loadMs: 30_000,
   // How long a step that is under way is waited for once the run is to
   // end, and how long the tab may take to close.
@@ -368,6 +372,8 @@ export async function runRunCommand({
   // is not started: nothing reads its input or writes its output.
   let adapter = null;
   let server;
+  // Whether the browser is reached by the address of its own WebSocket.
+  let byWebSocket;
   try {
     const family = (env.MCP_BROWSER_FAMILY ?? "").trim().toLowerCase();
     if (!["", "auto", "chromium", "edge"].includes(family)) {
@@ -392,6 +398,7 @@ export async function runRunCommand({
         ? new OwnersError(error.message)
         : error;
     }
+    byWebSocket = isWebSocketUrl(config.cdpBaseUrl);
     adapter = createAdapter(config);
     server = new McpBrowserDevToolsServer({ config, browserAdapter: adapter });
     // Everything that can be checked without a page, as run_steps checks
@@ -443,7 +450,7 @@ export async function runRunCommand({
       return await finish(0);
     }
     // From here the browser is asked.
-    if (!isHttpUrl(config.cdpBaseUrl)) {
+    if (!isCdpEndpointUrl(config.cdpBaseUrl)) {
       throw new OwnersError(CDP_BASE_URL_SCHEME_MESSAGE);
     }
     if (options.report !== undefined) {
@@ -573,6 +580,36 @@ export async function runRunCommand({
         controller.signal.removeEventListener("abort", onAbort);
       }
     };
+    // A browser reached by its own WebSocket may ask its person about
+    // the connection. Whoever started the run is there to answer, so the
+    // browser is waited for, for as long as the run may take: it is the
+    // same connection all the while, and the person is asked once. What
+    // is said of the connection is fixed text, with no address in it and
+    // nothing of a page, so it is said without --verbose.
+    if (byWebSocket) {
+      const ask = () =>
+        phase(
+          () => adapter.getBrowserStatus(),
+          limit.connectMs,
+          "the browser did not answer",
+        );
+      let status = await ask();
+      if (status?.waiting) {
+        notice(
+          "run: the browser has not answered the connection yet. If Chrome asks whether to allow remote debugging, allow it there",
+        );
+        while (status?.waiting) {
+          status = await ask();
+        }
+      }
+      if (!status?.available) {
+        throw new OwnersError(
+          typeof status?.error === "string"
+            ? status.error
+            : "the browser did not answer",
+        );
+      }
+    }
     const opening = Promise.resolve().then(() =>
       adapter.createTab("about:blank", { background: true }),
     );

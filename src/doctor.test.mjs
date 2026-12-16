@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import test from "node:test";
 
-import { collectDoctorReport } from "./doctor.mjs";
+import { collectDoctorReport, renderDoctorReport } from "./doctor.mjs";
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -70,4 +70,39 @@ test("doctor --url gives up on a site that never answers", async () => {
     silent.closeAllConnections();
     await close(silent);
   }
+});
+
+test("doctor shows a browser's WebSocket address without its path and token", async () => {
+  // Port 9 again: the connection fails at once, and no browser is asked.
+  const report = await collectDoctorReport({
+    env: {
+      MCP_BROWSER_FAMILY: "chromium",
+      CDP_BASE_URL: "ws://127.0.0.1:9/devtools/browser/0b1c?token=s3cret",
+    },
+  });
+
+  assert.equal(report.endpoint, "ws://127.0.0.1:9");
+  assert.equal(report.browserStatus.available, false);
+  assert.equal(report.browserStatus.endpoint, "ws://127.0.0.1:9");
+  assert.match(
+    report.browserStatus.error,
+    /^The browser's WebSocket did not open/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(report) + renderDoctorReport(report),
+    /0b1c|s3cret/,
+  );
+
+  const both = await collectDoctorReport({
+    env: {
+      MCP_BROWSER_FAMILY: "auto",
+      CDP_BASE_URL: "ws://127.0.0.1:9/devtools/browser/0b1c?token=s3cret",
+      FIREFOX_BIDI_WS_URL: "ws://127.0.0.1:9",
+    },
+  });
+  assert.equal(both.endpoint.chromium, "ws://127.0.0.1:9");
+  assert.doesNotMatch(
+    JSON.stringify(both) + renderDoctorReport(both),
+    /0b1c|s3cret/,
+  );
 });

@@ -12,6 +12,7 @@
 - `pnpm run check`: lint, format check, and tests
 - `pnpm run pack:check`: verify npm tarball contents
 - `pnpm test`: run the Node test suite
+- `MCP_BROWSER_TEST_ENDPOINT=websocket node --test src/*.browser.test.mjs`: the browser tests again, reaching their Chrome by the address of its own WebSocket (one connection, `src/cdp-browser-link.mjs`); run it after changing how the server talks to Chrome
 
 ## Release And GitHub Rules
 
@@ -30,6 +31,7 @@ Version-controlled ruleset definitions live in `.github/rulesets/`.
 ## Security Invariants
 
 - Keep browser endpoints loopback-only by default.
+- The address of a browser's own WebSocket (`CDP_BASE_URL` as `ws://` or `wss://`) may hold a token or the id that lets a program connect: it is shown and said without its path and query, never logged, and `watch start` puts on a command line only the one that holds neither (`ws://<host>:<port>/devtools/browser`).
 - Do not allow non-loopback `open --address` unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`.
 - `evaluate_js` and `expression` conditions are on by default; keep `MCP_BROWSER_ENABLE_EVAL=0` working as the way to turn both off.
 - A watch only reads its page. It acts (`"reactions": "act"`) only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, on a tab of its own, inside the pages it is pinned to. On a tab the caller attached it acts only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached`, between the calls on that tab; `1` never means that. A trigger that reads an endpoint (`"source": "fetch"`) has the page ask an address of the page's own origin, by `GET`, with no redirect followed, and no other site.

@@ -75,11 +75,14 @@ export class MultiBrowserAdapter {
     return adapter;
   }
 
-  async getBrowserStatus() {
+  // settled: the statuses of the families that are not to be asked again
+  // by a caller that asks several times in a row (a browser reached by
+  // its own WebSocket, where asking again is another connection).
+  async getBrowserStatus({ settled = {} } = {}) {
     const entries = await Promise.all(
       Object.entries(this.adapters).map(async ([browserFamily, adapter]) => [
         browserFamily,
-        await adapter.getBrowserStatus(),
+        settled[browserFamily] ?? (await adapter.getBrowserStatus()),
       ]),
     );
     const browsers = Object.fromEntries(entries);

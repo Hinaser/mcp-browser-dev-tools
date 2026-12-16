@@ -173,10 +173,38 @@ Enable unsafe browser launch args for `launch_browser` and `ensure_browser`:
 
 If you use WSL with a Windows Chrome or Edge browser, prefer `serve --bootstrap-wsl-relay` in the configured args instead of manually wiring `relay`. If you use Windows Firefox from WSL, or `auto` mode with both Windows Firefox and Windows Chrome or Edge, run the broker on Windows instead. Full examples are in [docs/setup.md](setup.md).
 
+## A browser reached by its WebSocket
+
+`CDP_BASE_URL` may be the `ws://` or `wss://` address of a browser's own WebSocket. Two kinds of browser have nothing else to give:
+
+- **The Chrome you use every day.** Chrome 144 and later can turn remote debugging on for the browser that is running, at `chrome://inspect/#remote-debugging`, with no flag and in your own profile. It then answers at `ws://127.0.0.1:9222/devtools/browser` and nowhere else, and asks you in a dialog to allow each new connection. 9222 is its usual port: the first line of the file `DevToolsActivePort` in the profile's folder is the one it took.
+
+  ```json
+  {
+    "MCP_BROWSER_FAMILY": "chromium",
+    "CDP_BASE_URL": "ws://127.0.0.1:9222/devtools/browser"
+  }
+  ```
+
+  The agent then acts in that profile, as you, on every site you are signed in to: see the README's [Safety](../README.md#safety) section before you choose this over a profile of the agent's own.
+
+- **A hosted browser**, where the service gives you one `wss://` address. It is on another machine, so `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1` is needed as well. A token goes in the address: the server sends no headers of yours. The address is dialled as you give it, to the last character.
+
+What is different with such an address:
+
+- The server keeps one connection to the browser, made at the first thing asked of it and kept until the server stops, and reaches every tab through it. Chrome's dialog is asked once for that connection. The `watch` and `run` commands and `doctor` are programs of their own, with a connection and a dialog each. When the connection is lost, the tabs that were attached are gone with it, and the next call makes a new one. A watcher with `--reconnect` makes a new one too when its browser comes back. At a `ws://` address it ends when that connection fails after a while, as it does when you refuse it; a refusal is also said to the next call without Chrome asking you again.
+- While the browser has not answered (you have not answered the dialog), a tool call comes back after 20 seconds and says so. The connection goes on waiting, and the next call waits for the same one. `watch` and `run` wait for you, and say once that they do.
+- `ensure_browser` starts no Chrome or Edge: one it started would not be the one the address names. Ports `9222` through `9226` are not probed for one either.
+- The address is shown without its path and query, by `doctor`, in tool results and in every message: a hosted browser's holds a token, and the address of a browser started with a debugging port holds the id that lets a program connect. `watch start` puts on a terminal's command line only the address that holds neither, `ws://<host>:<port>/devtools/browser`.
+- A browser on another machine is given the paths `upload_file` reads on this one, which name nothing there.
+- What a hosted service lets through is its own matter. The server asks the browser itself for `Target.getTargets`, `Target.attachToTarget`, `Target.createTarget`, `Target.closeTarget` and `Browser.getVersion`.
+
+Given the `http://` address of a port where Chrome answers this way only, the server says which address to set.
+
 ## Environment Variables
 
 - `MCP_BROWSER_FAMILY` defaults to `auto`; set `chromium`, `edge`, or `firefox` to pin the broker to one browser family
-- `CDP_BASE_URL` defaults to `http://127.0.0.1:9222`; when left at that default the broker probes loopback ports `9222` through `9226` for a reachable CDP browser endpoint. It is the `http://` or `https://` address of a debugging port, the one where `/json/version` and `/json/list` answer: the broker asks there for the browser's WebSocket and for its tabs. The `ws://` or `wss://` address of a browser is not one, also where that is all a hosted browser gives you, and `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1` does not make it one: that setting is only about which host the address may name
+- `CDP_BASE_URL` defaults to `http://127.0.0.1:9222`; when left at that default the broker probes loopback ports `9222` through `9226` for a reachable CDP browser endpoint. It is one of two kinds of address. The `http://` or `https://` address of a debugging port, the one where `/json/version` and `/json/list` answer: the broker asks there for the browser's WebSocket and for its tabs. Or the `ws://` or `wss://` address of a browser's own WebSocket, for a browser that has no such port to ask: see [A browser reached by its WebSocket](#a-browser-reached-by-its-websocket). Either kind names this machine unless `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`, and that setting is only about which host the address may name
 - `FIREFOX_BIDI_WS_URL` defaults to `ws://127.0.0.1:9222`; when left at that default the broker probes loopback ports `9222` through `9226`, and when pointed at the root Firefox remote debugging port it connects to the `/session` websocket and creates a BiDi session there
 - in `auto` mode, assign CDP and Firefox different ports so both browsers can run at once
 - `MCP_BROWSER_UPLOAD_DIRS` lists more directories `upload_file` may read files from, separated by `:` (`;` on Windows). Without it, `upload_file` reads only from the server's working directory and the system temp directory. Paths are compared after resolving symlinks, so a link inside an allowed directory cannot point outside it. This keeps a page that prompts the agent from getting it to upload files such as SSH keys
@@ -215,7 +243,7 @@ MCP clients often save a server's `stderr` to their own log files, so the server
 
 ## Browser Notes
 
-- Chromium uses the standard DevTools endpoints at `/json/version` and `/json/list`
+- Chromium uses the standard DevTools endpoints at `/json/version` and `/json/list`, or, where `CDP_BASE_URL` is the address of the browser's own WebSocket, one connection to that
 - Firefox support expects a direct BiDi websocket endpoint
 - In WSL, Linux browser executables are preferred before Windows fallback paths
 - For Windows Chrome or Edge + WSL, prefer the broker-managed relay path over changing the browser's remote debugging bind

@@ -11,6 +11,7 @@ import { findBrowserExecutable } from "./browser-launcher.mjs";
 import { CdpSessionManager } from "./cdp-client.mjs";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { testEndpoint } from "./browser-test-support.mjs";
 import { callTool } from "./mcp-test-support.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -375,7 +376,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
   const pages = await startPages();
   const config = loadConfig({
     MCP_BROWSER_FAMILY: "chromium",
-    CDP_BASE_URL: `http://127.0.0.1:${port}`,
+    CDP_BASE_URL: await testEndpoint(port),
     MCP_BROWSER_TOOLS: "all",
     MCP_BROWSER_ENABLE_WATCH_REACTIONS: "1",
   });
@@ -1793,7 +1794,7 @@ test("locators, element queries, and settling in a real browser", async (t) => {
       const allowing = new McpBrowserDevToolsServer({
         config: loadConfig({
           MCP_BROWSER_FAMILY: "chromium",
-          CDP_BASE_URL: `http://127.0.0.1:${port}`,
+          CDP_BASE_URL: await testEndpoint(port),
           MCP_BROWSER_TOOLS: "all",
           MCP_BROWSER_ENABLE_WATCH_REACTIONS: "attached",
         }),

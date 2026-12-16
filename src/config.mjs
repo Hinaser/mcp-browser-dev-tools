@@ -136,6 +136,12 @@ export function parsePositiveInteger(value, fallback) {
 
 export function normalizeBaseUrl(value) {
   const baseUrl = (value || DEFAULT_CDP_BASE_URL).trim();
+  // The address of a browser's own WebSocket is dialled as it is given:
+  // its path and its token are the browser's to read, to the last
+  // character.
+  if (/^wss?:/i.test(baseUrl)) {
+    return baseUrl;
+  }
   return baseUrl.replace(/\/+$/, "");
 }
 
@@ -162,7 +168,7 @@ export class EndpointSettingError extends Error {}
 // relay and a check of a steps file never ask that address, and with
 // "auto" a Firefox may answer. It is said where the address is asked.
 export const CDP_BASE_URL_SCHEME_MESSAGE =
-  "CDP_BASE_URL must be the http:// or https:// address of a debugging port, where /json/version answers; the ws:// or wss:// address of a browser is not one";
+  "CDP_BASE_URL must be the http:// or https:// address of a debugging port, where /json/version answers, or the ws:// or wss:// address of a browser's own WebSocket";
 
 export function isHttpUrl(value) {
   try {
@@ -171,6 +177,43 @@ export function isHttpUrl(value) {
   } catch {
     return false;
   }
+}
+
+// The address of a browser's own WebSocket, which CDP_BASE_URL may be in
+// place of the address of a debugging port.
+export function isWebSocketUrl(value) {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "ws:" || protocol === "wss:";
+  } catch {
+    return false;
+  }
+}
+
+// An endpoint as it may be shown. The address of a browser's WebSocket is
+// shown without its path and query: a hosted browser's holds a token, and
+// a local one's holds the id that lets a program connect.
+// A debugging port's address is shown as it is set. Anything else is not
+// an address the setting takes, and may be a WebSocket's that was
+// mistyped, token and all: it is not shown.
+export const ENDPOINT_NOT_SHOWN =
+  "(not shown: not an address CDP_BASE_URL takes)";
+
+export function endpointForDisplay(value) {
+  if (isHttpUrl(value)) {
+    return value;
+  }
+  if (!isWebSocketUrl(value)) {
+    return ENDPOINT_NOT_SHOWN;
+  }
+  const { protocol, host } = new URL(value);
+  return `${protocol}//${host}`;
+}
+
+// Whether CDP_BASE_URL is an address a Chromium browser can be reached
+// by: a debugging port's, or a browser's own WebSocket's.
+export function isCdpEndpointUrl(value) {
+  return isHttpUrl(value) || isWebSocketUrl(value);
 }
 
 export function isLoopbackOrigin(value) {

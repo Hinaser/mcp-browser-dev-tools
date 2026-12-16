@@ -11,6 +11,7 @@ import { findBrowserExecutable } from "./browser-launcher.mjs";
 import { CdpSessionManager } from "./cdp-client.mjs";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { testEndpoint } from "./browser-test-support.mjs";
 import { callTool } from "./mcp-test-support.mjs";
 import { findFfmpeg } from "./video-output.mjs";
 
@@ -121,7 +122,7 @@ test("record_video records a page to an MP4 of the viewport's size and the captu
   );
   const config = loadConfig({
     MCP_BROWSER_FAMILY: "chromium",
-    CDP_BASE_URL: `http://127.0.0.1:${port}`,
+    CDP_BASE_URL: await testEndpoint(port),
     MCP_BROWSER_TOOLS: "all",
     ...(ffmpegPath ? { MCP_BROWSER_FFMPEG: ffmpegPath } : {}),
   });

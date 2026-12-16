@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { CdpSession, CdpSessionManager, connectFailed } from "./cdp-client.mjs";
+import {
+  CdpSession,
+  CdpSessionManager,
+  connectFailed,
+  noDiscoveryMessage,
+} from "./cdp-client.mjs";
 
 // On Windows a connection to a browser that is running fails now and
 // then before anything was sent (refused, or not taken in time). The
@@ -200,15 +205,15 @@ test("a tab's websocket that did not open is opened again, and the session is cl
   assert.equal(lost.closed, true);
 });
 
-test("a CDP_BASE_URL that is a browser's WebSocket is told so, and nothing is asked of it", async (t) => {
+test("a CDP_BASE_URL that is neither kind of address is told so, and nothing is asked of it", async (t) => {
   const asked = [];
   t.mock.method(globalThis, "fetch", async (url) => {
     asked.push(String(url));
     throw refused();
   });
   for (const cdpBaseUrl of [
-    "ws://127.0.0.1:9333/devtools/browser/0b1c",
-    "wss://browser.example/devtools/browser/0b1c",
+    "ftp://127.0.0.1:9333/devtools/browser/0b1c",
+    "chrome://inspect/0b1c",
     // One a path cannot be resolved against.
     "data:text/plain,0b1c",
   ]) {
@@ -224,9 +229,62 @@ test("a CDP_BASE_URL that is a browser's WebSocket is told so, and nothing is as
     assert.equal(status.available, false);
     assert.match(
       status.error,
-      /^CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+      /^CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers, or the ws:\/\/ or wss:\/\/ address of a browser's own WebSocket$/,
     );
     assert.doesNotMatch(status.error, /0b1c/);
+    // Nor is the setting shown: it is no debugging port's address, and
+    // may be a WebSocket's that was mistyped.
+    assert.doesNotMatch(JSON.stringify(status), /0b1c/);
+    assert.equal(
+      status.endpoint,
+      "(not shown: not an address CDP_BASE_URL takes)",
+    );
   }
   assert.deepEqual(asked, []);
+});
+
+test("a port that listens but has no /json/version is said to be Chrome's own switch, with the address to set", async (t) => {
+  const asked = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    asked.push(new URL(url).port);
+    // Chrome with remote debugging turned on in chrome://inspect.
+    if (new URL(url).port === "9222") {
+      return new Response("", { status: 404, statusText: "Not Found" });
+    }
+    throw refused();
+  });
+  // The default address: the ports after it are tried too, and their
+  // silence is not what is said.
+  const manager = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9222",
+    eventBufferSize: 10,
+  });
+  manager.connectRetryMs = [];
+
+  const status = await manager.getBrowserStatus();
+
+  assert.equal(status.available, false);
+  assert.equal(status.error, noDiscoveryMessage("127.0.0.1:9222"));
+  assert.match(
+    status.error,
+    /set CDP_BASE_URL to that address, ws:\/\/127\.0\.0\.1:9222\/devtools\/browser$/,
+  );
+  assert.deepEqual(asked, ["9222", "9223", "9224", "9225", "9226"]);
+
+  // Another answer of a port is said as before.
+  t.mock.method(
+    globalThis,
+    "fetch",
+    async () => new Response("", { status: 500, statusText: "Oops" }),
+  );
+  const broken = new CdpSessionManager({
+    browserFamily: "chromium",
+    cdpBaseUrl: "http://127.0.0.1:9333",
+    eventBufferSize: 10,
+  });
+  assert.equal(
+    (await broken.getBrowserStatus()).error,
+    "CDP endpoint returned 500 Oops",
+  );
 });

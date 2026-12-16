@@ -6,7 +6,7 @@ import path from "node:path";
 import { createBrowserAdapter } from "./browser-adapter.mjs";
 import {
   CDP_BASE_URL_SCHEME_MESSAGE,
-  isHttpUrl,
+  isCdpEndpointUrl,
   loadConfig,
 } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
@@ -1488,7 +1488,7 @@ export async function runWatchCommand({
       MCP_BROWSER_FAMILY: family === "edge" ? "edge" : "chromium",
     });
     // Said here, or it would read as a browser that is not running.
-    if (!isHttpUrl(config.cdpBaseUrl)) {
+    if (!isCdpEndpointUrl(config.cdpBaseUrl)) {
       throw new Error(CDP_BASE_URL_SCHEME_MESSAGE);
     }
     adapter = createAdapter(config);
@@ -1756,6 +1756,17 @@ export async function runWatchCommand({
   // Waits until the browser answers again, asking at growing intervals
   // for as long as it takes: a browser closed for the night is the case
   // this is for. False when the command is ending instead.
+  // A browser reached by its own WebSocket whose connection failed after
+  // a while: its person may have refused it. Asking again would have
+  // Chrome ask them again, for as long as the watcher lives, so the
+  // watcher ends here and says why.
+  const unlessDeclined = (status) => {
+    if (status?.declined && !ending) {
+      throw ownersError(
+        "the browser did not take the connection, and may have been told not to: the watch ends here. Start it again when it may connect",
+      );
+    }
+  };
   const browserBack = async () => {
     for (let wait = reconnectMs; ; wait = Math.min(wait * 2, reconnectMaxMs)) {
       await pause(wait);
@@ -1773,6 +1784,7 @@ export async function runWatchCommand({
       if (status?.available) {
         return true;
       }
+      unlessDeclined(status);
     }
   };
   // The event line that was being written when the command began to end.
@@ -2209,10 +2221,24 @@ export async function runWatchCommand({
       await openState();
     }
     // Not waited for past the command's end, like everything after it.
-    const status = await unlessStopped(
+    let status = await unlessStopped(
       Promise.resolve().then(() => adapter.getBrowserStatus()),
     );
+    // A browser that asks its person about the connection is waited for:
+    // whoever started the command is there to answer. The connection is
+    // the same one all the while, so the person is asked once.
+    if (!ending && status?.waiting) {
+      notice(
+        `watch ${name}: the browser has not answered the connection yet. If Chrome asks whether to allow remote debugging, allow it there`,
+      );
+      while (!ending && status?.waiting) {
+        status = await unlessStopped(
+          Promise.resolve().then(() => adapter.getBrowserStatus()),
+        );
+      }
+    }
     if (!ending && !status?.available) {
+      unlessDeclined(status);
       throw Object.assign(new Error("no browser"), { noBrowser: true });
     }
     if (!ending && plan.dryRun) {
@@ -2382,6 +2408,7 @@ export async function runWatchCommand({
                   .catch(() => null),
               );
               if (!ending && !status?.available) {
+                unlessDeclined(status);
                 await browserBack();
               }
             }

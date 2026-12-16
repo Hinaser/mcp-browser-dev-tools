@@ -26,6 +26,7 @@
     "src/browser-adapter.mjs",
     "src/browser-launcher.mjs",
     "src/browser-launch-service.mjs",
+    "src/cdp-browser-link.mjs",
     "src/cdp-client.mjs",
     "src/dialog-answers.mjs",
     "src/handlers.mjs",

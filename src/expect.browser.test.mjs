@@ -11,6 +11,7 @@ import { findBrowserExecutable } from "./browser-launcher.mjs";
 import { CdpSessionManager } from "./cdp-client.mjs";
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { testEndpoint } from "./browser-test-support.mjs";
 import { callTool } from "./mcp-test-support.mjs";
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -89,7 +90,7 @@ test("the expect step checks a real page and says what was there", async (t) => 
   const origin = `http://127.0.0.1:${site.address().port}`;
   const config = loadConfig({
     MCP_BROWSER_FAMILY: "chromium",
-    CDP_BASE_URL: `http://127.0.0.1:${port}`,
+    CDP_BASE_URL: await testEndpoint(port),
     MCP_BROWSER_TOOLS: "all",
   });
   const manager = new CdpSessionManager(config);

@@ -531,7 +531,89 @@ test("a watch that cannot be armed says why without quoting the page, unless ask
   assert.deepEqual(none.opened, []);
 });
 
-test("a CDP_BASE_URL that is a browser's WebSocket is said to be one, and no browser is asked", async (t) => {
+test("a CDP_BASE_URL that is a browser's WebSocket is watched through, and a browser that asks its person is waited for", async (t) => {
+  const adapter = tab(() => []);
+  const status = adapter.getBrowserStatus.bind(adapter);
+  let asked = 0;
+  adapter.getBrowserStatus = async () => {
+    asked += 1;
+    return asked < 3 ? { available: false, waiting: true } : status();
+  };
+  const run = await start(
+    t,
+    rows,
+    {},
+    {
+      adapter,
+      env: {
+        CDP_BASE_URL:
+          "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+        MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+      },
+    },
+  );
+  await settled();
+  run.signal("SIGTERM");
+  assert.equal(await run.done, 0);
+
+  assert.deepEqual(run.out.types(), ["armed", "ended"]);
+  assert.equal(
+    run.configs[0].cdpBaseUrl,
+    "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+  );
+  // Said once, however long the person takes, and without the address.
+  const said = run.notices.join("");
+  assert.equal(said.match(/has not answered the connection yet/g).length, 1);
+  assert.match(said, /If Chrome asks whether to allow remote debugging/);
+  assert.doesNotMatch(said, /0b1c|s3cret|browser\.example/);
+
+  // One that stops waiting without answering is no browser.
+  const refusing = tab(() => []);
+  let turns = 0;
+  refusing.getBrowserStatus = async () => {
+    turns += 1;
+    return { available: false, ...(turns < 2 ? { waiting: true } : {}) };
+  };
+  const refused = await start(
+    t,
+    rows,
+    {},
+    {
+      adapter: refusing,
+      env: { CDP_BASE_URL: "ws://127.0.0.1:9222/devtools/browser" },
+    },
+  );
+  assert.equal(await refused.done, 1);
+  assert.match(refused.notices.join(""), /no browser answers/);
+  assert.deepEqual(refusing.opened, []);
+
+  // One whose connection failed after a while is said to be that: its
+  // person may have refused it.
+  const declining = tab(() => []);
+  declining.getBrowserStatus = async () => ({
+    available: false,
+    noRetry: true,
+    declined: true,
+  });
+  const declined = await start(
+    t,
+    rows,
+    {},
+    {
+      adapter: declining,
+      env: { CDP_BASE_URL: "ws://127.0.0.1:9222/devtools/browser" },
+    },
+  );
+  assert.equal(await declined.done, 1);
+  assert.match(
+    declined.notices.join(""),
+    /^watch: the browser did not take the connection, and may have been told not to/,
+  );
+  assert.doesNotMatch(declined.notices.join(""), /no browser answers/);
+  assert.deepEqual(declining.opened, []);
+});
+
+test("a CDP_BASE_URL that is no kind of browser address is said to be none, and no browser is asked", async (t) => {
   const run = await start(
     t,
     rows,
@@ -539,7 +621,7 @@ test("a CDP_BASE_URL that is a browser's WebSocket is said to be one, and no bro
     {
       env: {
         CDP_BASE_URL:
-          "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+          "ftp://browser.example/devtools/browser/0b1c?token=s3cret",
         MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
       },
     },
@@ -548,7 +630,7 @@ test("a CDP_BASE_URL that is a browser's WebSocket is said to be one, and no bro
   const said = run.notices.join("");
   assert.match(
     said,
-    /^watch: CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+    /^watch: CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers, or the ws:\/\/ or wss:\/\/ address of a browser's own WebSocket\n$/,
   );
   assert.doesNotMatch(said, /0b1c|s3cret|browser\.example/);
   assert.deepEqual(run.configs, []);
@@ -1594,6 +1676,48 @@ test("--reconnect waits for a browser that is gone, and says that it is not watc
   assert.equal(run.out.state.lines.at(-1).watching, undefined);
   run.signal();
   assert.equal(await run.done, 0);
+});
+
+test("--reconnect does not go on asking a browser whose person may have refused the connection", async (t) => {
+  const adapter = tab(() => []);
+  // Gone, then there again and asking its person, who says no.
+  let state = "there";
+  let asked = 0;
+  const status = adapter.getBrowserStatus.bind(adapter);
+  adapter.getBrowserStatus = async () => {
+    if (state === "there") {
+      return status();
+    }
+    asked += 1;
+    return asked < 3
+      ? { available: false, noRetry: true }
+      : { available: false, noRetry: true, declined: true };
+  };
+  const run = await start(
+    t,
+    rows,
+    { reconnect: true },
+    {
+      adapter,
+      limits: SOON,
+      env: { CDP_BASE_URL: "ws://127.0.0.1:9222/devtools/browser" },
+    },
+  );
+  await settled();
+  state = "away";
+  lose(adapter, "own-1");
+
+  assert.equal(await run.done, 1);
+  // Asked while nothing answered, and not once more after the refusal.
+  assert.equal(asked, 3);
+  await sleep(300);
+  assert.equal(asked, 3);
+  assert.match(
+    run.notices.join(""),
+    /watch: the browser did not take the connection, and may have been told not to: the watch ends here\. Start it again when it may connect/,
+  );
+  assert.equal(run.out.state.lines.at(-1).type, "ended");
+  assert.equal(adapter.opened.length, 1);
 });
 
 test("--reconnect tries again when the new tab cannot be armed, and closes each tab it tried", async (t) => {
@@ -5848,11 +5972,24 @@ test("watch start runs the watcher in a terminal of herdr, for the file as it wa
       { env: { CDP_BASE_URL: address } },
       /CDP_BASE_URL has more in it than where the browser is/,
     ]),
+    // The address of a browser's WebSocket, with the id or the token
+    // that lets a program connect.
+    ...[
+      "ws://127.0.0.1:9222/devtools/browser/0b1c",
+      "ws://127.0.0.1:9222/devtools/browser/",
+      "ws://127.0.0.1:9222/devtools/browser?token=secret",
+      "ws://user:secret@127.0.0.1:9222/devtools/browser",
+      "http://127.0.0.1:9222/devtools/browser",
+    ].map((address) => [
+      {},
+      { env: { CDP_BASE_URL: address } },
+      /CDP_BASE_URL has more in it than where the browser is/,
+    ]),
     // Not an address the watch itself could use.
     [
       {},
-      { env: { CDP_BASE_URL: "ws://127.0.0.1:9222" } },
-      /CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+      { env: { CDP_BASE_URL: "ftp://127.0.0.1:9222" } },
+      /CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers, or the ws:\/\/ or wss:\/\/ address of a browser's own WebSocket/,
     ],
     // A browser a watch cannot use is said here, not in the terminal.
     [
@@ -5956,6 +6093,24 @@ test("watch start runs the watcher in a terminal of herdr, for the file as it wa
     "MCP_BROWSER_FAMILY=edge",
     `MCP_BROWSER_STATE_DIR=${path.resolve(relative)}`,
   ]);
+  await letGo();
+
+  // The address Chrome answers at when its person turned remote
+  // debugging on names no browser and holds no token: passed on as it is.
+  await write("inbox", rows);
+  const everyday = fakeHerdr({ onRun: arming });
+  const allowed = await command({}, everyday, {
+    env: {
+      CDP_BASE_URL: "ws://127.0.0.1:9222/devtools/browser",
+      MCP_BROWSER_STATE_DIR: relative,
+      MCP_BROWSER_HOME: home,
+    },
+  });
+  assert.equal(allowed.code, 0, allowed.said);
+  assert.equal(
+    everyday.asked[0].args[everyday.asked[0].args.indexOf("/usr/bin/env") + 1],
+    "CDP_BASE_URL=ws://127.0.0.1:9222/devtools/browser",
+  );
   await letGo();
 });
 
