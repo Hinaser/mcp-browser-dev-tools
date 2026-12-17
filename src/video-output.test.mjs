@@ -308,11 +308,11 @@ test("encodeVideo catches the frame directory reached through a symlink alias", 
 
 test("a video path on a network share or in a data stream is refused on Windows before anything is touched", async () => {
   await assert.rejects(
-    checkVideoPath({ path: "//host/share/demo.mp4" }, "win32"),
+    checkVideoPath({ path: "//host/share/demo.mp4" }, {}, "win32"),
     /record_video path must be on a drive, not on a network share/,
   );
   await assert.rejects(
-    checkVideoPath({ path: "/videos/name.cmd:demo.mp4" }, "win32"),
+    checkVideoPath({ path: "/videos/name.cmd:demo.mp4" }, {}, "win32"),
     /not a data stream of one/,
   );
 });

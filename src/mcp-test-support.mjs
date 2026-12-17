@@ -1,8 +1,12 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import path from "node:path";
 
 import { loadConfig } from "./config.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
+import { allowedOutputDirs } from "./output-files.mjs";
 import { ELEMENT_NOT_ACTIONABLE } from "./page-context.mjs";
+import { inside } from "./upload-files.mjs";
 
 export function createFakeManager() {
   return {
@@ -359,3 +363,17 @@ export const FFMPEG_WRITES_OUTPUT =
 // Fails as ffmpeg does on a frame it cannot read.
 export const FFMPEG_FAILS =
   'process.stderr.write("bad frame\\n"); process.exit(3)';
+
+// A path on this machine that is in no directory the tools write to, for
+// a test of that refusal: under the root, in a folder nothing else has.
+// Null where there is no such place to be sure of (the working directory
+// or a temp directory is the root): such a path would be written there.
+export async function pathOutsideOutputDirs(name) {
+  const file = path.join(
+    path.parse(process.cwd()).root,
+    `mcp-browser-dev-tools-${randomUUID()}`,
+    name,
+  );
+  const allowed = await allowedOutputDirs({});
+  return allowed.some((dir) => inside(dir, file)) ? null : file;
+}

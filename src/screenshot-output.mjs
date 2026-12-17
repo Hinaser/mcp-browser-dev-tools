@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { assertOutputPath } from "./output-files.mjs";
+
 export function screenshotFormatsFor(browserFamily) {
   return browserFamily === "firefox"
     ? ["png", "jpeg"]
@@ -25,7 +27,8 @@ export function screenshotFileExtensions(browserFamily) {
 
 // Only image extensions are accepted, so a screenshot path can never replace
 // a config file or script. (A trace is written the same way to a .json path,
-// and with overwrite it can replace a .json file.)
+// and with overwrite it can replace a .json file.) Where a file may be
+// written at all is output-files.mjs's to say.
 // Whether a path names an alternate data stream on Windows: a colon after
 // the drive. "name.cmd:x.png" ends in .png, and writing it would put the
 // picture into a stream of name.cmd and leave an empty name.cmd behind:
@@ -246,6 +249,10 @@ export async function takeScreenshot(server, args) {
     args,
     server.config.browserFamily,
   );
+  // Before the browser is asked: a path that is refused costs nothing.
+  if (filePath) {
+    await assertOutputPath("take_screenshot", filePath, server.config);
+  }
   const screenshot = await server.browserAdapter.takeScreenshot(
     args.sessionId,
     format,

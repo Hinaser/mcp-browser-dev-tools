@@ -20,6 +20,7 @@ import {
   callTool,
   createFakeManager,
   fakeFfmpeg,
+  pathOutsideOutputDirs,
 } from "../mcp-test-support.mjs";
 
 function traceServer() {
@@ -146,6 +147,61 @@ function videoServer(env, framesDir, ffmpeg) {
   };
   return { call, calls };
 }
+
+test("record_trace and record_video refuse a path outside their directories before they stop", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "outside-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const tracePath = await pathOutsideOutputDirs("run.json");
+  const videoPath = await pathOutsideOutputDirs("demo.mp4");
+  if (!tracePath || !videoPath) {
+    t.skip("every folder here is one the tools may write to");
+    return;
+  }
+
+  let traceStops = 0;
+  const manager = createFakeManager();
+  manager.stopTrace = async () => {
+    traceStops += 1;
+    return { data: Buffer.from("{}"), durationMs: 1 };
+  };
+  const tracing = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "performance" }),
+    browserAdapter: manager,
+  });
+  const traced = await callTool(tracing, "record_trace", {
+    sessionId: "s",
+    action: "stop",
+    path: tracePath,
+    overwrite: true,
+  });
+  assert.match(
+    traced.error.message,
+    /is not in the directories record_trace may write to/,
+  );
+  // The trace goes on: nothing was stopped for a path that is refused.
+  assert.equal(traceStops, 0);
+  await assert.rejects(lstat(path.dirname(tracePath)));
+
+  const { call, calls } = videoServer({}, dir, fakeFfmpeg());
+  const filmed = await call({
+    action: "stop",
+    path: videoPath,
+    overwrite: true,
+  });
+  assert.match(
+    filmed.error,
+    /is not in the directories record_video may write to/,
+  );
+  assert.equal(calls.stops, 0);
+
+  // Going up a folder is refused as it is written, also from inside.
+  const up = await call({
+    action: "stop",
+    path: [dir, "..", "demo.mp4"].join(path.sep),
+  });
+  assert.match(up.error, /record_video path must not go up a folder/);
+  assert.equal(calls.stops, 0);
+});
 
 test("record_video starts with its options and encodes to a private file on stop", async (t) => {
   const dir = await mkdtemp(path.join(tmpdir(), "video-test-"));

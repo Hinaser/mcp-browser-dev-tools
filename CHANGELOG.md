@@ -26,8 +26,30 @@ release history retroactively.
   the relay. A host that is not this machine still needs
   `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`.
 
+### Changed
+
+- **Breaking:** `take_screenshot`, `record_video` and `record_trace`
+  write a file only inside the server's working directory, the system
+  temp directory, `/tmp` (on macOS and Linux), and the directories
+  listed in the new `MCP_BROWSER_OUTPUT_DIRS` (separated by `:`, by `;`
+  on Windows; a directory listed there need not exist yet). They
+  took any absolute path with the right extension before, so an agent
+  that a page had talked into it could replace any `.json` file with a
+  trace, or put files in any folder. To go on saving to a folder outside
+  those, such as the Desktop, list it in `MCP_BROWSER_OUTPUT_DIRS`. The
+  list is its own: `MCP_BROWSER_UPLOAD_DIRS` adds nothing to it. Folders
+  on the way are followed through symlinks before the path is judged, a
+  path with `..` in it or a slash at its end is refused, and the path is
+  checked before the browser is asked for a screenshot or a recording is
+  stopped, so a refused path costs neither. With no `path` the tools
+  write to a new temp folder as before.
+
 ### Fixed
 
+- On Windows, a folder whose name differs from an allowed directory's
+  only by case is not taken for that directory, by `upload_file` and by
+  the tools that write a file: a folder there can hold both names (one
+  made case-sensitive, as WSL makes them).
 - A `CDP_BASE_URL` that is neither kind of address is said to be
   neither where the address is asked: by the `watch` and `run` commands
   and `watch start` before they begin, and in place of `fetch failed`
