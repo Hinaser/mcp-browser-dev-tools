@@ -3,7 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -24,6 +26,7 @@ import {
   callRunSteps,
   callTool,
   createFakeManager,
+  pathOutsideOutputDirs,
 } from "./mcp-test-support.mjs";
 
 test("take_screenshot forwards the optional selector", async () => {
@@ -97,6 +100,89 @@ test("take_screenshot with path writes the decoded image and returns its path", 
   if (process.platform !== "win32") {
     assert.equal((await stat(filePath)).mode & 0o777, 0o600);
   }
+});
+
+test("take_screenshot refuses a path outside its directories before it asks the browser", async (t) => {
+  const dir = await mkdtemp(path.join(tmpdir(), "screenshot-test-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const manager = createFakeManager();
+  let taken = 0;
+  manager.takeScreenshot = async (sessionId, format) => {
+    taken += 1;
+    return {
+      format,
+      mimeType: "image/png",
+      encoding: "base64",
+      data: Buffer.from("raw-image").toString("base64"),
+      scope: "page",
+    };
+  };
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({ MCP_BROWSER_TOOLS: "all" }),
+    browserAdapter: manager,
+  });
+  // In no directory the tool writes to; nothing is made there.
+  const outside = await pathOutsideOutputDirs("shot.png");
+  if (!outside) {
+    t.skip("every folder here is one the tool may write to");
+    return;
+  }
+
+  for (const overwrite of [undefined, true]) {
+    const response = await callTool(server, "take_screenshot", {
+      sessionId: "session-1",
+      path: outside,
+      ...(overwrite ? { overwrite } : {}),
+    });
+    assert.match(
+      response.error.message,
+      /is not in the directories take_screenshot may write to \(the server's working directory, the temp directory, and MCP_BROWSER_OUTPUT_DIRS\)/,
+    );
+  }
+  // A link in the temp directory that leads outside it is outside.
+  // (A junction on Windows, which any account may make.)
+  await symlink(
+    path.dirname(path.dirname(outside)),
+    path.join(dir, "root"),
+    "junction",
+  );
+  const linked = await callTool(server, "take_screenshot", {
+    sessionId: "session-1",
+    path: path.join(
+      dir,
+      "root",
+      path.basename(path.dirname(outside)),
+      "shot.png",
+    ),
+  });
+  assert.match(linked.error.message, /is not in the directories/);
+
+  // A path that ends in a slash names a folder: with overwrite, the
+  // name written beside the file would be a file inside it, wherever a
+  // link of that name leads. Nothing is written there.
+  const target = path.join(dir, "target");
+  await mkdir(target);
+  await symlink(target, path.join(dir, "alias.png"), "junction");
+  const slashed = await callTool(server, "take_screenshot", {
+    sessionId: "session-1",
+    path: `${path.join(dir, "alias.png")}${path.sep}`,
+    overwrite: true,
+  });
+  assert.match(
+    slashed.error.message,
+    /take_screenshot path must name a file, not a folder/,
+  );
+  assert.deepEqual(await readdir(target), []);
+  assert.equal(taken, 0);
+
+  // Inside the temp directory it is written.
+  const inside = path.join(dir, "shot.png");
+  const written = await callTool(server, "take_screenshot", {
+    sessionId: "session-1",
+    path: inside,
+  });
+  assert.equal(written.result.structuredContent.path, inside);
+  assert.equal(taken, 1);
 });
 
 test("take_screenshot replaces a symlink instead of writing through it", async (t) => {

@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 
+import { assertOutputPath } from "./output-files.mjs";
 import { isFixedPath } from "./watch-state.mjs";
 
 import {
@@ -244,7 +245,11 @@ export function runFfmpeg(command, args, { spawnFn = spawn } = {}) {
 }
 
 // Checked before the capture stops, so a bad path does not cost the frames.
-export async function checkVideoPath(args, platform = process.platform) {
+export async function checkVideoPath(
+  args,
+  config,
+  platform = process.platform,
+) {
   if (args.path === undefined) {
     return;
   }
@@ -259,6 +264,9 @@ export async function checkVideoPath(args, platform = process.platform) {
   if (namesShare(args.path, platform)) {
     throw new Error(`record_video ${SHARE_REFUSED}`);
   }
+  // Before the path is looked at: whether a file is there is said only
+  // of a place the tool may write to.
+  await assertOutputPath("record_video", args.path, config, { platform });
   if (!args.overwrite) {
     const exists = await lstat(args.path).then(
       () => true,

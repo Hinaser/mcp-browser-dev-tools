@@ -300,7 +300,7 @@ export function inspectionTools(server) {
               },
               path: {
                 type: "string",
-                description: `Absolute, ending in ${screenshotFileExtensions(server.config.browserFamily).join(", ")}; default a temp file.`,
+                description: `Absolute, in the working or temp directory or MCP_BROWSER_OUTPUT_DIRS, ending in ${screenshotFileExtensions(server.config.browserFamily).join(", ")}; default a temp file.`,
               },
               overwrite: {
                 type: "boolean",

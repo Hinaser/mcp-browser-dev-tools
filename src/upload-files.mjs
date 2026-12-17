@@ -19,13 +19,21 @@ export async function allowedUploadDirs(config) {
   return Array.from(new Set(resolved.filter(Boolean)));
 }
 
-function inside(dir, file) {
+// Whether file, a real path, is inside dir, a real path.
+//
+// Windows compares names without their case, and a folder there may hold
+// two names that differ only by it (one made case-sensitive, as WSL makes
+// them). A real path is spelt as the disk spells it, whatever case it was
+// asked in, so the two are compared as they are spelt as well: one that
+// differs from dir only by case is another folder, or none.
+export function inside(dir, file) {
   const relative = path.relative(dir, file);
   return (
     relative !== "" &&
     relative !== ".." &&
     !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
+    !path.isAbsolute(relative) &&
+    file.startsWith(dir.endsWith(path.sep) ? dir : `${dir}${path.sep}`)
   );
 }
 

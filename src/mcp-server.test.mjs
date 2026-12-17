@@ -2114,8 +2114,10 @@ test("the default core tool set stays within its size budget", async () => {
     // to 20,750 for a step's name in run_steps and run_tabs (84): what a
     // saved batch is read by. And to 20,865 for the expect step (119): a
     // batch that is to be run again needs a check that fails with a reason,
-    // and an agent finds it only here.
-    JSON.stringify(tools).length <= 20_865,
+    // and an agent finds it only here. And to 20,925 for where
+    // take_screenshot may write a file (59): a path outside costs a call
+    // that is refused, and an agent's first guess is often the Desktop.
+    JSON.stringify(tools).length <= 20_925,
     `core tool definitions are ${JSON.stringify(tools).length} characters`,
   );
 });
@@ -2172,8 +2174,10 @@ test("the tool definitions and instructions stay within their size budget", asyn
     // tool's saying that its command is this server's (22). And to
     // 34,840 for the watch tool's trigger that reads an endpoint (121):
     // nothing else in the list says that a watch can. And to 34,925 for
-    // a step's name (84), and to 35,045 for the expect step (119).
-    listed.length <= 35_045,
+    // a step's name (84), and to 35,045 for the expect step (119). And
+    // to 35,225 for where take_screenshot, record_trace and record_video
+    // may write a file (178).
+    listed.length <= 35_225,
     `tool definitions are ${listed.length} characters`,
   );
   // The Codex CLI appends the instructions to every tool it lists.

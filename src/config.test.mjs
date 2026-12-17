@@ -284,6 +284,7 @@ test("loadConfig applies defaults", () => {
     tools: new Set(TOOL_GROUPS.core),
     userDataDir: null,
     uploadDirs: [],
+    outputDirs: [],
     timingLogFile: null,
     ffmpegPath: null,
     protocolVersion: "2024-11-05",

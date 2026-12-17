@@ -2,6 +2,7 @@ import { lstat, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { assertOutputPath } from "../output-files.mjs";
 import {
   SCREENSHOT_FILE_MODE,
   SHARE_REFUSED,
@@ -23,7 +24,7 @@ async function writeTempTrace(data) {
 }
 
 // Checked before the trace stops, so a bad path does not cost the trace.
-async function checkTracePath(args) {
+async function checkTracePath(args, config) {
   if (args.path === undefined) {
     return;
   }
@@ -38,6 +39,9 @@ async function checkTracePath(args) {
   if (namesShare(args.path)) {
     throw new Error(`record_trace ${SHARE_REFUSED}`);
   }
+  // Before the path is looked at: whether a file is there is said only
+  // of a place the tool may write to.
+  await assertOutputPath("record_trace", args.path, config);
   if (!args.overwrite) {
     const exists = await lstat(args.path).then(
       () => true,
@@ -99,7 +103,7 @@ export function performanceTools(server) {
               path: {
                 type: "string",
                 description:
-                  "With stop: absolute .json path; default a temp file.",
+                  "With stop: absolute .json path in the working or temp directory or MCP_BROWSER_OUTPUT_DIRS; default a temp file.",
               },
               overwrite: { type: "boolean" },
             },
@@ -112,7 +116,7 @@ export function performanceTools(server) {
               screenshots: args.screenshots,
             });
           }
-          await checkTracePath(args);
+          await checkTracePath(args, server.config);
           const { data, durationMs } = await server.browserAdapter.stopTrace(
             args.sessionId,
           );
@@ -163,7 +167,7 @@ export function performanceTools(server) {
               path: {
                 type: "string",
                 description:
-                  "With stop: absolute .mp4 path; default a temp file.",
+                  "With stop: absolute .mp4 path in the working or temp directory or MCP_BROWSER_OUTPUT_DIRS; default a temp file.",
               },
               overwrite: { type: "boolean" },
             },
@@ -184,7 +188,7 @@ export function performanceTools(server) {
             );
             return { recording, dir };
           }
-          await checkVideoPath(args);
+          await checkVideoPath(args, server.config);
           const capture = await server.browserAdapter.stopVideo(args.sessionId);
           return encodeVideo(capture, args, server.config, {
             spawnFn: server.spawnFfmpeg,

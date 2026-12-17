@@ -40,6 +40,7 @@
     "src/keyboard.mjs",
     "src/logger.mjs",
     "src/mcp-server.mjs",
+    "src/output-files.mjs",
     "src/page-context.mjs",
     "src/page-script.mjs",
     "src/package-info.mjs",
