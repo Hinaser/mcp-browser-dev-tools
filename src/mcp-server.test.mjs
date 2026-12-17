@@ -881,7 +881,7 @@ test("ensure_browser asks a Chrome reached by its WebSocket once while it probes
   assert.equal(chromiumCalls, 1);
   // What Chrome said is still in what is returned.
   assert.equal(
-    response.result.structuredContent.status.browsers.chromium.declined,
+    launching.result.structuredContent.status.browsers.chromium.declined,
     true,
   );
 });

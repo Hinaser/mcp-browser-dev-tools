@@ -64,54 +64,164 @@ const SCRUBBED = "[address]";
 // A part of the address this long is taken for an id or a token.
 const SECRET_PART_CHARS = 8;
 
-// What is taken out of an error message of the browser's: the address,
-// what follows its host, its query, and each part of its path and each
-// value of its query that is long enough to be an id or a token, as it
-// is written and as it reads once decoded. A shorter part is no secret
-// worth the name, and taking every "true" or "v1" out of what the
-// browser says would spoil the message: it goes when the browser quotes
-// the address or the query, and stays where it stands alone.
+// A text as it reads however it was written: as its bytes, with every
+// %XX in them made the byte it stands for, and what that gives made so
+// again until nothing more is (a % may itself be written %25, and so may
+// its digits), and, where asked, a + as the space it stands for in a
+// query. With it, for each byte of the reading, where in the text it
+// was written.
+//
+// Bytes and not characters: a character of several bytes may be written
+// with some of them after a % and some not, and is the same character.
+// The bytes are kept as a string, one character for each, to be looked
+// through with indexOf. Whatever order the escapes are undone in, the
+// end is the same: no escape lies across another, so undoing one never
+// spoils another, and each makes the text shorter.
+const PERCENT = 0x25;
+const isHexDigit = (byte) =>
+  (byte >= 0x30 && byte <= 0x39) ||
+  (byte >= 0x41 && byte <= 0x46) ||
+  (byte >= 0x61 && byte <= 0x66);
+
+// The bytes of one character in UTF-8; of half a pair, those of the
+// mark that stands for what is no character.
+function bytesOf(point) {
+  if (point < 0x80) {
+    return [point];
+  }
+  if (point < 0x800) {
+    return [0xc0 | (point >> 6), 0x80 | (point & 0x3f)];
+  }
+  if (point >= 0xd800 && point <= 0xdfff) {
+    return [0xef, 0xbf, 0xbd];
+  }
+  if (point < 0x10000) {
+    return [
+      0xe0 | (point >> 12),
+      0x80 | ((point >> 6) & 0x3f),
+      0x80 | (point & 0x3f),
+    ];
+  }
+  return [
+    0xf0 | (point >> 18),
+    0x80 | ((point >> 12) & 0x3f),
+    0x80 | ((point >> 6) & 0x3f),
+    0x80 | (point & 0x3f),
+  ];
+}
+
+function reading(text, plusAsSpace) {
+  const bytes = [];
+  const from = [];
+  const to = [];
+  for (let at = 0; at < text.length;) {
+    const point = text.codePointAt(at);
+    const end = at + (point > 0xffff ? 2 : 1);
+    for (const byte of bytesOf(point)) {
+      bytes.push(byte);
+      from.push(at);
+      to.push(end);
+      // An escape that is whole now is the byte it stands for, and that
+      // byte may make whole an escape that began before it.
+      for (
+        let top = bytes.length;
+        top >= 3 &&
+        bytes[top - 3] === PERCENT &&
+        isHexDigit(bytes[top - 2]) &&
+        isHexDigit(bytes[top - 1]);
+        top = bytes.length
+      ) {
+        bytes[top - 3] = Number.parseInt(
+          String.fromCharCode(bytes[top - 2], bytes[top - 1]),
+          16,
+        );
+        to[top - 3] = to[top - 1];
+        bytes.length = top - 2;
+        from.length = top - 2;
+        to.length = top - 2;
+      }
+    }
+    at = end;
+  }
+  let read = "";
+  for (let at = 0; at < bytes.length; at += 8192) {
+    read += String.fromCharCode(...bytes.slice(at, at + 8192));
+  }
+  return { read: plusAsSpace ? read.replaceAll("+", " ") : read, from, to };
+}
+
+// What a reading says, for counting its characters and its blanks.
+const BYTES_AS_TEXT = new TextDecoder("utf-8", { ignoreBOM: true });
+const said = (read) =>
+  BYTES_AS_TEXT.decode(Uint8Array.from(read, (byte) => byte.charCodeAt(0)));
+
+const lowerAscii = (text) =>
+  text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+// What is taken out of an error message of the browser's, each as it
+// reads (reading, above), so that it is found however the browser
+// writes it: as it was given, decoded, or decoded in part.
+//
+// - The address, with its host: also with the port that goes without
+//   saying, and without its scheme. With the host in them these are no
+//   words of a message, whatever their length, and a host is the same
+//   host in either case of its letters.
+// - What follows the host, and the query, where they are long.
+// - Each part of the path, each value of the query, the user name and
+//   the password, where it is long and has no blank in it: an id or a
+//   token. It is looked for as it stands, a + being a + there: a value
+//   such as "No+target" is words, and the same words in a message of
+//   the browser's are not the address.
+//
+// A shorter part is no secret worth the name, and taking every "true" or
+// "v1" out of what the browser says would spoil the message: it goes
+// when the browser quotes the address or the query, and stays where it
+// stands alone. Lengths are of what a part reads as: "%20" is one space.
 function secretsOf(address) {
+  const whole = (text) => reading(text, true).read;
   let url;
   try {
     url = new URL(address);
   } catch {
-    return [address];
+    return [{ text: whole(address), anyCase: false, plusAsSpace: true }];
   }
-  const decoded = (text) => {
-    try {
-      return decodeURIComponent(text);
-    } catch {
-      return text;
-    }
-  };
+  const long = (read) => said(read).trim().length >= SECRET_PART_CHARS;
   const tail = `${url.pathname}${url.search}`;
-  // Each also as it reads once decoded: a browser may quote the address
-  // that way.
-  const whole = [
-    address,
-    url.href,
-    `${url.host}${tail}`,
-    ...(tail.length > "/devtools/browser".length ? [tail] : []),
-    url.search.slice(1),
-  ].flatMap((form) => [form, decoded(form)]);
-  const pieces = [
-    ...url.search
-      .slice(1)
-      .split("&")
-      .map((pair) => pair.slice(pair.indexOf("=") + 1)),
-    ...url.pathname.split("/"),
-    url.username,
-    url.password,
-  ]
-    .flatMap((piece) => [piece, decoded(piece)])
-    .filter(
-      (piece) => piece.length >= SECRET_PART_CHARS && piece !== "devtools",
-    );
-  return [...new Set([...whole, ...pieces])]
-    .filter((part) => part.length > 0)
-    .sort((a, b) => b.length - a.length);
+  const query = url.search.slice(1);
+  const port = url.port || (url.protocol === "wss:" ? "443" : "80");
+  return [
+    ...[
+      address,
+      url.href,
+      `${url.protocol}//${url.hostname}:${port}${tail}`,
+      `${url.host}${tail}`,
+      `${url.hostname}:${port}${tail}`,
+    ].map((text) => ({
+      text: lowerAscii(whole(text)),
+      anyCase: true,
+      plusAsSpace: true,
+    })),
+    ...[...(tail.length > "/devtools/browser".length ? [tail] : []), query]
+      .map(whole)
+      .filter(long)
+      .map((text) => ({ text, anyCase: false, plusAsSpace: true })),
+    ...[
+      ...query.split("&").map((pair) => pair.slice(pair.indexOf("=") + 1)),
+      ...url.pathname.split("/"),
+      url.username,
+      url.password,
+    ]
+      .map((piece) => reading(piece, false).read)
+      .filter(
+        (read) => long(read) && !/\s/.test(said(read)) && read !== "devtools",
+      )
+      .map((text) => ({ text, anyCase: false, plusAsSpace: false })),
+  ].filter(({ text }) => said(text).trim().length > 0);
 }
+
+// What stands for the words of an error that the browser sent without
+// any, or with something that is not text in their place.
+const NO_WORDS = "The browser gave an error without words";
 
 // What Chrome answers for a session that is gone, said here for a command
 // that was on its way to a frame's session when the frame went: the
@@ -505,11 +615,44 @@ export class BrowserLink {
   // should a browser put it there: what the browser says of a command is
   // passed on, and the address never is.
   scrub(text) {
-    let scrubbed = text;
-    for (const secret of this.secrets) {
-      scrubbed = scrubbed.replaceAll(secret, SCRUBBED);
+    const message = String(text);
+    // Where each secret stands in the message as it reads, and from
+    // that, where it stands as it was written.
+    const readings = new Map();
+    const spans = [];
+    for (const { text: secret, anyCase, plusAsSpace } of this.secrets) {
+      if (!readings.has(plusAsSpace)) {
+        const { read, from, to } = reading(message, plusAsSpace);
+        readings.set(plusAsSpace, { read, lower: lowerAscii(read), from, to });
+      }
+      const { read, lower, from, to } = readings.get(plusAsSpace);
+      const within = anyCase ? lower : read;
+      for (
+        let at = within.indexOf(secret);
+        at !== -1;
+        at = within.indexOf(secret, at + 1)
+      ) {
+        spans.push([from[at], to[at + secret.length - 1]]);
+      }
     }
-    return scrubbed;
+    if (spans.length === 0) {
+      return message;
+    }
+    // One mark for stretches that overlap or touch.
+    spans.sort((a, b) => a[0] - b[0]);
+    let scrubbed = "";
+    let position = 0;
+    let covered = -1;
+    for (const [start, end] of spans) {
+      if (start > covered) {
+        scrubbed += message.slice(position, start) + SCRUBBED;
+        covered = end;
+      } else {
+        covered = Math.max(covered, end);
+      }
+      position = covered;
+    }
+    return scrubbed + message.slice(position);
   }
 
   forward(channel, message) {
@@ -538,8 +681,15 @@ export class BrowserLink {
   }
 
   dispatch(message) {
-    if (typeof message.error?.message === "string") {
-      message.error.message = this.scrub(message.error.message);
+    if (message.error !== undefined && message.error !== null) {
+      // An error is a number and words. What a browser sends in their
+      // place is not passed on, nor is anything else of the error: the
+      // address could stand in any of it, written in a way of its own.
+      const { code, message: words } = Object(message.error);
+      message.error = {
+        code: Number.isInteger(code) ? code : 0,
+        message: typeof words === "string" ? this.scrub(words) : NO_WORDS,
+      };
     }
     if (message.id !== undefined) {
       const waiting = this.pending.get(message.id);

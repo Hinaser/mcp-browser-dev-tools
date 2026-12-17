@@ -46,8 +46,13 @@ class FakeSocket extends EventTarget {
   }
 
   say(message) {
+    this.sayText(JSON.stringify(message));
+  }
+
+  // What the browser sends, as it is written.
+  sayText(data) {
     const event = new Event("message");
-    event.data = JSON.stringify(message);
+    event.data = data;
     this.dispatchEvent(event);
   }
 
@@ -148,7 +153,14 @@ test("tabs and the browser's own commands share one connection, each with its ow
   assert.deepEqual(toSecond, [
     { id: 1, sessionId: "S2", result: { two: true } },
   ]);
-  assert.deepEqual(toFirst, [{ id: 1, sessionId: "S1", error: { code: -1 } }]);
+  // An error is passed on as a number and words, whatever was sent.
+  assert.deepEqual(toFirst, [
+    {
+      id: 1,
+      sessionId: "S1",
+      error: { code: -1, message: "The browser gave an error without words" },
+    },
+  ]);
 
   // The browser's own command, beside them.
   const version = link.command("Browser.getVersion");
@@ -1026,4 +1038,204 @@ test("an address quoted decoded is taken out even where its token is short", () 
     "Denied [address]",
   );
   assert.equal(link.scrub("bad query token=abc/def"), "bad query [address]");
+});
+
+test("an address is taken out however much of it the browser decodes", () => {
+  // Some of it decoded and some not, a % itself encoded, the host in
+  // another case, the port said.
+  const partly = new BrowserLink(
+    "wss://example.test/connect?token=abc%2Fdef%3D%3D",
+  );
+  for (const quoted of [
+    "wss://example.test/connect?token=abc/def%3D%3D",
+    "wss://example.test/connect?token=abc%2fdef==",
+    "wss://example.test/connect?token=abc/def==",
+    "wss://example.test/connect?token=abc%252Fdef%253D%3D",
+    "wss://example.test/connect?token=abc%25252Fdef==",
+    "wss://example.test:443/connect?token=abc/def==",
+    "WSS://EXAMPLE.TEST/connect?token=abc/def==",
+    "wss://example.test/%63onnect?token=abc%2Fdef%3D%3D",
+  ]) {
+    assert.equal(partly.scrub(`Denied ${quoted}`), "Denied [address]", quoted);
+  }
+  assert.equal(partly.scrub("Bad token abc/def%3D%3D"), "Bad token [address]");
+  assert.equal(partly.scrub("Bad token abc%252Fdef=="), "Bad token [address]");
+
+  // Every character encoded, the % and the digits of an escape too, and
+  // quoted decoded once.
+  const all = new BrowserLink(
+    "wss://example.test/connect?token=%61%62%63%25%32%46%64%65%66%47%68%49%4a%4b%38%39",
+  );
+  for (const quoted of [
+    "wss://example.test/connect?token=abc%2FdefGhIJK89",
+    "wss://example.test/connect?token=abc/defGhIJK89",
+    "wss://example.test/connect?token=abc%25%32%46defGhIJK89",
+  ]) {
+    assert.equal(all.scrub(`Denied ${quoted}`), "Denied [address]", quoted);
+  }
+  assert.equal(all.scrub("Bad token abc%2FdefGhIJK89"), "Bad token [address]");
+
+  // Characters of two units, written out and as their bytes, in one
+  // message.
+  const faces = new BrowserLink(
+    "wss://example.test/c/%F0%9F%98%80%F0%9F%98%80%F0%9F%98%80%F0%9F%98%80tok?x=1",
+  );
+  assert.equal(
+    faces.scrub(
+      "id \u{1F600}\u{1F600}\u{1F600}\u{1F600}tok. and %F0%9F%98%80\u{1F600}%f0%9f%98%80\u{1F600}tok! \u{1F600}",
+    ),
+    "id [address]. and [address]! \u{1F600}",
+  );
+
+  // Given with a % encoded, and quoted decoded once or twice.
+  const twice = new BrowserLink("wss://example.test/c?token=abc%252Fdef");
+  for (const quoted of [
+    "wss://example.test/c?token=abc%252Fdef",
+    "wss://example.test/c?token=abc%2Fdef",
+    "wss://example.test/c?token=abc/def",
+  ]) {
+    assert.equal(twice.scrub(`Denied ${quoted}`), "Denied [address]", quoted);
+  }
+
+  // A space written as a plus, where the address or its query is quoted.
+  const spaced = new BrowserLink(
+    "wss://example.test/connect?token=abcdef%20ghijkl",
+  );
+  for (const quoted of [
+    "wss://example.test/connect?token=abcdef+ghijkl",
+    "wss://example.test/connect?token=abcdef ghijkl",
+    "wss://example.test/connect?token=abcdef%20ghijkl",
+    "token=abcdef+ghijkl",
+  ]) {
+    assert.equal(spaced.scrub(`Denied ${quoted}`), "Denied [address]", quoted);
+  }
+
+  // A short address with a host in another case or with its port said:
+  // nothing of it is long, and it still goes.
+  const short = new BrowserLink("wss://example.test/c?t=abc");
+  assert.equal(
+    short.scrub("Denied WSS://Example.Test:443/c?t=abc"),
+    "Denied [address]",
+  );
+  const plain = new BrowserLink("ws://example.test/c?t=abc");
+  assert.equal(
+    plain.scrub("Denied ws://example.test:80/c?t=abc"),
+    "Denied [address]",
+  );
+
+  // A token with a + of its own, standing alone as it is written.
+  const based = new BrowserLink("wss://example.test/c?token=ab+cd/ef==");
+  assert.equal(based.scrub("Bad token ab+cd/ef=="), "Bad token [address]");
+  assert.equal(based.scrub("Bad token ab%2Bcd%2Fef=="), "Bad token [address]");
+
+  // An address as long as a signed token makes it.
+  const token = "a1B2".repeat(2000);
+  const lengthy = new BrowserLink(`wss://example.test/connect?token=${token}`);
+  assert.equal(
+    lengthy.scrub("No target with given id found"),
+    "No target with given id found",
+  );
+  assert.equal(lengthy.scrub(`Bad token ${token}.`), "Bad token [address].");
+});
+
+test("what a browser sends in place of an error's words is not passed on as it is", async () => {
+  const address = "wss://example.test/connect?token=abcdefgh";
+  const { link, sockets } = linked({ address });
+  const tab = link.openTab("tab-1");
+  await once(tab, "open");
+  const [socket] = sockets;
+  const toTab = heard(tab);
+
+  // A list where the words belong, and the address in other fields.
+  const refused = link.command("Target.createTarget", { url: "about:blank" });
+  await turn();
+  socket.say({
+    id: socket.last().id,
+    error: { message: [address], code: [address], data: address },
+  });
+  await assert.rejects(refused, (error) => {
+    assert.equal(
+      error.message,
+      "The browser gave an error without words (code 0)",
+    );
+    return true;
+  });
+
+  tab.sendCommand({ id: 1, method: "Page.enable", params: {} });
+  socket.say({
+    id: socket.last().id,
+    sessionId: "S1",
+    error: { message: { at: address }, code: -32000, data: address },
+  });
+  assert.deepEqual(toTab.at(-1).error, {
+    code: -32000,
+    message: "The browser gave an error without words",
+  });
+
+  // Nor is it read: a list of lists 10,000 deep is not gone through.
+  const deep = `${"[".repeat(10_000)}${JSON.stringify(address)}${"]".repeat(10_000)}`;
+  tab.sendCommand({ id: 3, method: "Page.enable", params: {} });
+  socket.sayText(
+    `{"id":${socket.last().id},"sessionId":"S1","error":{"code":-32000,"message":${deep}}}`,
+  );
+  assert.deepEqual(toTab.at(-1), {
+    id: 3,
+    sessionId: "S1",
+    error: {
+      code: -32000,
+      message: "The browser gave an error without words",
+    },
+  });
+
+  // An error that is no object at all.
+  tab.sendCommand({ id: 2, method: "Page.enable", params: {} });
+  socket.say({ id: socket.last().id, sessionId: "S1", error: address });
+  assert.deepEqual(toTab.at(-1).error, {
+    code: 0,
+    message: "The browser gave an error without words",
+  });
+  assert.doesNotMatch(JSON.stringify(toTab), /abcdefgh/);
+  link.close();
+});
+
+test("a part of the address that reads as next to nothing spoils no message", () => {
+  // The query is one space once decoded; the path, a few of them.
+  for (const address of [
+    "wss://example.test/?%20",
+    "wss://example.test/%20%20%20%20%20%20%20?+",
+    "wss://example.test/?a=%20%20%20%20%20%20%20%20%20",
+    "ws://127.0.0.1:9222/devtools/browser",
+  ]) {
+    const link = new BrowserLink(address);
+    assert.equal(
+      link.scrub("No target with given id found"),
+      "No target with given id found",
+      address,
+    );
+    assert.equal(link.scrub(`Denied ${address}`), "Denied [address]", address);
+  }
+  // A value of the query that is words: the same words in a message
+  // are the browser's own.
+  for (const address of [
+    "wss://example.test/connect?label=No+target",
+    "wss://example.test/connect?label=No%20target",
+  ]) {
+    const link = new BrowserLink(address);
+    assert.equal(
+      link.scrub("No target with given id found"),
+      "No target with given id found",
+      address,
+    );
+    assert.equal(link.scrub(`Denied ${address}`), "Denied [address]", address);
+  }
+  // Punctuation in an address is only itself.
+  const odd = new BrowserLink("wss://example.test/a.b(c)[d]{e}|f*g+h?k=$^\\-x");
+  assert.equal(
+    odd.scrub("axb(c)[d]{e}|f*g+h is no part of it"),
+    "axb(c)[d]{e}|f*g+h is no part of it",
+  );
+  assert.equal(
+    odd.scrub("Denied wss://example.test/a.b(c)[d]{e}|f*g+h?k=$^\\-x"),
+    "Denied [address]",
+  );
 });

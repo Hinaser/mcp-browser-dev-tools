@@ -11,7 +11,12 @@
 // registered what cleans up after it.
 // An address the settings will take: a test's Chrome gives no other, and
 // one that did would fail the test before it registered its cleanup.
-function usable(address) {
+// Text only: a list of one address reads as that address to URL, and
+// the settings would throw on it.
+export function usable(address) {
+  if (typeof address !== "string") {
+    return false;
+  }
   try {
     const { protocol, hostname } = new URL(address);
     return protocol === "ws:" && hostname === "127.0.0.1";
