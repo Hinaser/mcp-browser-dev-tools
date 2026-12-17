@@ -3,7 +3,11 @@ import process from "node:process";
 import { pathToFileURL } from "node:url";
 
 import { createBrowserDevToolsApp } from "./app.mjs";
-import { loadConfig, loadLoggingConfig } from "./config.mjs";
+import {
+  endpointForDisplay,
+  loadConfig,
+  loadLoggingConfig,
+} from "./config.mjs";
 import { collectDoctorReport, renderDoctorReport } from "./doctor.mjs";
 import { createLogger } from "./logger.mjs";
 import { PACKAGE_NAME, PACKAGE_VERSION } from "./package-info.mjs";
@@ -152,7 +156,7 @@ async function runServe(options = {}) {
       });
       env = relayBootstrap.env;
       process.stderr.write(
-        `bootstrapped WSL relay: ${relayBootstrap.bridge.cdpBaseUrl} -> 127.0.0.1:${relayBootstrap.bridge.targetPort}\n`,
+        `bootstrapped WSL relay: ${endpointForDisplay(relayBootstrap.bridge.cdpBaseUrl)} -> 127.0.0.1:${relayBootstrap.bridge.targetPort}\n`,
       );
     }
 

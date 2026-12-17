@@ -20,7 +20,7 @@ const STEPS = {
   ],
 };
 
-async function run(t, env, options = {}) {
+async function run(t, env, options = {}, adapter = {}) {
   const directory = await mkdtemp(path.join(tmpdir(), "run-command-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const file = path.join(directory, "orders.json");
@@ -45,7 +45,7 @@ async function run(t, env, options = {}) {
     errorOutput: { write: (text) => notices.push(text) },
     createAdapter: (config) => {
       adapters.push(config);
-      return {};
+      return adapter;
     },
     onSignal: () => () => {},
     homeDirectory: directory,
@@ -53,21 +53,67 @@ async function run(t, env, options = {}) {
   return { code, lines, said: notices.join(""), adapters };
 }
 
-test("a CDP_BASE_URL that is a browser's WebSocket is said to be one, without --verbose", async (t) => {
+test("a CDP_BASE_URL that is no kind of browser address is said to be none, without --verbose", async (t) => {
   const { code, lines, said } = await run(t, {
-    CDP_BASE_URL: "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+    CDP_BASE_URL: "ftp://browser.example/devtools/browser/0b1c?token=s3cret",
     MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
   });
 
   assert.equal(code, RUN_EXIT.error);
   assert.match(
     said,
-    /^run: CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one/,
+    /^run: CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers, or the ws:\/\/ or wss:\/\/ address of a browser's own WebSocket\n$/,
   );
   assert.doesNotMatch(said, /0b1c|s3cret|browser\.example/);
   assert.deepEqual(lines, [
     { type: "ended", ok: false, reason: "error", exit: 1 },
   ]);
+});
+
+test("a browser reached by its WebSocket that asks its person is waited for, and what becomes of the connection is said without --verbose", async (t) => {
+  const answers = [
+    { available: false, waiting: true },
+    { available: false, waiting: true },
+    {
+      available: false,
+      error:
+        "The browser's WebSocket did not open: nothing answers at the address of CDP_BASE_URL, or the browser refused the connection",
+    },
+  ];
+  let closed = 0;
+  const { code, lines, said, adapters } = await run(
+    t,
+    {
+      CDP_BASE_URL: "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+      MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+    },
+    {},
+    {
+      getBrowserStatus: async () => answers.shift(),
+      listSessions: () => [],
+      closeAll: async () => {
+        closed += 1;
+      },
+    },
+  );
+
+  assert.equal(code, RUN_EXIT.error, said);
+  assert.equal(adapters.length, 1);
+  assert.deepEqual(answers, [], said);
+  assert.equal(
+    said,
+    "run: the browser has not answered the connection yet. If Chrome asks whether to allow remote debugging, allow it there\n" +
+      "run: The browser's WebSocket did not open: nothing answers at the address of CDP_BASE_URL, or the browser refused the connection\n",
+  );
+  assert.doesNotMatch(said, /0b1c|s3cret|browser\.example/);
+  assert.deepEqual(lines.at(-1), {
+    type: "ended",
+    ok: false,
+    reason: "error",
+    exit: 1,
+    ranSteps: 0,
+  });
+  assert.ok(closed >= 1);
 });
 
 test("an endpoint on another machine is refused in the settings' own words", async (t) => {

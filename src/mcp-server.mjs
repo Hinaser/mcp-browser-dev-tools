@@ -17,7 +17,7 @@ import {
   requestedBrowserFamily,
   shouldCreateBrowserTab,
 } from "./browser-requests.mjs";
-import { assertPageUrlAllowed } from "./config.mjs";
+import { assertPageUrlAllowed, isWebSocketUrl } from "./config.mjs";
 import { MessageBuffer, encodeMessage } from "./json-rpc-stdio.mjs";
 import { validateValue } from "./json-schema.mjs";
 import { createLogger } from "./logger.mjs";
@@ -65,19 +65,35 @@ function failure(id, code, message) {
   };
 }
 
-function isRequestedBrowserAvailable(
-  status,
-  configuredFamily,
-  requestedFamily,
-) {
+// The status of the browser that was asked for: in auto mode each family
+// has its own, under the one that is returned.
+function requestedStatus(status, configuredFamily, requestedFamily) {
   if (configuredFamily !== "auto" || !requestedFamily) {
-    return Boolean(status?.available);
+    return status;
   }
 
   // Edge shares the Chromium adapter in auto mode.
   const adapterFamily =
     requestedFamily === "edge" ? "chromium" : requestedFamily;
-  return Boolean(status?.browsers?.[adapterFamily]?.available);
+  return status?.browsers?.[adapterFamily];
+}
+
+// The statuses, by family, of the browsers that are not to be asked
+// again by the same call.
+function heldStatuses(status) {
+  return Object.fromEntries(
+    Object.entries(status?.browsers ?? {}).filter(([, one]) => one?.noRetry),
+  );
+}
+
+function isRequestedBrowserAvailable(
+  status,
+  configuredFamily,
+  requestedFamily,
+) {
+  return Boolean(
+    requestedStatus(status, configuredFamily, requestedFamily)?.available,
+  );
 }
 
 const STATUS_PROBE_ATTEMPTS = 3;
@@ -180,14 +196,17 @@ export class McpBrowserDevToolsServer {
 
   // A busy browser can miss a single status check, and treating that as "not
   // running" would launch a second browser, so retry before giving up.
-  async probeBrowser(browserFamily) {
+  // settled: what a browser that must not be asked twice said, by
+  // family. With two browsers set, the other one's probes do not ask it
+  // again, in this probe or in the one after a launch.
+  async probeBrowser(browserFamily, settled = {}) {
     let status = null;
     for (let attempt = 0; attempt < STATUS_PROBE_ATTEMPTS; attempt += 1) {
       if (attempt > 0) {
         await sleep(this.statusProbeRetryMs);
       }
 
-      status = await this.browserAdapter.getBrowserStatus();
+      status = await this.browserAdapter.getBrowserStatus({ settled });
       if (
         isRequestedBrowserAvailable(
           status,
@@ -198,11 +217,22 @@ export class McpBrowserDevToolsServer {
         this.unconfirmedLaunches.delete(
           browserFamily ?? this.config.browserFamily,
         );
-        return { status, available: true };
+        return { status, available: true, settled };
       }
+      // A browser reached by its own WebSocket that did not take the
+      // connection: it was waited for, or its person may have refused
+      // it, and asking again would have Chrome ask them again. Not a
+      // check that a busy browser missed.
+      if (
+        requestedStatus(status, this.config.browserFamily, browserFamily)
+          ?.noRetry
+      ) {
+        break;
+      }
+      settled = heldStatuses(status);
     }
 
-    return { status, available: false };
+    return { status, available: false, settled: heldStatuses(status) };
   }
 
   // A browser can take a while to expose its endpoint after launch. Launching
@@ -254,19 +284,32 @@ export class McpBrowserDevToolsServer {
       args.skipDoctor !== true &&
       (args.waitMs === undefined || args.waitMs >= LAUNCH_WAIT_MS);
     const opensOnBlank = opensTab && waitedFor && onServerEndpoint;
-    const { status: currentStatus, available } =
-      await this.probeBrowser(browserFamily);
+    const {
+      status: currentStatus,
+      available,
+      settled,
+    } = await this.probeBrowser(browserFamily);
     let launch = null;
     let status = currentStatus;
 
     if (!available) {
-      if (args.launchIfMissing === false) {
+      // Where the server is set to one browser's own WebSocket, a browser
+      // started here would be another one, which the server does not
+      // reach: none is started.
+      const oneBrowser =
+        browserFamily !== "firefox" && isWebSocketUrl(this.config.cdpBaseUrl);
+      if (args.launchIfMissing === false || oneBrowser) {
         return {
           browserFamily,
           available: false,
           launched: false,
           status,
           tab: null,
+          ...(oneBrowser && args.launchIfMissing !== false
+            ? {
+                note: "CDP_BASE_URL is the address of one browser's WebSocket, and a browser started here would not be that one: none was started",
+              }
+            : {}),
         };
       }
 
@@ -287,7 +330,7 @@ export class McpBrowserDevToolsServer {
         waitMs: args.waitMs,
         skipDoctor: args.skipDoctor,
       });
-      ({ status } = await this.probeBrowser(browserFamily));
+      ({ status } = await this.probeBrowser(browserFamily, settled));
     }
 
     let tab = null;

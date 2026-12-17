@@ -11,10 +11,13 @@ import {
   DEFAULT_EVENT_BUFFER_SIZE,
   DEFAULT_FIREFOX_BIDI_WS_URL,
   DEFAULT_LOG_LEVEL,
+  endpointForDisplay,
   EndpointSettingError,
+  isCdpEndpointUrl,
   isHttpUrl,
   isLoopbackHost,
   isLoopbackOrigin,
+  isWebSocketUrl,
   loadConfig,
   loadLoggingConfig,
   normalizeWebSocketUrl,
@@ -348,16 +351,113 @@ test("isHttpUrl takes an http or https address and nothing else", () => {
   ]) {
     assert.equal(isHttpUrl(address), false, address);
   }
-  // Whether a debugging port answers there is another matter: the
-  // message says which kind of address is wanted, and which is not.
+  // Whether a debugging port answers there is another matter.
   assert.equal(isHttpUrl("https://example.org/orders"), true);
-  assert.match(
+});
+
+test("CDP_BASE_URL may be a debugging port's address or a browser's WebSocket's, and nothing else", () => {
+  for (const address of [
+    "ws://127.0.0.1:9222/devtools/browser",
+    "WSS://browser.example/devtools/browser/0b1c?token=s3cret",
+  ]) {
+    assert.equal(isWebSocketUrl(address), true, address);
+    assert.equal(isCdpEndpointUrl(address), true, address);
+  }
+  for (const address of ["http://127.0.0.1:9222", "https://127.0.0.1:9222"]) {
+    assert.equal(isWebSocketUrl(address), false, address);
+    assert.equal(isCdpEndpointUrl(address), true, address);
+  }
+  for (const address of [
+    "ftp://127.0.0.1:9222",
+    "data:text/plain,x",
+    "127.0.0.1:9222",
+    "not an address",
+    "",
+    undefined,
+  ]) {
+    assert.equal(isWebSocketUrl(address), false, String(address));
+    assert.equal(isCdpEndpointUrl(address), false, String(address));
+  }
+  // The message says which kinds of address are wanted, and names none.
+  assert.equal(
     CDP_BASE_URL_SCHEME_MESSAGE,
-    /^CDP_BASE_URL must be the http:\/\/ or https:\/\/ address of a debugging port, where \/json\/version answers; the ws:\/\/ or wss:\/\/ address of a browser is not one$/,
+    "CDP_BASE_URL must be the http:// or https:// address of a debugging port, where /json/version answers, or the ws:// or wss:// address of a browser's own WebSocket",
   );
 });
 
-test("loadConfig reads a WebSocket CDP_BASE_URL without a word: not every command asks that address", () => {
+test("a browser's WebSocket address is shown without its path and query", () => {
+  assert.equal(
+    endpointForDisplay(
+      "wss://user:pw@browser.example:8443/devtools/browser/0b1c?token=s3cret#x",
+    ),
+    "wss://browser.example:8443",
+  );
+  assert.equal(
+    endpointForDisplay("ws://127.0.0.1:9222/devtools/browser"),
+    "ws://127.0.0.1:9222",
+  );
+  // A debugging port's address is shown as it is set, as before.
+  assert.equal(
+    endpointForDisplay("http://127.0.0.1:9222"),
+    "http://127.0.0.1:9222",
+  );
+  // What is neither is not shown: it may be a WebSocket's address that
+  // was mistyped, with its token.
+  for (const address of [
+    "wss://browser.example:bad/?token=s3cret",
+    "browser.example/devtools/browser/0b1c?token=s3cret",
+    "ftp://browser.example/?token=s3cret",
+    "",
+    undefined,
+  ]) {
+    assert.equal(
+      endpointForDisplay(address),
+      "(not shown: not an address CDP_BASE_URL takes)",
+      String(address),
+    );
+  }
+});
+
+test("a WebSocket CDP_BASE_URL is kept to its last character; a debugging port's loses its closing slashes", () => {
+  for (const address of [
+    "wss://browser.example/connect/",
+    "wss://browser.example/devtools/browser/0b1c?token=abc/",
+    "WS://127.0.0.1:9222/devtools/browser/",
+  ]) {
+    assert.equal(
+      loadConfig({
+        CDP_BASE_URL: ` ${address} `,
+        MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+      }).cdpBaseUrl,
+      address,
+    );
+  }
+  assert.equal(
+    loadConfig({ CDP_BASE_URL: "http://127.0.0.1:9333//" }).cdpBaseUrl,
+    "http://127.0.0.1:9333",
+  );
+});
+
+test("loadConfig reads a WebSocket CDP_BASE_URL as it reads any other, and holds one on another machine to the same rule", () => {
+  assert.throws(
+    () =>
+      loadConfig({
+        CDP_BASE_URL:
+          "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+      }),
+    (error) =>
+      error instanceof EndpointSettingError &&
+      /^CDP_BASE_URL must point to a loopback host unless MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1$/.test(
+        error.message,
+      ),
+  );
+  assert.equal(
+    loadConfig({
+      CDP_BASE_URL: "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+      MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+    }).cdpBaseUrl,
+    "wss://browser.example/devtools/browser/0b1c?token=s3cret",
+  );
   const endpoint = "ws://127.0.0.1:9222";
   for (const family of ["", "chromium", "edge", "firefox"]) {
     assert.equal(

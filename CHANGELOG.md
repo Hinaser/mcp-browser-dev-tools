@@ -8,25 +8,46 @@ release history retroactively.
 
 ## [Unreleased]
 
+### Added
+
+- `CDP_BASE_URL` may be the `ws://` or `wss://` address of a browser's
+  own WebSocket, for a browser with no debugging port to ask: the Chrome
+  you use every day, with remote debugging turned on at
+  `chrome://inspect/#remote-debugging` (Chrome 144 and later, at
+  `ws://127.0.0.1:9222/devtools/browser`), or a hosted browser that gives
+  one address. The server keeps one connection to such a browser and
+  reaches every tab through it, so Chrome asks its person once. A call
+  made while the browser has not answered comes back after 20 seconds
+  and says so, and the next one waits for the same connection; the
+  `watch` and `run` commands wait. `ensure_browser` starts no browser
+  there. The address is shown without its path and query, and
+  `watch start` passes on only the one that holds no id and no token.
+  With `serve --bootstrap-wsl-relay` it stays a WebSocket address, at
+  the relay. A host that is not this machine still needs
+  `MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS=1`.
+
 ### Fixed
 
-- A `CDP_BASE_URL` that is the `ws://` or `wss://` address of a browser,
-  and not the `http://` or `https://` address of a debugging port, is
-  said to be that where the address is asked: by the `watch` and `run`
-  commands and `watch start` before they begin, and in place of
-  `fetch failed` where a tool or `doctor` reports why no Chrome or Edge
-  was reached. `watch` said `no browser answers` before. The message
-  holds no address. A host that is not this machine is still refused
-  first where remote endpoints are not allowed.
+- A `CDP_BASE_URL` that is neither kind of address is said to be
+  neither where the address is asked: by the `watch` and `run` commands
+  and `watch start` before they begin, and in place of `fetch failed`
+  where a tool or `doctor` reports why no Chrome or Edge was reached.
+  `watch` said `no browser answers` before. The message holds no
+  address.
+- A debugging port that answers 404 to `/json/version`, as Chrome does
+  when remote debugging was turned on in `chrome://inspect`, is said to
+  be that, with the address to set, in place of
+  `CDP endpoint returned 404 Not Found`.
 - The `run` command says without `--verbose` what is wrong with where
-  the browser is (that address, or an endpoint on another machine that
-  was not allowed): those messages are fixed text. What it is told about
-  another setting still waits for `--verbose`.
+  the browser is (that address, an endpoint on another machine that was
+  not allowed, or a connection the browser did not answer): those
+  messages are fixed text. What it is told about another setting still
+  waits for `--verbose`.
 
 ### Docs
 
 - The settings reference and the guides of `run` and `watch` say which
-  address `CDP_BASE_URL` takes, and that allowing remote endpoints is
+  addresses `CDP_BASE_URL` takes, and that allowing remote endpoints is
   about the host only (#170).
 
 ## [0.7.0] - 2026-12-14

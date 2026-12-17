@@ -5,7 +5,11 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { CDP_BASE_URL_SCHEME_MESSAGE, isHttpUrl } from "./config.mjs";
+import {
+  CDP_BASE_URL_SCHEME_MESSAGE,
+  isCdpEndpointUrl,
+  isWebSocketUrl,
+} from "./config.mjs";
 import { isWatchName } from "./watches.mjs";
 import { isFixedPath, watchHolder, watchStateRoot } from "./watch-state.mjs";
 
@@ -24,6 +28,9 @@ export const WATCH_START_LIMITS = {
   // How long hc may take to answer.
   hostMs: 15_000,
 };
+// The path of a browser's WebSocket that names no browser and holds no
+// token.
+const BROWSER_SOCKET_PATH = "/devtools/browser";
 // What herdr takes as a terminal's name: 1 to 32 of a-z, 0-9, - and _.
 const TERMINAL_PREFIX = "watch-";
 const TERMINAL_CHARS = 32;
@@ -129,15 +136,24 @@ function settings(env, { root }) {
         // Said below.
       }
       // Not an address the watcher could use, whatever else is in it.
-      if (!isHttpUrl(value)) {
+      if (!isCdpEndpointUrl(value)) {
         throw new Error(CDP_BASE_URL_SCHEME_MESSAGE);
       }
-      if (!url || (value !== url.origin && value !== `${url.origin}/`)) {
+      // The address of a browser's WebSocket holds the id or the token
+      // that lets a program connect. The one that holds neither is the
+      // address Chrome answers at when its person turned remote debugging
+      // on in chrome://inspect, and asks them about every connection.
+      const origin = `${url.protocol}//${url.host}`;
+      const open = `${origin}${BROWSER_SOCKET_PATH}`;
+      if (isWebSocketUrl(value) && value === open) {
+        value = open;
+      } else if (value !== origin && value !== `${origin}/`) {
         throw new Error(
           "CDP_BASE_URL has more in it than where the browser is (a user name, a path or a query, which may be a secret), and is not put on a terminal's command line: set it for herdr itself, or run the watch without watch start",
         );
+      } else {
+        value = origin;
       }
-      value = url.origin;
     }
     passed.push(`${name}=${value}`);
   }

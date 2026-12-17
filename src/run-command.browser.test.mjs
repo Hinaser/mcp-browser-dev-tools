@@ -17,6 +17,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { findBrowserExecutable } from "./browser-launcher.mjs";
+import { testEndpoint } from "./browser-test-support.mjs";
 import { CdpSessionManager } from "./cdp-client.mjs";
 import { loadConfig } from "./config.mjs";
 
@@ -111,11 +112,12 @@ test("the run command runs a steps file in a real browser", async (t) => {
   await new Promise((resolve) => site.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${site.address().port}`;
   const endpoint = `http://127.0.0.1:${port}`;
-  const manager = new CdpSessionManager(
-    loadConfig({ MCP_BROWSER_FAMILY: "chromium", CDP_BASE_URL: endpoint }),
-  );
+  // What the command and the test's own look are given as CDP_BASE_URL,
+  // once Chrome answers.
+  let cdp = endpoint;
+  let manager = null;
   t.after(async () => {
-    await manager.closeAll();
+    await manager?.closeAll();
     if (chromeExit === null) {
       const exited = new Promise((resolve) => chrome.once("exit", resolve));
       chrome.kill();
@@ -142,6 +144,10 @@ test("the run command runs a steps file in a real browser", async (t) => {
     }
   }
   assert.equal(answers, true, "Chrome did not answer");
+  cdp = await testEndpoint(port);
+  manager = new CdpSessionManager(
+    loadConfig({ MCP_BROWSER_FAMILY: "chromium", CDP_BASE_URL: cdp }),
+  );
   const tabs = async (part) =>
     (await manager.listTargets()).filter((tab) => tab.url.includes(part));
 
@@ -151,7 +157,7 @@ test("the run command runs a steps file in a real browser", async (t) => {
     const child = spawn(process.execPath, [CLI, "run", ...words], {
       env: {
         ...process.env,
-        CDP_BASE_URL: endpoint,
+        CDP_BASE_URL: cdp,
         MCP_BROWSER_FAMILY: "",
         MCP_BROWSER_HOME: path.join(workDir, "home"),
         MCP_BROWSER_LOG_FILE: path.join(workDir, "server.log"),

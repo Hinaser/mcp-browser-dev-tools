@@ -1,7 +1,7 @@
 import os from "node:os";
 
 import { createBrowserAdapter } from "./browser-adapter.mjs";
-import { loadConfig } from "./config.mjs";
+import { endpointForDisplay, loadConfig } from "./config.mjs";
 import { detectInstalledBrowsers } from "./browser-launcher.mjs";
 
 function reportEndpoints(config) {
@@ -11,12 +11,12 @@ function reportEndpoints(config) {
 
   if (config.browserFamily === "auto") {
     return {
-      chromium: config.cdpBaseUrl,
+      chromium: endpointForDisplay(config.cdpBaseUrl),
       firefox: config.firefoxBidiWsUrl,
     };
   }
 
-  return config.cdpBaseUrl;
+  return endpointForDisplay(config.cdpBaseUrl);
 }
 
 // Only for an explicit doctor --url: one request, no redirects followed, and

@@ -9,6 +9,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { findBrowserExecutable } from "./browser-launcher.mjs";
+import { testEndpoint } from "./browser-test-support.mjs";
 import { CdpSessionManager } from "./cdp-client.mjs";
 import { loadConfig } from "./config.mjs";
 
@@ -202,8 +203,9 @@ test("a trigger reads an endpoint of its page's site in a real browser", async (
     }
     await sleep(100);
   }
+  const cdp = await testEndpoint(port);
   const manager = new CdpSessionManager(
-    loadConfig({ MCP_BROWSER_FAMILY: "chromium", CDP_BASE_URL: endpoint }),
+    loadConfig({ MCP_BROWSER_FAMILY: "chromium", CDP_BASE_URL: cdp }),
   );
   t.after(async () => {
     await manager.closeAll();
@@ -453,7 +455,7 @@ test("a trigger reads an endpoint of its page's site in a real browser", async (
     const child = spawn(process.execPath, [CLI, "watch", ...words], {
       env: {
         ...process.env,
-        CDP_BASE_URL: endpoint,
+        CDP_BASE_URL: cdp,
         MCP_BROWSER_FAMILY: "",
         MCP_BROWSER_STATE_DIR: path.join(workDir, "state"),
         MCP_BROWSER_HOME: path.join(workDir, "home"),

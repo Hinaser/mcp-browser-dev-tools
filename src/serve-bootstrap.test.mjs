@@ -95,6 +95,93 @@ test("bootstrapWslRelay starts a Windows relay and returns env overrides", async
   assert.equal(child.killed, true);
 });
 
+test("bootstrapWslRelay keeps a browser's WebSocket address a WebSocket address, at the relay", async () => {
+  let capturedArgs = null;
+  const child = new FakeChild();
+  const bootstrap = await bootstrapWslRelay(
+    {
+      config: loadConfig({
+        CDP_BASE_URL: "ws://127.0.0.1:9333/devtools/browser",
+      }),
+      env: {
+        WSL_INTEROP: "/run/WSL/123_interop",
+        WSL_DISTRO_NAME: "Ubuntu",
+      },
+    },
+    {
+      platform: "linux",
+      release: "6.6.87.2-microsoft-standard-WSL2",
+      cliScriptPath: "/home/user/project/src/cli.mjs",
+      spawnProcess: (command, args) => {
+        capturedArgs = args;
+        queueMicrotask(() => {
+          child.stdout.emit(
+            "data",
+            "relay listening on 172.20.128.1:9333 -> 127.0.0.1:9333\n",
+          );
+        });
+        return child;
+      },
+      errorOutput: {
+        write() {
+          return true;
+        },
+      },
+    },
+  );
+
+  assert.match(capturedArgs[4], /--listen-port 9333 --target-port 9333/);
+  assert.equal(
+    bootstrap.env.CDP_BASE_URL,
+    "ws://172.20.128.1:9333/devtools/browser",
+  );
+  assert.equal(bootstrap.env.MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS, "1");
+  await bootstrap.close();
+});
+
+test("bootstrapWslRelay refuses a browser's WebSocket that is not in the clear on this machine", async () => {
+  let spawned = 0;
+  for (const address of [
+    "wss://browser.example:8443/browser/0b1c?token=s3cret",
+    "ws://browser.example:9222/devtools/browser",
+    "wss://127.0.0.1:9222/devtools/browser",
+  ]) {
+    await assert.rejects(
+      bootstrapWslRelay(
+        {
+          config: loadConfig({
+            CDP_BASE_URL: address,
+            MCP_BROWSER_ALLOW_REMOTE_ENDPOINTS: "1",
+          }),
+          env: {
+            WSL_INTEROP: "/run/WSL/123_interop",
+            WSL_DISTRO_NAME: "Ubuntu",
+          },
+        },
+        {
+          platform: "linux",
+          release: "6.6.87.2-microsoft-standard-WSL2",
+          cliScriptPath: "/home/user/project/src/cli.mjs",
+          spawnProcess: () => {
+            spawned += 1;
+            return new FakeChild();
+          },
+        },
+      ),
+      (error) => {
+        assert.match(
+          error.message,
+          /must be a ws:\/\/ address on a loopback host$/,
+        );
+        assert.doesNotMatch(error.message, /0b1c|s3cret|browser\.example/);
+        return true;
+      },
+      address,
+    );
+  }
+  assert.equal(spawned, 0);
+});
+
 test("bootstrapWslRelay rejects non-WSL environments", async () => {
   await assert.rejects(
     bootstrapWslRelay(

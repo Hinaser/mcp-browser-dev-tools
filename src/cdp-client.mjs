@@ -15,9 +15,16 @@ import {
   CDP_BASE_URL_SCHEME_MESSAGE,
   DEFAULT_CDP_BASE_URL,
   EndpointSettingError,
+  endpointForDisplay,
   isHttpUrl,
   isLoopbackHost,
+  isWebSocketUrl,
 } from "./config.mjs";
+import {
+  BrowserLink,
+  LINK_CLOSED_MESSAGE,
+  LINK_SILENT_MESSAGE,
+} from "./cdp-browser-link.mjs";
 import {
   answerDialog,
   createDialogAnswers,
@@ -487,7 +494,22 @@ function normalizeEvent(method, params) {
   };
 }
 
-async function parseJson(response) {
+// What a port says that listens but has no /json/version: most likely a
+// Chrome whose person turned remote debugging on in chrome://inspect,
+// which answers only at the address of its WebSocket.
+// The address to set is written with the host and port that answered,
+// and nothing else of the address that was asked.
+export function noDiscoveryMessage(host) {
+  return `The debugging port answered 404 to /json/version. Chrome with remote debugging turned on in chrome://inspect answers only at its WebSocket: set CDP_BASE_URL to that address, ws://${host}/devtools/browser`;
+}
+
+async function parseJson(response, asked = null) {
+  if (response.status === 404 && asked?.pathname === "/json/version") {
+    // Said in place of a later port's silence, where several are tried.
+    throw Object.assign(new Error(noDiscoveryMessage(asked.host)), {
+      listening: true,
+    });
+  }
   if (!response.ok) {
     throw new Error(
       `CDP endpoint returned ${response.status} ${response.statusText}`,
@@ -600,9 +622,13 @@ export function connectFailed(error) {
 }
 
 // An error for a websocket that never opened: nothing was sent on it.
-function neverOpened(message) {
+// noRetry: it is not to be opened again by the one that asked for it.
+function neverOpened(message, noRetry = false) {
   const error = new Error(message);
   error.neverOpened = true;
+  if (noRetry) {
+    error.noRetry = true;
+  }
   return error;
 }
 
@@ -614,6 +640,9 @@ export class CdpSession {
     this.connectRetryMs = options.connectRetryMs ?? CONNECT_RETRY_MS;
     this.eventBufferSize = options.eventBufferSize ?? 200;
     this.onClosed = options.onClosed ?? null;
+    // The connection to the browser's own WebSocket, when the tab is
+    // reached through it and has no WebSocket of its own.
+    this.link = options.link ?? null;
     this.bufferedEvents = [];
     this.inFlight = new InFlightRequests();
     this.pending = new Map();
@@ -664,17 +693,24 @@ export class CdpSession {
   // Opens the debugger websocket, or throws when it does not open. Its
   // messages, and its closing, are the session's only once it is open.
   openSocket() {
-    const websocket = new WebSocket(this.target.webSocketDebuggerUrl);
+    const websocket = this.link
+      ? this.link.openTab(this.target.targetId)
+      : new WebSocket(this.target.webSocketDebuggerUrl);
     this.websocket = websocket;
     return new Promise((resolve, reject) => {
       let settled = false;
       let open = false;
+      // A tab's session on the browser connection says itself why it did
+      // not open, in words that hold no address.
       const fail = (message) => {
         if (settled) {
           return;
         }
         settled = true;
-        reject(neverOpened(message));
+        const failure = websocket.failure;
+        reject(
+          neverOpened(failure?.message ?? message, Boolean(failure?.noRetry)),
+        );
       };
       websocket.addEventListener(
         "open",
@@ -690,7 +726,10 @@ export class CdpSession {
       );
       websocket.addEventListener(
         "error",
-        () => fail(`Failed to connect to ${this.target.webSocketDebuggerUrl}`),
+        () =>
+          fail(
+            `Failed to connect to ${endpointForDisplay(this.target.webSocketDebuggerUrl)}`,
+          ),
         { once: true },
       );
       websocket.addEventListener("close", () => {
@@ -700,19 +739,21 @@ export class CdpSession {
         fail("Debugger websocket closed before it connected");
       });
       websocket.addEventListener("message", (event) => {
-        void this.handleMessage(event.data);
+        void this.handleMessage(event.data, event.message);
       });
     });
   }
 
   async connect() {
-    if (!this.target.webSocketDebuggerUrl) {
-      throw new Error(
-        `Target ${this.target.targetId} does not expose a debugger websocket`,
-      );
-    }
+    if (!this.link) {
+      if (!this.target.webSocketDebuggerUrl) {
+        throw new Error(
+          `Target ${this.target.targetId} does not expose a debugger websocket`,
+        );
+      }
 
-    assertDebuggerSocketUrl(this.target.webSocketDebuggerUrl, this.config);
+      assertDebuggerSocketUrl(this.target.webSocketDebuggerUrl, this.config);
+    }
     // A socket that does not open is opened again: nothing was sent on
     // it, and the session is closed for it only when the last one fails.
     for (let attempt = 0; ; attempt += 1) {
@@ -721,7 +762,7 @@ export class CdpSession {
         break;
       } catch (error) {
         const pause = this.connectRetryMs[attempt];
-        if (pause === undefined) {
+        if (pause === undefined || error.noRetry) {
           this.markClosed();
           throw error;
         }
@@ -762,9 +803,10 @@ export class CdpSession {
     return this.getSummary();
   }
 
-  async handleMessage(data) {
-    const raw = await readWebSocketData(data);
-    const message = JSON.parse(raw);
+  // message: what the browser connection already read, for a tab reached
+  // through it.
+  async handleMessage(data, message = null) {
+    message ??= JSON.parse(await readWebSocketData(data));
 
     if (message.id) {
       const pending = this.pending.get(message.id);
@@ -891,6 +933,12 @@ export class CdpSession {
       void this.autoAttachFrames(child);
     } else if (method === "Target.detachedFromTarget") {
       this.frameSessions.delete(params.sessionId);
+      // The contexts of a session that is gone are nobody's.
+      for (const key of Array.from(this.frameContexts.keys())) {
+        if (key.startsWith(`${params.sessionId}:`)) {
+          this.frameContexts.delete(key);
+        }
+      }
     }
   }
 
@@ -1485,17 +1533,21 @@ export class CdpSession {
     }
 
     const id = this.nextMessageId++;
-    const payload = JSON.stringify({
+    const message = {
       id,
       method,
       params,
       ...(sessionId ? { sessionId } : {}),
-    });
+    };
 
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
       try {
-        this.websocket.send(payload);
+        if (this.websocket.sendCommand) {
+          this.websocket.sendCommand(message);
+        } else {
+          this.websocket.send(JSON.stringify(message));
+        }
       } catch (error) {
         this.pending.delete(id);
         reject(error);
@@ -3195,6 +3247,25 @@ export class CdpSessionManager {
     this.failedBaseUrlDeadlines = new Map();
     this.fetchTimeoutMs = 1_000;
     this.connectRetryMs = CONNECT_RETRY_MS;
+    // The one connection to the browser, when CDP_BASE_URL is the address
+    // of its WebSocket: made at the first thing asked of the browser.
+    this.link = null;
+    this.linkOptions = {};
+  }
+
+  // Whether the browser is reached by the address of its own WebSocket,
+  // with no debugging port to ask over HTTP.
+  usesLink() {
+    return isWebSocketUrl(this.config.cdpBaseUrl);
+  }
+
+  browserLink() {
+    assertDebuggerSocketUrl(this.config.cdpBaseUrl, this.config);
+    this.link ??= new BrowserLink(this.config.cdpBaseUrl, {
+      connectRetryMs: this.connectRetryMs,
+      ...this.linkOptions,
+    });
+    return this.link;
   }
 
   shouldAutoDiscoverBaseUrl() {
@@ -3241,7 +3312,7 @@ export class CdpSessionManager {
       redirect: "error",
       signal: AbortSignal.timeout(this.fetchTimeoutMs),
     });
-    return parseJson(response);
+    return parseJson(response, url);
   }
 
   async resolveBaseUrl(excludedBaseUrls = new Set()) {
@@ -3278,7 +3349,9 @@ export class CdpSessionManager {
         return candidate;
       } catch (error) {
         this.invalidateBaseUrl(candidate);
-        lastError = error;
+        // A port where something listens says more than the ports after
+        // it where nothing does.
+        lastError = lastError?.listening ? lastError : error;
       }
     }
 
@@ -3328,7 +3401,12 @@ export class CdpSessionManager {
 
   // A command on a websocket of its own. When that websocket does not
   // open, the command was not sent, and it is sent on a new one.
-  async sendBrowserCommand(method, params = {}) {
+  // linkOptions: what the browser's connection is told of the command,
+  // where the browser is reached by its own WebSocket.
+  async sendBrowserCommand(method, params = {}, linkOptions = {}) {
+    if (this.usesLink()) {
+      return this.browserLink().command(method, params, linkOptions);
+    }
     for (let attempt = 0; ; attempt += 1) {
       try {
         return await this.sendBrowserCommandOnce(method, params);
@@ -3420,7 +3498,10 @@ export class CdpSessionManager {
           reject(opened ? new Error(message) : neverOpened(message)),
         );
       const handleError = () =>
-        failed(`Failed to connect to ${info.webSocketDebuggerUrl}`);
+        // Without the id in it, which lets a program connect.
+        failed(
+          `Failed to connect to ${endpointForDisplay(info.webSocketDebuggerUrl)}`,
+        );
       const handleClose = () => failed("Browser debugger websocket closed");
 
       websocket.addEventListener("open", handleOpen, { once: true });
@@ -3430,20 +3511,26 @@ export class CdpSessionManager {
     });
   }
 
+  // Where the browser was found and where it was last asked, as they may
+  // be shown: a setting that is not a debugging port's address is not.
+  shownEndpoints() {
+    const found =
+      this.resolvedBaseUrl ?? this.lastKnownBaseUrl ?? this.config.cdpBaseUrl;
+    return {
+      endpoint: endpointForDisplay(found),
+      attemptedEndpoint: endpointForDisplay(this.lastAttemptedBaseUrl ?? found),
+    };
+  }
+
   async getBrowserStatus() {
+    if (this.usesLink()) {
+      return this.getLinkStatus();
+    }
     try {
       const info = await this.fetchJson("/json/version");
       return {
         available: true,
-        endpoint:
-          this.resolvedBaseUrl ??
-          this.lastKnownBaseUrl ??
-          this.config.cdpBaseUrl,
-        attemptedEndpoint:
-          this.lastAttemptedBaseUrl ??
-          this.resolvedBaseUrl ??
-          this.lastKnownBaseUrl ??
-          this.config.cdpBaseUrl,
+        ...this.shownEndpoints(),
         sessionCount: this.sessions.size,
         browser: info.Browser,
         protocolVersion: info["Protocol-Version"],
@@ -3452,22 +3539,85 @@ export class CdpSessionManager {
     } catch (error) {
       return {
         available: false,
-        endpoint:
-          this.resolvedBaseUrl ??
-          this.lastKnownBaseUrl ??
-          this.config.cdpBaseUrl,
-        attemptedEndpoint:
-          this.lastAttemptedBaseUrl ??
-          this.resolvedBaseUrl ??
-          this.lastKnownBaseUrl ??
-          this.config.cdpBaseUrl,
+        ...this.shownEndpoints(),
         sessionCount: this.sessions.size,
         error: toErrorMessage(error),
       };
     }
   }
 
+  // The status of a browser reached by its WebSocket. The address is shown
+  // without its path and query, which may hold a token, and what is said
+  // of a browser that is not there is fixed text: never the browser's own
+  // words, which a hosted one could put its address in.
+  async getLinkStatus() {
+    const endpoint = endpointForDisplay(this.config.cdpBaseUrl);
+    const unavailable = (error, flags = {}) => ({
+      available: false,
+      endpoint,
+      attemptedEndpoint: endpoint,
+      sessionCount: this.sessions.size,
+      error,
+      // Asking again at once would make the connection again, and have
+      // the browser ask its person again: whoever probes more than once
+      // for a browser that is busy does not, here.
+      noRetry: true,
+      ...flags,
+    });
+    let link;
+    try {
+      // Refused in the settings' own words for a host that is not this
+      // machine.
+      link = this.browserLink();
+    } catch (error) {
+      return unavailable(toErrorMessage(error));
+    }
+    try {
+      await link.whenOpen();
+    } catch (error) {
+      return unavailable(toErrorMessage(error), {
+        // The connection is still being made: asking again waits for the
+        // same one.
+        ...(error?.waiting ? { waiting: true } : {}),
+        // It failed after a while: a person may have refused it.
+        ...(error?.declined ? { declined: true } : {}),
+      });
+    }
+    let info;
+    try {
+      info = await link.send("Browser.getVersion");
+    } catch {
+      return unavailable(LINK_SILENT_MESSAGE);
+    }
+    return {
+      available: true,
+      endpoint,
+      attemptedEndpoint: endpoint,
+      sessionCount: this.sessions.size,
+      browser: info.product,
+      protocolVersion: info.protocolVersion,
+      userAgent: info.userAgent,
+    };
+  }
+
   async listTargets() {
+    if (this.usesLink()) {
+      const { targetInfos = [] } =
+        await this.browserLink().command("Target.getTargets");
+      return targetInfos
+        .filter((info) => info.type === "page")
+        .map((info) => ({
+          targetId: info.targetId,
+          type: info.type,
+          title: info.title,
+          url: info.url,
+          // As a debugging port's list has it, which says nothing of who
+          // is attached: not the browser's own count of debuggers, which
+          // would read as this server's sessions.
+          attached: false,
+          webSocketDebuggerUrl: null,
+        }));
+    }
     const targets = await this.fetchJson("/json/list");
     return targets
       .filter((target) => target.type === "page")
@@ -3486,10 +3636,24 @@ export class CdpSessionManager {
     const targetUrl =
       typeof url === "string" && url.trim() ? url.trim() : "about:blank";
     assertPageUrlAllowed(targetUrl, this.config);
-    const result = await this.sendBrowserCommand("Target.createTarget", {
-      url: targetUrl,
-      ...(background ? { background: true } : {}),
-    });
+    const result = await this.sendBrowserCommand(
+      "Target.createTarget",
+      {
+        url: targetUrl,
+        ...(background ? { background: true } : {}),
+      },
+      {
+        // A tab the browser opens after the command was given up on is
+        // closed: nobody was told its id.
+        onLate: (late) => {
+          if (late?.targetId && this.link?.isOpen) {
+            this.link
+              .send("Target.closeTarget", { targetId: late.targetId })
+              .catch(() => {});
+          }
+        },
+      },
+    );
     const targetId = result.targetId;
     if (!targetId) {
       throw new Error("Browser did not return a target id for the new tab");
@@ -3533,6 +3697,7 @@ export class CdpSessionManager {
     try {
       const session = new CdpSession(target, {
         config: this.config,
+        link: this.usesLink() ? this.browserLink() : null,
         connectRetryMs: this.connectRetryMs,
         eventBufferSize: this.config.eventBufferSize,
         dialogAnswers: reservation.answers,
@@ -3543,7 +3708,20 @@ export class CdpSessionManager {
           this.forgetBackgroundTab(targetId);
         },
       });
-      await session.connect();
+      try {
+        await session.connect();
+      } catch (error) {
+        // A session that opened and could not be made ready is given
+        // back: its socket, or its place on the browser's connection,
+        // is not left behind.
+        await session.close().catch(() => {});
+        throw error;
+      }
+      // What makes a session ready forgives some failures: a tab that
+      // went while it was made ready is not a session to keep.
+      if (session.closed) {
+        throw new Error(`The tab ${targetId} closed while it was attached`);
+      }
       // Read again: the tab may have become one that is acted on in the
       // background while this session was connecting.
       session.background = this.backgroundTabs.get(targetId) ?? null;
@@ -3606,9 +3784,15 @@ export class CdpSessionManager {
   }
 
   async closeTarget(targetId) {
-    const result = await this.sendBrowserCommand("Target.closeTarget", {
-      targetId,
-    });
+    // No connection is made to close a tab: a browser whose connection
+    // is gone is not asked again (its person would be), and its tab is
+    // not known to be there.
+    if (this.usesLink() && !this.link?.isOpen) {
+      throw new Error(LINK_CLOSED_MESSAGE);
+    }
+    const result = await (this.usesLink()
+      ? this.link.send("Target.closeTarget", { targetId })
+      : this.sendBrowserCommand("Target.closeTarget", { targetId }));
     if (result.success === false) {
       throw new Error(`Failed to close target ${targetId}`);
     }
@@ -3617,6 +3801,11 @@ export class CdpSessionManager {
       .filter((session) => session.target.targetId === targetId)
       .map((session) => {
         session.markClosed?.();
+        // A session on the browser's connection is given back now, and
+        // not when the browser says the tab is gone.
+        if (session.link) {
+          session.websocket?.close();
+        }
         this.sessions.delete(session.id);
         const video = this.orphanVideo(session);
         return { sessionId: session.id, ...(video ? { video } : {}) };
@@ -3898,5 +4087,7 @@ export class CdpSessionManager {
       Array.from(this.sessions.values(), (session) => session.close()),
     );
     this.sessions.clear();
+    await this.link?.lateAnswers();
+    this.link?.close();
   }
 }

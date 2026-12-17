@@ -7,6 +7,7 @@ This repository's canonical agent memory is in `AGENTS.md`. Keep both files alig
 - `mcp-browser-dev-tools` is a local MCP server for Chromium CDP and Firefox BiDi.
 - Node.js `24+`, ESM-only.
 - Main verification command: `pnpm run check`
+- After changing how the server talks to Chrome: `MCP_BROWSER_TEST_ENDPOINT=websocket node --test src/*.browser.test.mjs` as well
 - Development and CI use `pnpm`.
 
 ## Non-Negotiables
@@ -16,6 +17,7 @@ This repository's canonical agent memory is in `AGENTS.md`. Keep both files alig
 - No `workflow_dispatch` publish path.
 - `npm-release` environment gate for publish.
 - Loopback-only browser/debug endpoints by default.
+- The address of a browser's own WebSocket (`CDP_BASE_URL` as `ws://` or `wss://`) is shown and said without its path and query, and never logged.
 - `evaluate_js` and `expression` conditions are on by default; `MCP_BROWSER_ENABLE_EVAL=0` turns both off.
 - A watch only reads its page; it acts (`"reactions": "act"`) only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=1`, on a tab of its own, inside the pages it is pinned to. On a tab the caller attached it acts only with `MCP_BROWSER_ENABLE_WATCH_REACTIONS=attached`, between the calls on that tab; `1` never means that. A trigger that reads an endpoint (`"source": "fetch"`) has the page ask an address of the page's own origin, by `GET`, with no redirect followed, and no other site.
 - The server starts no program for a watch. `watch start` starts this package's own `watch` command in a herdr terminal (`hc`), by full paths and never through a shell, and nothing else. The `watch` command starts a program only where the watch file names it under `on` and the file's hash was allowed, by `--allow-exec` for that run or by `watch allow` for that name and content: directly, never through a shell. Nothing of the page goes into its arguments, environment or working directory, except an id that a trigger's `on` names: 1 to 64 characters of ASCII letters, digits, `_`, `-` and `.`, beginning with a letter or a digit, matching in full the pattern the file gives for its field, as one whole argument or one whole `WATCH_` variable.

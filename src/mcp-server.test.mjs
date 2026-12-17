@@ -8,6 +8,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 
 import { loadConfig } from "./config.mjs";
+import { MultiBrowserAdapter } from "./browser-adapter.mjs";
 import { McpBrowserDevToolsServer } from "./mcp-server.mjs";
 import { PACKAGE_VERSION } from "./package-info.mjs";
 import { TOOL_GROUPS } from "./tool-sets.mjs";
@@ -744,6 +745,145 @@ test("ensure_browser launches a browser when none is reachable", async () => {
     "http://127.0.0.1:9222",
   );
   assert.equal(response.result.structuredContent.tab, null);
+});
+
+test("ensure_browser starts no browser where the server is set to one browser's WebSocket, and asks it once", async () => {
+  // What the manager says of such a browser that did not take the
+  // connection: waited for, or refused after a while.
+  const unanswered = {
+    available: false,
+    error: "The browser has not answered the connection yet",
+    noRetry: true,
+    waiting: true,
+  };
+  const refused = {
+    available: false,
+    error: "The browser's WebSocket did not open",
+    noRetry: true,
+    declined: true,
+  };
+  for (const [family, status, shaped] of [
+    ["chromium", unanswered, (chromium) => chromium],
+    ["chromium", refused, (chromium) => chromium],
+    // With no family set, the status of each browser is under the one
+    // that is returned.
+    [
+      "",
+      refused,
+      (chromium) => ({
+        available: false,
+        browserFamily: "auto",
+        browsers: { chromium, firefox: { available: false } },
+      }),
+    ],
+  ]) {
+    let launchCalls = 0;
+    let statusCalls = 0;
+    const browserAdapter = createFakeManager();
+    browserAdapter.getBrowserStatus = async () => {
+      statusCalls += 1;
+      return shaped(status);
+    };
+    const server = new McpBrowserDevToolsServer({
+      config: loadConfig({
+        MCP_BROWSER_TOOLS: "all",
+        MCP_BROWSER_FAMILY: family,
+        CDP_BASE_URL: "ws://127.0.0.1:9222/devtools/browser",
+      }),
+      browserAdapter,
+      statusProbeRetryMs: 0,
+      launchBrowser: async () => {
+        launchCalls += 1;
+        return {};
+      },
+    });
+    const response = await server.handleRequest({
+      jsonrpc: "2.0",
+      id: 57,
+      method: "tools/call",
+      params: {
+        name: "ensure_browser",
+        arguments: {
+          browserFamily: "chromium",
+          url: "https://example.com/",
+        },
+      },
+    });
+    const result = response.result.structuredContent;
+
+    // Each asking is a connection, and a dialog in Chrome: one.
+    assert.equal(statusCalls, 1, JSON.stringify([family, status]));
+    assert.equal(launchCalls, 0);
+    assert.equal(result.available, false);
+    assert.equal(result.launched, false);
+    assert.equal(result.tab, null);
+    assert.match(result.note, /a browser started here would not be that one/);
+  }
+});
+
+test("ensure_browser asks a Chrome reached by its WebSocket once while it probes for Firefox", async () => {
+  // Both browsers set, Firefox asked for and not there; Chrome's person
+  // refused the connection. Each asking of Chrome is a dialog.
+  let chromiumCalls = 0;
+  let firefoxCalls = 0;
+  const browserAdapter = new MultiBrowserAdapter({
+    chromium: {
+      getBrowserStatus: async () => {
+        chromiumCalls += 1;
+        return { available: false, error: "x", noRetry: true, declined: true };
+      },
+    },
+    firefox: {
+      getBrowserStatus: async () => {
+        firefoxCalls += 1;
+        return { available: false, error: "y" };
+      },
+    },
+  });
+  const server = new McpBrowserDevToolsServer({
+    config: loadConfig({
+      MCP_BROWSER_TOOLS: "all",
+      CDP_BASE_URL: "ws://127.0.0.1:9222/devtools/browser",
+    }),
+    browserAdapter,
+    statusProbeRetryMs: 0,
+    launchBrowser: async () => ({}),
+  });
+
+  const response = await server.handleRequest({
+    jsonrpc: "2.0",
+    id: 58,
+    method: "tools/call",
+    params: {
+      name: "ensure_browser",
+      arguments: { browserFamily: "firefox", launchIfMissing: false },
+    },
+  });
+
+  assert.equal(response.result.structuredContent.available, false);
+  assert.equal(firefoxCalls, 3);
+  assert.equal(chromiumCalls, 1);
+
+  // Nor when Firefox is launched for it and probed again afterwards.
+  chromiumCalls = 0;
+  firefoxCalls = 0;
+  const launching = await server.handleRequest({
+    jsonrpc: "2.0",
+    id: 59,
+    method: "tools/call",
+    params: {
+      name: "ensure_browser",
+      arguments: { browserFamily: "firefox", createTab: false },
+    },
+  });
+  assert.equal(launching.result.structuredContent.launched, true);
+  assert.equal(firefoxCalls, 6, "three probes before the launch, three after");
+  assert.equal(chromiumCalls, 1);
+  // What Chrome said is still in what is returned.
+  assert.equal(
+    launching.result.structuredContent.status.browsers.chromium.declined,
+    true,
+  );
 });
 
 test("ensure_browser opens its page once when it has to launch", async () => {

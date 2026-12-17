@@ -4,7 +4,11 @@ import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 
-import { DEFAULT_CDP_BASE_URL } from "./config.mjs";
+import {
+  DEFAULT_CDP_BASE_URL,
+  isLoopbackHost,
+  isWebSocketUrl,
+} from "./config.mjs";
 
 const RELAY_READY_PREFIX = "relay listening on ";
 const WSL_LOCALHOST_PREFIX = "\\\\wsl.localhost\\";
@@ -118,10 +122,11 @@ function defaultCliScriptPath() {
 }
 
 function defaultCdpTargetPort(config) {
-  return Number.parseInt(
-    new URL(config.cdpBaseUrl ?? DEFAULT_CDP_BASE_URL).port || "9222",
-    10,
-  );
+  const configured = new URL(config.cdpBaseUrl ?? DEFAULT_CDP_BASE_URL);
+  // An address of a browser's WebSocket that names no port means the
+  // port its scheme means, not a debugging port's usual one.
+  const usual = isWebSocketUrl(configured.href) ? "80" : "9222";
+  return Number.parseInt(configured.port || usual, 10);
 }
 
 export async function bootstrapWslRelay(
@@ -142,6 +147,18 @@ export async function bootstrapWslRelay(
 ) {
   if (!isWslRuntime({ platform, release, env })) {
     throw new Error("--bootstrap-wsl-relay is only supported inside WSL");
+  }
+
+  // The relay leads to this machine's Windows side, in the clear. The
+  // address of a browser's WebSocket anywhere else, or over TLS, is not
+  // one it could stand in for: its token would go to another program.
+  if (isWebSocketUrl(config.cdpBaseUrl)) {
+    const { protocol, hostname } = new URL(config.cdpBaseUrl);
+    if (protocol !== "ws:" || !isLoopbackHost(hostname)) {
+      throw new Error(
+        "--bootstrap-wsl-relay reaches a browser on this machine's Windows side: with it, a CDP_BASE_URL that is a browser's WebSocket must be a ws:// address on a loopback host",
+      );
+    }
   }
 
   if (config.browserFamily === "firefox") {
@@ -244,7 +261,17 @@ export async function bootstrapWslRelay(
       relayProcess.on("exit", handleExit);
     });
 
-    const relayBaseUrl = `http://${relayInfo.listenHost}:${relayInfo.listenPort}`;
+    // The relay passes bytes on, so the browser behind it is reached as
+    // it is set to be reached: by its debugging port, or, where
+    // CDP_BASE_URL is the address of its own WebSocket, by that address
+    // at the relay.
+    const relayHost = `${relayInfo.listenHost}:${relayInfo.listenPort}`;
+    const configured = isWebSocketUrl(config.cdpBaseUrl)
+      ? new URL(config.cdpBaseUrl)
+      : null;
+    const relayBaseUrl = configured
+      ? `ws://${relayHost}${configured.pathname}${configured.search}`
+      : `http://${relayHost}`;
     relayProcess.stderr?.on("data", (chunk) => {
       errorOutput.write(String(chunk));
     });
